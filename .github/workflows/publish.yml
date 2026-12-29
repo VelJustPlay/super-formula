@@ -20,22 +20,15 @@ jobs:
           mkdir -p docs/assets
           curl -fsSL "$BASE/" -o docs/index.html
           curl -fsSL "$BASE/favicon.svg" -o docs/favicon.svg
-          python3 - <<'PY'
-          import pathlib, re, urllib.request
-          base = "https://super-formula-o421x6-preview.freebuff.site"
-          html = pathlib.Path("docs/index.html").read_text()
-          js_path = re.search(r'assets/index-[^"]+\.js', html).group(0)
-          css_path = re.search(r'assets/index-[^"]+\.css', html).group(0)
-          print("Bundle:", js_path, css_path)
-          for path in (js_path, css_path):
-              urllib.request.urlretrieve(f"{base}/{path}", f"docs/{path}")
-          css = pathlib.Path(f"docs/{css_path}").read_text()
-          fonts = sorted(set(re.findall(r'url\(["\']?(\./[^)"\']+)', css)))
-          for f in fonts:
-              name = f.split("/")[-1]
-              urllib.request.urlretrieve(f"{base}/assets/{name}", f"docs/assets/{name}")
-          print("Assets:", len(fonts) + 2)
-          PY
+          JS=$(grep -o 'assets/index-[^"]*\.js' docs/index.html | head -1)
+          CSS=$(grep -o 'assets/index-[^"]*\.css' docs/index.html | head -1)
+          echo "Bundle: $JS $CSS"
+          curl -fsSL "$BASE/$JS" -o "docs/$JS"
+          curl -fsSL "$BASE/$CSS" -o "docs/$CSS"
+          for f in $(grep -o 'url(\./[^)]*)' "docs/$CSS" | sed 's/url(\.\///; s/)$//' | sort -u); do
+            curl -fsSL "$BASE/assets/$f" -o "docs/assets/$f"
+          done
+          echo "Fonts: $(ls docs/assets | wc -l)"
           touch docs/.nojekyll
       - name: Commit published files
         run: |
