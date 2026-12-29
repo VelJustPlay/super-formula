@@ -32,6 +32,9 @@ export class InputManager {
   private stickSteer = 0;
   private stickBase: HTMLElement | null = null;
   private stickKnob: HTMLElement | null = null;
+  /** True when the thumb touched down in the steering zone (not on the stick circle itself). */
+  private stickFree = false;
+  private stickStartX = 0;
 
   constructor(root: HTMLElement, handlers: InputHandlers) {
     this.root = root;
@@ -78,6 +81,7 @@ export class InputManager {
     this.pointers.clear();
     this.stickId = null;
     this.stickSteer = 0;
+    this.stickFree = false;
     if (this.stickBase) {
       this.stickBase.classList.remove('is-active');
       const knob = this.stickBase.querySelector<HTMLElement>('.tc-stick-knob');
@@ -134,22 +138,32 @@ export class InputManager {
     const base = this.stickBase;
     if (!base) return;
     const rect = base.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
     const max = rect.width * 0.3;
-    let dx = e.clientX - cx;
-    let dy = e.clientY - cy;
+    // Thumb on the stick circle: steer is measured from the centre of the circle.
+    // Thumb anywhere in the steering zone: steer is measured from where the thumb touched
+    // down, so the car starts straight and turns with a smooth slide left or right.
+    const originX = this.stickFree ? this.stickStartX : rect.left + rect.width / 2;
+    const originY = this.stickFree ? e.clientY : rect.top + rect.height / 2;
+    const range = this.stickFree ? rect.width * 0.62 : max;
+    let dx = e.clientX - originX;
+    let dy = e.clientY - originY;
     const len = Math.hypot(dx, dy);
-    if (len > max) {
-      dx = (dx / len) * max;
-      dy = (dy / len) * max;
+    if (len > range) {
+      dx = (dx / len) * range;
+      dy = (dy / len) * range;
     }
-    // Small curve: easy to steer a little near the centre, full lock at the edge.
-    const mag = Math.min(1, Math.abs(dx) / max);
-    let steer = Math.sign(dx) * Math.pow(mag, 1.15);
-    if (Math.abs(dx) < max * 0.07) steer = 0;
+    // Easy steering: a wide centre dead zone, then a gentle curve. Small thumb moves give
+    // small corrections, and full lock only comes near the edge of the range.
+    const mag = Math.min(1, Math.abs(dx) / range);
+    const dead = 0.16;
+    const curved = Math.pow(Math.max(0, (mag - dead) / (1 - dead)), 1.35);
+    const steer = Math.sign(dx) * curved;
     this.stickSteer = Math.max(-1, Math.min(1, steer));
-    if (this.stickKnob) this.stickKnob.style.transform = `translate(${dx.toFixed(1)}px, ${(dy * 0.35).toFixed(1)}px)`;
+    if (this.stickKnob) {
+      const kx = (dx / range) * max;
+      const ky = (dy / range) * max * 0.35;
+      this.stickKnob.style.transform = `translate(${kx.toFixed(1)}px, ${ky.toFixed(1)}px)`;
+    }
     this.apply();
   }
 
@@ -176,8 +190,11 @@ export class InputManager {
     const target = e.target instanceof Element ? e.target : null;
     const btn = this.findButton(e.target);
     let stick = target?.closest<HTMLElement>('#tc-stick') ?? null;
+    this.stickFree = false;
     if (!stick && !btn && this.enabled && this.inSteerZone(e, target)) {
       stick = this.root.querySelector<HTMLElement>('#tc-stick');
+      this.stickFree = true;
+      this.stickStartX = e.clientX;
     }
     if (stick) {
       if (!this.enabled) return;

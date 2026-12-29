@@ -263,7 +263,8 @@ export class Renderer {
   private updateCamera(dt: number): void {
     const eng = this.eng;
     const p = eng.player;
-    const base = clamp(Math.min(this.w, this.h) / 94, 4.5, 8.8);
+    // Narrow screens (phones) get a closer view, so the car is easy to see.
+    const base = clamp(Math.min(this.w, this.h) / 94, 5.6, 8.8);
     const chase = eng.cameraMode === 'chase';
     let targetZoom = chase ? base : base * 0.9;
     if (eng.phase === 'prestart') targetZoom *= 0.8;

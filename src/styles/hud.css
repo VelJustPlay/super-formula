@@ -350,3 +350,35 @@ body.touch-device .pitwall { top: calc(84px + var(--safe-top)); bottom: auto; wi
 .lights-text { display: flex; flex-direction: column; gap: 1px; margin-left: 4px; }
 .lights-text .lights-label { margin-left: 0; }
 .lights-sub { font-size: 0.5rem; font-weight: 700; color: #ffd76a; white-space: nowrap; }
+
+/* ───────────────────────── Edit HUD mode ───────────────────────── */
+.hud-edit-bar {
+  display: none; position: absolute; left: 50%; top: calc(6px + var(--safe-top)); transform: translateX(-50%);
+  z-index: 40; pointer-events: auto; width: min(560px, calc(100% - 10px));
+  padding: 7px 9px 8px; border-radius: 12px; background: rgba(8, 12, 18, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.3); flex-direction: column; gap: 6px;
+}
+.hud.is-editing .hud-edit-bar { display: flex; }
+.hud-edit-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; }
+.hud-edit-head b { font-family: var(--display); font-weight: 900; font-size: 0.78rem; letter-spacing: 0.05em; }
+.hud-edit-head span { font-size: 0.52rem; color: var(--muted); font-weight: 600; }
+.hud-edit-chips { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 2px; -webkit-overflow-scrolling: touch; }
+.hud-edit-chip {
+  flex: 0 0 auto; font-family: var(--display); font-weight: 800; font-size: 0.56rem; letter-spacing: 0.04em;
+  padding: 7px 9px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.1); color: #fff; cursor: pointer; touch-action: manipulation;
+}
+.hud-edit-chip.is-off { opacity: 0.45; text-decoration: line-through; background: rgba(255, 255, 255, 0.03); }
+.hud-edit-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.hud-edit-btn {
+  font-family: var(--display); font-weight: 800; font-size: 0.62rem; letter-spacing: 0.04em;
+  padding: 8px 14px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.08); color: #fff; cursor: pointer; touch-action: manipulation;
+}
+.hud-edit-btn.is-primary { background: #fff; color: #0a0e14; border-color: #fff; }
+.hud.is-editing [data-hud-id] {
+  pointer-events: auto !important; touch-action: none; cursor: grab;
+  outline: 2px dashed rgba(110, 200, 255, 0.85); outline-offset: 2px;
+}
+.hud.is-editing [data-hud-id] * { pointer-events: none !important; }
+.hud.is-editing [data-hud-id].is-dragging { outline-style: solid; outline-color: #fff; }

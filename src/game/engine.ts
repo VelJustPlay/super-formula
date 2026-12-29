@@ -718,7 +718,6 @@ export class RaceEngine {
     const ctrl = this.smooth;
     let brake = ctrl.brake;
     let throttle = brake > 0.05 ? 0 : ctrl.throttle;
-    let steerInput = ctrl.steer;
     const v = car.v;
 
     // Driving aids: automatic braking for the next corner, optional auto-throttle.
@@ -739,13 +738,30 @@ export class RaceEngine {
     if (brake > 0.05) throttle = 0;
     else if (this.assistThrottle > 0) throttle = Math.max(throttle, 1);
 
+    // Smooth steering curve: a small stick move gives a small correction near the centre,
+    // and full lock comes at the edge. This makes it much easier to hold a straight line.
+    const steerRaw = clamp(ctrl.steer, -1, 1);
+    let steerInput = steerRaw * (0.38 + 0.62 * Math.abs(steerRaw));
     // Steering assist: gently follow the racing line. Player input is always added.
     if (this.assistSteer > 0) {
       const sAhead = mod(car.s + 8 + v * 0.42, this.track.L);
       const pa = this.track.posAt(sAhead, this.track.racingOffsetAt(sAhead) * 0.45);
       const errA = wrapAngle(Math.atan2(pa.y - car.y, pa.x - car.x) - car.angle);
       const autoSteer = clamp(errA * 3.2, -1, 1);
-      steerInput = clamp(ctrl.steer * (1 - this.assistSteer) + autoSteer * this.assistSteer, -1, 1);
+      steerInput = clamp(steerInput * (1 - this.assistSteer) + autoSteer * this.assistSteer, -1, 1);
+    }
+    // Straight-line help: on a straight, a light electronic assist keeps the car pointing
+    // along the track. A thumb that is not exactly centred no longer makes the car wander.
+    if (v > 6 && Math.abs(steerInput) < 0.9) {
+      const i0 = car.idxHint;
+      const T = this.track;
+      const straight = Math.abs(T.kappaSmooth[i0]) < 0.0032
+        && Math.abs(T.kappaSmooth[(i0 + 12) % T.N]) < 0.0032
+        && Math.abs(T.kappaSmooth[(i0 + 24) % T.N]) < 0.0032;
+      if (straight) {
+        const align = wrapAngle(T.angle[i0] - car.angle);
+        if (Math.abs(align) < 0.4) steerInput = clamp(steerInput + align * 1.8, -1, 1);
+      }
     }
 
     // Steering angle and yaw.
@@ -757,7 +773,9 @@ export class RaceEngine {
     const gripMult = this.teamFactor * wearGrip * suit * fuelMult * damageMult;
     const surfaceGrip = offTrack ? 0.84 : 1;
     const maxLat = (LAT_A + LAT_B * v * v) * gripMult * surfaceGrip;
-    const maxSteerAngle = 0.52 / (1 + v * 0.034);
+    // Less steering lock at high speed: full lock still corners at the grip limit, but
+    // small inputs are calmer at 300 km/h.
+    const maxSteerAngle = 0.55 / (1 + v * 0.05);
     const desiredYaw = (v / 3.6) * Math.tan(steerInput * maxSteerAngle);
     const gripYaw = maxLat / Math.max(v, 5);
     const yawRate = clamp(desiredYaw, -gripYaw, gripYaw);

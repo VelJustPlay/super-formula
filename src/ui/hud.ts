@@ -3,7 +3,9 @@ import { TYRES } from '../game/tyres';
 import { formatClock, formatLapTime } from '../core/format';
 import { Leaderboard } from './leaderboard';
 import { Minimap } from './minimap';
+import { HudEditor } from './hudEditor';
 import { icon } from './icons';
+import type { HudLayout } from '../core/storage';
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -264,6 +266,8 @@ export class Hud {
   private tcBoost = document.getElementById('tc-boost-label');
   private leaderboard: Leaderboard;
   private minimap: Minimap;
+  private editor: HudEditor;
+  private onEditDone?: () => void;
   private lastSnap: SessionSnapshot | null = null;
   private lastBodyKey = '';
   private lastMsgKey = '';
@@ -273,7 +277,7 @@ export class Hud {
   private minimapActive = false;
   private resizeTimer = 0;
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, opts: { layout?: HudLayout; onSaveLayout?: (layout: HudLayout) => void; onEditDone?: () => void } = {}) {
     this.root = container.querySelector<HTMLElement>('#hud')!;
     this.lightEls = [...this.root.querySelectorAll<HTMLElement>('.start-light')];
     this.leaderboard = new Leaderboard(byId('leaderboard'), {
@@ -282,7 +286,21 @@ export class Hud {
       sub: byId('tower-sub'),
     });
     this.minimap = new Minimap(byId<HTMLCanvasElement>('minimap-canvas'), byId('minimap-name'), byId('minimap-lap'));
+    this.onEditDone = opts.onEditDone;
+    this.editor = new HudEditor(this.root, opts.layout, {
+      onSave: (layout) => opts.onSaveLayout?.(layout),
+      onDone: () => this.onEditDone?.(),
+    });
     window.addEventListener('resize', this.onResize);
+  }
+
+  /** Edit HUD: the player drags panels to new places and hides or shows them. */
+  setEditMode(on: boolean): void {
+    this.editor.setEditing(on);
+  }
+
+  get isEditingHud(): boolean {
+    return this.editor.editing;
   }
 
   private onResize = (): void => {
@@ -296,6 +314,7 @@ export class Hud {
   };
 
   prepare(trackId: string, clearMessages = true): void {
+    this.editor.setEditing(false);
     this.lastSnap = null;
     this.lastBodyKey = '';
     if (clearMessages) {
@@ -590,6 +609,7 @@ export class Hud {
 
   destroy(): void {
     this.hide();
+    this.editor.destroy();
     window.removeEventListener('resize', this.onResize);
     window.clearTimeout(this.resizeTimer);
   }

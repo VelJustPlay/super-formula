@@ -7,6 +7,16 @@ export type Pace = 'easy' | 'normal' | 'fast' | 'expert';
 export type Assists = 'full' | 'some' | 'off';
 export type CameraMode = 'chase' | 'north';
 
+/** Where the player put one HUD panel. x and y are a fraction of the screen (0 to 1). */
+export interface HudWidgetLayout {
+  x?: number;
+  y?: number;
+  hidden?: boolean;
+}
+
+/** Player HUD layout: one entry per panel, keyed by panel id. */
+export type HudLayout = Record<string, HudWidgetLayout>;
+
 export interface Settings {
   sound: boolean;
   /** The pit wall mechanic reads new radio messages aloud with the browser voice. */
@@ -16,6 +26,8 @@ export interface Settings {
   strictness: Strictness;
   pace: Pace;
   assists: Assists;
+  /** Places and hidden state of the HUD panels, set in Edit HUD. Empty means the default layout. */
+  hudLayout: HudLayout;
 }
 
 export interface SessionClassificationRow {
@@ -72,6 +84,7 @@ export const DEFAULT_SETTINGS: Settings = {
   strictness: 'standard',
   pace: 'easy',
   assists: 'full',
+  hudLayout: {},
 };
 
 export const DEFAULT_SAVE: SaveData = {

@@ -24,6 +24,8 @@ Super Formula is a single-player, top-down 2D racing game for PC, phone and tabl
   - Smart stewards: incidents and cuts are reviewed before a decision, with warnings, time penalties or no further action.
   - Yellow flags, driver mistakes (off-track moments, spins, crashes), engine trouble and retirements (DNF).
   - Blue flags, contact damage, penalties and disqualification.
+  - Edit HUD: from the pause menu, drag any panel to any place on the screen and hide or show it. This also works for the joystick, pedals and buttons on a phone.
+  - Phone layout keeps the centre of the screen clear so you can see your car and the track, and easier steering with a wide centre dead zone and straight-line help.
   - Selectable FIA strictness: Relaxed, Standard, Strict or Zero tolerance.
 - **2026-style aero:** automatic Straight Mode / Corner Mode plus electrical Overtake Mode inside the detection zones.
 - **Two separate settings: driver pace and driving assists.** You can change both at any time, even during a race.

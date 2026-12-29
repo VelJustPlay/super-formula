@@ -303,11 +303,13 @@ export function pauseMarkup(a: PauseArgs): string {
           <p class="pause-rules-line">${icon('flag')}<span><b>Rules:</b> ${rules.label} — ${escapeHtml(rules.tag)}. Locked for this session.</span></p>
           <p class="pause-rules-line">${icon('warning')}<span><b>Jump start:</b> +${rules.falseStartPenalty}s. Wait for lights out.</span></p>
           <p class="pause-rules-line">${icon('steer')}<span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive, <kbd>E</kbd> overtake, <kbd>P</kbd> pit, <kbd>T</kbd> tyre, <kbd>C</kbd> camera. On a phone, use the joystick.</span></p>
+          <p class="pause-rules-line">${icon('sliders')}<span><b>HUD:</b> Edit HUD lets you move, hide or show any panel, and move the joystick and pedals on a phone.</span></p>
           <p class="pause-rules-line">${icon('info')}<span>Sound, voice and camera are in Settings on the main menu.</span></p>
         </div>
       </div>
       <div class="overlay-actions pause-actions">
         <button class="btn btn-ghost btn-danger-ghost" type="button" data-action="quit-menu">${icon('home')}Quit to menu</button>
+        <button class="btn btn-ghost" type="button" data-action="edit-hud">${icon('sliders')}Edit HUD</button>
         <button class="btn btn-ghost" type="button" data-action="restart-session">${icon('restart')}Restart</button>
         <button class="btn btn-primary btn-lg" type="button" data-action="resume">${icon('play')}Resume</button>
       </div>

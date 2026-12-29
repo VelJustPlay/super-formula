@@ -488,7 +488,17 @@ export class App {
       <canvas id="game-canvas" class="game-canvas" aria-label="Race circuit seen from above"></canvas>
       <div class="session-vignette" aria-hidden="true"></div>
       ${hudMarkup()}`;
-    this.hud = new Hud(this.sessionRoot);
+    this.hud = new Hud(this.sessionRoot, {
+      layout: this.save.settings.hudLayout,
+      onSaveLayout: (layout) => {
+        this.save.settings.hudLayout = layout;
+        persistSave(this.save);
+      },
+      onEditDone: () => {
+        // Back to the pause menu, so the player can resume when the HUD is ready.
+        this.showPauseOverlay();
+      },
+    });
     this.input = new InputManager(this.sessionRoot, {
       onPause: () => this.togglePause(),
       onCamera: () => this.toggleCamera(),
@@ -801,6 +811,7 @@ export class App {
 
   private resumeRace(): void {
     if (!this.engine) return;
+    this.hud?.setEditMode(false);
     if (this.engine.paused) this.engine.setPaused(false);
     this.hideOverlay();
     this.hud?.setPausedLook(false);
@@ -811,6 +822,7 @@ export class App {
 
   private togglePause = (): void => {
     if (!this.engine || !this.session) return;
+    if (this.hud?.isEditingHud) return;
     if (this.overlayType === 'pause') { this.resumeRace(); return; }
     if (this.overlayType !== null) return;
     const phase = this.engine.phase;
@@ -862,6 +874,7 @@ export class App {
   private endSession(): void {
     this.destroyEngine();
     this.hideOverlay();
+    this.hud?.setEditMode(false);
     this.hud?.hide();
     this.hud?.setPausedLook(false);
     this.sessionRoot.classList.remove('is-active');
@@ -1113,6 +1126,12 @@ export class App {
         case 'restart-session':
           this.audio.uiClick();
           this.restartFromPause();
+          break;
+        case 'edit-hud':
+          this.audio.uiClick();
+          this.hideOverlay();
+          this.hud?.setPausedLook(true);
+          this.hud?.setEditMode(true);
           break;
         case 'quit-menu':
           this.audio.uiBack();
