@@ -126,10 +126,10 @@ describe('jump-start rulebook', () => {
 });
 
 describe('legal notice', () => {
-  it('covers trademarks, privacy, storage and future Firebase data rules', () => {
+  it('covers trademarks, privacy, storage and online data rules', () => {
     const html = legalMarkup();
     expect(LEGAL_VERSION).toBeTruthy();
-    for (const needle of ['not affiliated', 'Privacy', 'Firebase', 'superformula.save.v1', 'Cookies']) {
+    for (const needle of ['not affiliated', 'Privacy', 'Supabase', 'superformula.save.v1', 'superformula.verify.v1', '10 minutes', 'Cookies']) {
       expect(html.toLowerCase()).toContain(needle.toLowerCase());
     }
   });

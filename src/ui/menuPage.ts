@@ -7,8 +7,11 @@ import { icon } from './icons';
 import { escapeHtml, flagBadge } from '../core/format';
 import { LEGAL_SHORT } from './legal';
 
-export function menuMarkup(save: SaveData): string {
+export function menuMarkup(save: SaveData, account: { username: string | null; configured: boolean } = { username: null, configured: false }): string {
   const driver = DRIVER_MAP[save.favouriteDriverId] ?? DRIVER_MAP.antonelli;
+  const accountLabel = account.username ? escapeHtml(account.username) : 'LOG IN';
+  const accountTitle = account.username ? 'Account' : account.configured ? 'Log in or create an account' : 'Account setup';
+  const accountIcon = account.username ? 'check' : 'lock';
   const track = getTrack(save.favouriteTrackId);
   const champ = save.championship;
   const seasonSub = champ
@@ -24,6 +27,7 @@ export function menuMarkup(save: SaveData): string {
         <div class="brand-text"><strong>SUPER <b>FORMULA</b></strong><small>TOP-DOWN RACING · 2026 SEASON</small></div>
       </div>
       <div class="menu-utils">
+        <button class="account-pill${account.username ? ' is-in' : ''}" id="btn-account" type="button" title="${accountTitle}" aria-label="${accountTitle}">${icon(accountIcon)}<span>${accountLabel}</span></button>
         <button class="icon-pill" id="menu-sound" type="button" title="${save.settings.sound ? 'Mute sound' : 'Enable sound'}" aria-label="Toggle sound">${icon(save.settings.sound ? 'sound' : 'mute')}</button>
         <button class="icon-pill" id="menu-fullscreen" type="button" title="Fullscreen" aria-label="Toggle fullscreen">${icon('fullscreen')}</button>
       </div>
@@ -43,6 +47,16 @@ export function menuMarkup(save: SaveData): string {
             ${icon('trophy')}
             <span><b>2026 SEASON</b><small>${escapeHtml(seasonSub)}</small></span>
           </button>
+          <div class="menu-cta-split">
+            <button class="btn btn-secondary btn-hero" id="btn-tracktime" type="button">
+              ${icon('clock')}
+              <span><b>TRACK TIME</b><small>3-lap time attack · leaderboard</small></span>
+            </button>
+            <button class="btn btn-secondary btn-hero" id="btn-online" type="button">
+              ${icon('grid')}
+              <span><b>ONLINE RACE</b><small>Private rooms · race friends</small></span>
+            </button>
+          </div>
         </div>
         <div class="menu-mini-actions">
           <button class="btn btn-ghost btn-sm" id="btn-settings" type="button">${icon('settings')}SETTINGS</button>

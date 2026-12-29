@@ -138,6 +138,10 @@ export interface CarState {
   engineTrouble: boolean;
   /** Race time when a damaged engine stops for good (Infinity = never). */
   mechFailAt: number;
+  /** Online rival ghost: position comes from Supabase Realtime, not from local AI. */
+  external: boolean;
+  onlineId: string | null;
+  onlineName: string | null;
 }
 
 const STEP = 1 / 120;
@@ -273,6 +277,7 @@ export class RaceEngine {
       aiPaceFactor: pace, aiLineBias: 0, launchDelay: 0, nextPitLap: Infinity, passOffset: 0, passOffsetTarget: 0, passTimer: 0,
       ghostFactor: pace, topSpeed: 0, damage: 0,
       retired: false, retireReason: null, pushedTime: 0, spinUntil: 0, spinCrash: false, spinSide: 1, mechAt: Infinity, engineTrouble: false, mechFailAt: Infinity,
+      external: false, onlineId: null, onlineName: null,
     };
   }
 
@@ -308,7 +313,7 @@ export class RaceEngine {
   }
 
   private initRace(): void {
-    const grid = this.config.grid && this.config.grid.length >= 2 ? this.config.grid : DRIVERS.map((d) => d.id);
+    const grid = this.config.grid && this.config.grid.length >= 1 ? this.config.grid : DRIVERS.map((d) => d.id);
     const paceMul = paceFactor(this.config.pace);
     const idxSeed = seededRng(this.seed + '-line');
     grid.forEach((id, slotIdx) => {
@@ -335,7 +340,7 @@ export class RaceEngine {
         const hazard = 0.0026 / this.track.L; // chance per metre
         const failDist = -Math.log(Math.max(1e-6, 1 - this.rng())) / hazard;
         car.mechAt = failDist < this.totalLaps * this.track.L * 1.02 ? failDist : Infinity;
-      } else if (this.totalLaps >= 3) {
+      } else if (this.totalLaps >= 3 && !this.config.timeTrial) {
         // The player's car can break too, but less often than the 21 rival cars together.
         const hazard = 0.0021 / this.track.L;
         const failDist = -Math.log(Math.max(1e-6, 1 - this.rng())) / hazard;
@@ -366,6 +371,39 @@ export class RaceEngine {
           car.nextPitLap = life < this.totalLaps - 1 ? clamp(life, 2, Math.max(2, this.totalLaps - 1)) : Infinity;
         }
       }
+      this.cars.push(car);
+    });
+    // Online rivals: semi-transparent ghost cars. Their positions come from Realtime messages.
+    const fallbackDriver = DRIVER_MAP[this.config.playerDriverId] ?? DRIVERS[0];
+    (this.config.ghostRivals ?? []).forEach((rival, idx) => {
+      const base = DRIVER_MAP[rival.driverId ?? ''] ?? fallbackDriver;
+      const username = rival.username.trim() || 'Player';
+      const synthetic: Driver = {
+        ...base,
+        id: `online-${rival.id}`,
+        name: username,
+        firstName: username,
+        lastName: username,
+        code: username.slice(0, 3).toUpperCase().padEnd(3, 'X'),
+        number: 0,
+      };
+      const car = this.makeCar(synthetic, true);
+      car.external = true;
+      car.onlineId = rival.id;
+      car.onlineName = username;
+      const slot = this.track.grid[Math.min(idx + 1, this.track.grid.length - 1)];
+      const startDist = (slot?.dist ?? -30) - (idx % 4) * 5;
+      car.dist = startDist;
+      car.s = mod(startDist, this.track.L);
+      car.d = slot?.d ?? this.track.racingOffsetAt(car.s);
+      const pos = this.track.posAt(car.s, car.d);
+      car.x = pos.x;
+      car.y = pos.y;
+      car.angle = pos.angle;
+      car.idxHint = Math.floor(car.s / this.track.ds) % this.track.N;
+      car.tyre = this.wetness > 0.4 ? 'I' : 'M';
+      car.compoundsUsed.add(car.tyre);
+      car.nextTyre = car.tyre;
       this.cars.push(car);
     });
   }
@@ -515,7 +553,7 @@ export class RaceEngine {
   }
 
   togglePitRequest(): void {
-    if (this.mode !== 'race' || this.phase !== 'racing' || this.paused) return;
+    if (this.mode !== 'race' || this.config.timeTrial || this.phase !== 'racing' || this.paused) return;
     const p = this.player;
     if (p.inPit || p.finished || p.retired) return;
     if (p.boxRequested) {
@@ -625,7 +663,7 @@ export class RaceEngine {
 
     this.stepPlayer(dt);
     for (const car of this.cars) {
-      if (car.isPlayer) continue;
+      if (car.isPlayer || car.external) continue;
       if (car.ghost) this.stepGhost(car, dt);
       else this.stepAI(car, dt);
     }
@@ -649,6 +687,19 @@ export class RaceEngine {
   }
 
   private stepLights(dt: number): void {
+    // Online race: every player starts from the same server-independent clock, so all
+    // cars get lights out at the same moment even when their page loads a little later.
+    if (this.config.syncStartAt != null) {
+      const left = this.config.syncStartAt - Date.now();
+      const count = clamp(Math.ceil((1 - left / 6500) * 5), 1, 5);
+      if (count !== this.lightsOn) {
+        this.lightsOn = count;
+        this.callbacks.onFx?.('countdown', count);
+        this.emitSnapshot();
+      }
+      if (left <= 0) this.startRace();
+      return;
+    }
     this.phaseTime += dt;
     // FIA jump start rule: any throttle before lights out is a false start under every rule set.
     if (!this.falseStartRecorded && this.phaseTime > 0.45 && this.controls.throttle > 0.55) {
@@ -944,7 +995,7 @@ export class RaceEngine {
       car.offtrackTime += dt;
       if (car.offtrackTime > 0.4 && !car.offtrackExcursion) {
         car.offtrackExcursion = true;
-        if (this.mode === 'quali') {
+        if (this.mode === 'quali' || this.config.timeTrial) {
           car.lapCuts++;
         } else {
           car.trackLimitStrikes++;
@@ -1677,8 +1728,9 @@ export class RaceEngine {
       // Lap completed.
       const lapTime = now - car.lapStartTime;
       const lapNumber = car.lapsCompleted + 1;
+      const cutRules = this.mode === 'quali' || this.config.timeTrial;
       let valid = true;
-      if (this.mode === 'quali' && car.isPlayer && car.lapCuts >= this.rules.qualiCuts) valid = false;
+      if (cutRules && car.isPlayer && car.lapCuts >= this.rules.qualiCuts) valid = false;
 
       if (valid) {
         const statuses = [0, 0, 0];
@@ -1708,7 +1760,7 @@ export class RaceEngine {
             this.addMessage(`FASTEST LAP: ${car.driver.code} ${formatLapTime(lapTime)}`, 'purple', 'control');
           }
         }
-        if (this.mode === 'quali' && car.isPlayer) {
+        if (cutRules && car.isPlayer) {
           if (isBest) this.addMessage(`PERSONAL BEST — ${formatLapTime(lapTime)}`, 'good');
           else this.addMessage(`LAP TIME — ${formatLapTime(lapTime)}`, 'info');
           this.callbacks.onFx?.('lap');
@@ -1720,7 +1772,7 @@ export class RaceEngine {
           }
           this.callbacks.onFx?.('lap');
         }
-      } else if (this.mode === 'quali' && car.isPlayer) {
+      } else if (cutRules && car.isPlayer) {
         car.sectors = [5, 5, 5];
         car.lastLap = null;
         this.addMessage('LAP DELETED — TRACK LIMITS', 'warn', 'control');
@@ -1728,7 +1780,7 @@ export class RaceEngine {
       }
 
       // Reset for the next lap.
-      if (this.mode === 'quali') car.lapCuts = 0;
+      if (cutRules) car.lapCuts = 0;
       car.lapsCompleted += 1;
       car.sectorIndex = 0;
       car.sectorStartTime = now;
@@ -1771,6 +1823,37 @@ export class RaceEngine {
         }
       }
     }
+  }
+
+  /** Update an online rival ghost car from a Realtime message. */
+  setGhostRival(userId: string, state: {
+    s: number; d: number; angle: number; lapsCompleted: number;
+    bestLap: number | null; lastLap: number | null;
+    finished: boolean; retired: boolean; finishTime?: number | null;
+  }): void {
+    const car = this.cars.find((c) => c.onlineId === userId);
+    if (!car) return;
+    const L = this.track.L;
+    car.s = mod(state.s, L);
+    car.d = clamp(state.d, -this.track.limit, this.track.limit);
+    const pos = this.track.posAt(car.s, car.d);
+    car.x = pos.x;
+    car.y = pos.y;
+    car.angle = Number.isFinite(state.angle) ? state.angle : pos.angle;
+    car.idxHint = Math.floor(car.s / this.track.ds) % this.track.N;
+    car.lapsCompleted = Math.max(0, Math.floor(state.lapsCompleted));
+    car.retired = state.retired;
+    car.bestLap = state.bestLap;
+    car.lastLap = state.lastLap;
+    car.finished = state.finished;
+    if (state.finished) {
+      car.finishTime = state.finishTime ?? this.raceTime;
+      car.dist = this.totalLaps * L;
+    } else {
+      car.finishTime = null;
+      car.dist = car.lapsCompleted * L + car.s;
+    }
+    car.v = 45;
   }
 
   private computeOrder(): void {
@@ -2450,6 +2533,7 @@ export class RaceEngine {
       trackLimitCuts: p.trackLimitStrikes,
       trackLimitWarnLimit: this.rules.trackWarnLimit,
       qualiCutLimit: this.rules.qualiCuts,
+      cutMode: this.mode === 'quali' || !!this.config.timeTrial,
       pitEntryDistance: this.pitEntryDistanceFor(p),
       pitEntrySide: this.track.pitSide === 1 ? 'right' : 'left',
       blueFlag: p.blueFlagActive,

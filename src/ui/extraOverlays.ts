@@ -1,0 +1,129 @@
+import type { TrackDef } from '../data/tracks';
+import { DRIVER_MAP, TEAM_MAP } from '../data/teams';
+import { formatLapTime, formatClock, escapeHtml, flagBadge } from '../core/format';
+import { icon } from './icons';
+
+export interface TrackTimeResultArgs {
+  track: TrackDef;
+  driverId: string;
+  bestLap: number | null;
+  raceTime: number;
+  newPersonalBest: boolean;
+  loggedIn: boolean;
+  configured: boolean;
+}
+
+/** Result of one Track Time run. The leaderboard is saved from here. */
+export function trackTimeResultMarkup(a: TrackTimeResultArgs): string {
+  const driver = DRIVER_MAP[a.driverId];
+  const team = driver ? TEAM_MAP[driver.teamId] : null;
+  const color = team?.color ?? '#ff2d3f';
+  const best = a.bestLap != null ? formatLapTime(a.bestLap) : 'NO CLEAN LAP';
+  let status: string;
+  if (!a.configured) {
+    status = `${icon('info')}<span>Supabase is not connected. This time is saved only as your personal best on this device.</span>`;
+  } else if (!a.loggedIn) {
+    status = `${icon('lock')}<span>Log in to post this lap on the Track Time leaderboard.</span><button class="btn btn-ghost btn-sm" type="button" data-action="tt-login">LOG IN</button>`;
+  } else if (a.bestLap == null) {
+    status = `${icon('info')}<span>No clean lap to post. Every lap had too many track-limit cuts.</span>`;
+  } else {
+    status = `${icon('clock')}<span>Saving your best lap to the Track Time leaderboard…</span>`;
+  }
+  return `
+    <div class="overlay-card results-overlay tt-result-overlay" role="dialog" aria-modal="true" aria-label="Track Time result">
+      <header class="overlay-head results-head">
+        <div>
+          <span class="eyebrow">TRACK TIME · 3 LAPS · ${escapeHtml(a.track.country.toUpperCase())}</span>
+          <h2>${flagBadge(a.track.flag)} ${escapeHtml(a.track.gpName)}</h2>
+          <p>${escapeHtml(a.track.circuitName)} · Solo time attack</p>
+        </div>
+        <span class="overlay-round-badge">${icon('clock')}<small>TRACK TIME</small></span>
+      </header>
+      <div class="tt-res-hero" style="--team:${color}">
+        <div class="tt-res-main">
+          <span class="eyebrow">${driver ? `${escapeHtml(driver.name)} · ${escapeHtml(team?.shortName ?? '')}` : 'YOUR RUN'}</span>
+          <b class="tt-res-time">${best}</b>
+          <em>${a.bestLap != null ? (a.newPersonalBest ? 'NEW PERSONAL BEST · CLEAN LAP' : 'BEST CLEAN LAP') : 'ALL LAPS DELETED FOR TRACK LIMITS'}</em>
+        </div>
+        <div class="tt-res-stats">
+          <span>Total run time <b>${formatClock(Math.floor(a.raceTime))}</b></span>
+          <span>Laps <b>3</b></span>
+          <span>Rules <b>Clean lap · 2 cuts deletes a lap</b></span>
+        </div>
+      </div>
+      <p class="tt-submit-status" id="tt-submit-status">${status}</p>
+      <div class="overlay-actions results-actions">
+        <button class="btn btn-ghost" type="button" data-action="quit-menu">${icon('home')}MAIN MENU</button>
+        <button class="btn btn-ghost" type="button" data-action="tracktime-back">${icon('clock')}TRACK TIME &amp; LEADERBOARD</button>
+        <button class="btn btn-primary btn-lg" type="button" data-action="tracktime-again">${icon('restart')}RUN AGAIN</button>
+      </div>
+    </div>`;
+}
+
+export interface OnlineResultRow {
+  rank: number;
+  userId: string;
+  username: string;
+  driverId: string;
+  bestLap: number | null;
+  finishTime: number | null;
+  lapsCompleted: number;
+  retired: boolean;
+  finished: boolean;
+  isMe: boolean;
+}
+
+export interface OnlineResultArgs {
+  track: TrackDef;
+  laps: number;
+  rows: OnlineResultRow[];
+  myBest: number | null;
+  myPosition: number;
+}
+
+/** Final order of an online room race, with every player's username. */
+export function onlineResultsMarkup(a: OnlineResultArgs): string {
+  const winnerTime = a.rows.find((r) => r.finished && !r.retired && r.finishTime != null)?.finishTime ?? null;
+  const rows = a.rows.map((r) => {
+    const d = DRIVER_MAP[r.driverId];
+    const team = d ? TEAM_MAP[d.teamId] : null;
+    let result: string;
+    if (r.retired) result = 'DNF';
+    else if (r.finished && r.finishTime != null) {
+      if (winnerTime == null || r.rank === 1) result = formatClock(Math.floor(r.finishTime));
+      else result = `+${Math.max(0, r.finishTime - winnerTime).toFixed(2)}s`;
+    } else result = `LAP ${Math.min(a.laps, r.lapsCompleted + 1)}/${a.laps}`;
+    return `
+      <div class="online-res-row${r.isMe ? ' is-me' : ''}${r.rank === 1 ? ' is-winner' : ''}" style="--team:${team?.color ?? '#888'}">
+        <span class="or-pos">${r.rank}</span>
+        <i class="or-bar"></i>
+        <span class="or-name">${escapeHtml(r.username)}${r.isMe ? '<em>YOU</em>' : ''}<small>${d ? `${escapeHtml(d.lastName)} · #${d.number}` : 'Online racer'}</small></span>
+        <span class="or-best">${r.bestLap != null ? formatLapTime(r.bestLap) : '—'}</span>
+        <span class="or-result">${escapeHtml(result)}</span>
+      </div>`;
+  }).join('');
+  return `
+    <div class="overlay-card results-overlay online-res-overlay" role="dialog" aria-modal="true" aria-label="Online race results">
+      <header class="overlay-head results-head">
+        <div>
+          <span class="eyebrow">ONLINE RACE · ${a.laps} LAPS · ${escapeHtml(a.track.country.toUpperCase())}</span>
+          <h2>${flagBadge(a.track.flag)} ${escapeHtml(a.track.gpName)}</h2>
+          <p>${escapeHtml(a.track.circuitName)} · Room results</p>
+        </div>
+        <span class="overlay-round-badge">${icon('grid')}<small>ONLINE</small></span>
+      </header>
+      <div class="online-res-hero">
+        <div><span class="eyebrow">YOUR FINISH</span><b>P${a.myPosition}</b><em>of ${a.rows.length} players</em></div>
+        <div><span class="eyebrow">YOUR BEST LAP</span><b class="online-res-best">${a.myBest != null ? formatLapTime(a.myBest) : '—'}</b><em>clean laps only</em></div>
+      </div>
+      <div class="online-res-table">
+        <div class="online-res-head"><span>POS</span><span>PLAYER</span><span>BEST LAP</span><span>TIME / STATUS</span></div>
+        ${rows}
+      </div>
+      <p class="tt-board-note">${icon('info')}<span>Online race results are not added to the Track Time leaderboard.</span></p>
+      <div class="overlay-actions results-actions">
+        <button class="btn btn-ghost" type="button" data-action="quit-menu">${icon('home')}MAIN MENU</button>
+        <button class="btn btn-primary btn-lg" type="button" data-action="online-again">${icon('grid')}BACK TO ONLINE RACE</button>
+      </div>
+    </div>`;
+}

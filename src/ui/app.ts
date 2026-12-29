@@ -1,4 +1,4 @@
-import { loadSave, persistSave, type SaveData, type RoundResult, type Pace, type Assists, type CameraMode } from '../core/storage';
+import { loadSave, persistSave, type SaveData, type RoundResult, type Pace, type Assists, type CameraMode, type SessionClassificationRow } from '../core/storage';
 import { DRIVERS, DRIVER_MAP, TEAM_MAP } from '../data/teams';
 import { TRACKS, TRACK_MAP } from '../data/tracks';
 import { TYRES, type Compound } from '../game/tyres';
@@ -44,9 +44,17 @@ import {
 import { icon } from './icons';
 import { legalMarkup } from './legal';
 import { drawCarPreview } from '../game/carArt';
-import { formatLapTime } from '../core/format';
+import { formatLapTime, escapeHtml } from '../core/format';
+import { AuthManager } from '../net/auth';
+import { submitTrackTimeLap, fetchTrackTimeRank } from '../net/leaderboard';
+import type { RaceStart, OnlineRoom, RivalState, RivalFinish } from '../net/online';
+import { AccountPage } from './accountPage';
+import { TrackTimePage } from './trackTimePage';
+import { OnlinePage } from './onlinePage';
+import { trackTimeResultMarkup, onlineResultsMarkup, type OnlineResultRow } from './extraOverlays';
 
-type OverlayType = 'settings' | 'legal' | 'grid' | 'quali-intro' | 'quali-result' | 'pause' | 'results' | null;
+type OverlayType = 'settings' | 'legal' | 'grid' | 'quali-intro' | 'quali-result' | 'pause' | 'results' | 'tracktime-result' | 'online-results' | null;
+type FlowKind = 'race' | 'timetrial' | 'online';
 
 interface QualiFlowState {
   q1?: QualiSegmentResult;
@@ -55,7 +63,26 @@ interface QualiFlowState {
   activeDrivers: string[];
 }
 
+interface OnlineFinish {
+  finishTime: number | null;
+  bestLap: number | null;
+  retired: boolean;
+  lapsCompleted: number;
+}
+
+interface OnlineFlowState {
+  room: OnlineRoom;
+  start: RaceStart;
+  myUserId: string;
+  rivals: Map<string, RivalState>;
+  finishes: Map<string, RivalFinish>;
+  lastSendAt: number;
+  localFinish: OnlineFinish | null;
+  sentFinish: boolean;
+}
+
 interface SessionFlow {
+  kind: FlowKind;
   context: SetupContext;
   trackId: string;
   playerDriverId: string;
@@ -69,7 +96,7 @@ interface SessionFlow {
   pace: Pace;
   assists: Assists;
   startTyre: Compound;
-  scoring: 'points' | 'sprint';
+  scoring: 'points' | 'sprint' | 'none';
   seed: string;
   mode: 'quali' | 'race';
   segment: 0 | 1 | 2;
@@ -84,6 +111,7 @@ interface SessionFlow {
   result?: SessionResult;
   finished: boolean;
   paused: boolean;
+  online?: OnlineFlowState;
 }
 
 type QualiAction = { type: 'segment'; segment: 0 | 1 | 2 } | { type: 'grid' } | null;
@@ -108,7 +136,7 @@ export class App {
   private engine: RaceEngine | null = null;
 
   private pageCleanup: (() => void) | null = null;
-  private activePage: 'menu' | 'setup' | 'season' | 'session' = 'menu';
+  private activePage: 'menu' | 'setup' | 'season' | 'session' | 'account' | 'tracktime' | 'online' = 'menu';
   private setupMemory: SetupState | null = null;
 
   private session: SessionFlow | null = null;
@@ -119,6 +147,10 @@ export class App {
   private gamepadRaf = 0;
   private menuPreviewDriver = '';
   private lastSpokenId = 0;
+  private auth = new AuthManager();
+  private accountReturn: 'menu' | 'tracktime' | 'online' = 'menu';
+  private ttResultToken = 0;
+  private onlinePanelKey = '';
 
   constructor() {
     this.save = loadSave();
@@ -146,7 +178,15 @@ export class App {
       }
     });
     this.overlayRoot.addEventListener('click', this.onOverlayClick);
+    this.auth.onChange((state) => {
+      if (this.activePage === 'menu') this.openMenu();
+      if (state.redirectError) {
+        this.toast(state.redirectError);
+        this.auth.clearRedirectError();
+      }
+    });
     this.openMenu();
+    void this.auth.init();
     const loader = document.getElementById('loading-screen');
     if (loader) {
       requestAnimationFrame(() => {
@@ -234,11 +274,17 @@ export class App {
     this.app.classList.remove('is-session');
     this.sessionRoot.classList.remove('is-active');
     this.menuPreviewDriver = this.save.favouriteDriverId;
-    this.screenRoot.innerHTML = menuMarkup(this.save);
+    this.screenRoot.innerHTML = menuMarkup(this.save, {
+      username: this.auth.state.user?.username ?? null,
+      configured: this.auth.state.configured,
+    });
     const page = this.screenRoot.querySelector<HTMLElement>('.page-menu')!;
     page.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
       if (target.closest('#btn-race')) { this.audio.uiClick(); this.openSetup('standalone'); return; }
+      if (target.closest('#btn-account')) { this.audio.uiClick(); this.openAccount('login'); return; }
+      if (target.closest('#btn-tracktime')) { this.audio.uiClick(); this.openTrackTime(); return; }
+      if (target.closest('#btn-online')) { this.audio.uiClick(); this.openOnline(); return; }
       if (target.closest('#btn-season')) { this.audio.uiClick(); this.openSeason(); return; }
       if (target.closest('#btn-settings')) { this.audio.uiClick(); this.openSettings(); return; }
       if (target.closest('#btn-legal')) {
@@ -275,6 +321,61 @@ export class App {
     } catch {
       // Ignore browsers that block fullscreen.
     }
+  }
+
+  private openAccount(initialMode: 'login' | 'signup' = 'login', from: 'menu' | 'tracktime' | 'online' = 'menu'): void {
+    this.endPage();
+    this.hideOverlay();
+    this.activePage = 'account';
+    this.accountReturn = from;
+    this.app.classList.remove('is-session');
+    this.sessionRoot.classList.remove('is-active');
+    const page = new AccountPage(this.screenRoot, this.auth, {
+      onBack: () => { this.audio.uiBack(); this.handleAccountBack(); },
+      onAuthChanged: () => { /* The account page shows the logged-in card itself. */ },
+    }, initialMode);
+    this.pageCleanup = () => page.destroy();
+  }
+
+  private handleAccountBack(): void {
+    if (this.accountReturn === 'tracktime') this.openTrackTime();
+    else if (this.accountReturn === 'online') this.openOnline();
+    else this.openMenu();
+  }
+
+  private openTrackTime(): void {
+    this.endPage();
+    this.hideOverlay();
+    this.activePage = 'tracktime';
+    this.ttResultToken += 1;
+    this.app.classList.remove('is-session');
+    this.sessionRoot.classList.remove('is-active');
+    const page = new TrackTimePage(this.screenRoot, this.save, this.auth, {
+      onBack: () => { this.audio.uiBack(); this.openMenu(); },
+      onLogin: () => { this.audio.uiClick(); this.openAccount('login', 'tracktime'); },
+      onStart: (trackId, driverId) => {
+        this.save.favouriteTrackId = trackId;
+        this.save.favouriteDriverId = driverId;
+        persistSave(this.save);
+        this.audio.uiConfirm();
+        this.startTrackTime(trackId, driverId);
+      },
+    });
+    this.pageCleanup = () => page.destroy();
+  }
+
+  private openOnline(): void {
+    this.endPage();
+    this.hideOverlay();
+    this.activePage = 'online';
+    this.app.classList.remove('is-session');
+    this.sessionRoot.classList.remove('is-active');
+    const page = new OnlinePage(this.screenRoot, this.save, this.auth, {
+      onBack: () => { this.audio.uiBack(); this.openMenu(); },
+      onLogin: () => { this.audio.uiClick(); this.openAccount('login', 'online'); },
+      onRaceStart: (start, room) => { this.audio.uiConfirm(); this.startOnlineRace(start, room); },
+    });
+    this.pageCleanup = () => page.destroy();
   }
 
   private openSettings(): void {
@@ -434,6 +535,7 @@ export class App {
     const mandatoryPit = mandatoryPitFor(weather, laps, sprint);
     const seed = `${track.id}-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
     return {
+      kind: 'race',
       context: state.context,
       trackId: track.id,
       playerDriverId: state.playerDriverId,
@@ -482,12 +584,85 @@ export class App {
     this.showPreRaceOverlay(flow);
   }
 
+  // ───────────────────────────── Track Time & Online ─────────────────────────────
+
+  private startTrackTime(trackId: string, driverId: string): void {
+    this.endPage();
+    this.hideOverlay();
+    const track = TRACK_MAP[trackId] ?? TRACKS[0];
+    const base = this.defaultStandaloneSetup();
+    const flow = this.newFlowFromSetup({
+      ...base, context: 'standalone', trackId: track.id, playerDriverId: driverId,
+      format: 'quick', distanceKey: 'blitz', weather: 'dry', strictness: 'standard', startTyre: 'M',
+    });
+    flow.kind = 'timetrial';
+    flow.laps = 3;
+    flow.sprint = true;
+    flow.mandatoryPit = false;
+    flow.scoring = 'none';
+    flow.sessionLabel = 'TRACK TIME';
+    flow.grid = [flow.playerDriverId];
+    flow.gridTimes = undefined;
+    flow.gridSource = 'simulated qualifying';
+    flow.quali = undefined;
+    flow.mode = 'race';
+    this.session = flow;
+    this.mountRaceEngine(flow);
+    this.showPreRaceOverlay(flow);
+  }
+
+  private startOnlineRace(start: RaceStart, room: OnlineRoom): void {
+    const me = this.auth.state.user;
+    if (!me) { room.leave(); this.openOnline(); return; }
+    this.endPage();
+    this.hideOverlay();
+    const track = TRACK_MAP[start.trackId] ?? TRACKS[0];
+    const mine = start.players.find((p) => p.userId === me.id)
+      ?? { userId: me.id, username: me.username, driverId: this.save.favouriteDriverId };
+    const base = this.defaultStandaloneSetup();
+    const flow = this.newFlowFromSetup({
+      ...base, context: 'standalone', trackId: track.id, playerDriverId: mine.driverId,
+      format: 'quick', distanceKey: 'blitz', weather: 'dry', strictness: 'standard', pace: 'normal', startTyre: 'M',
+    });
+    flow.kind = 'online';
+    flow.laps = Math.max(1, start.laps);
+    flow.sprint = true;
+    flow.mandatoryPit = false;
+    flow.scoring = 'none';
+    flow.sessionLabel = 'ONLINE RACE';
+    flow.grid = [mine.driverId];
+    flow.gridTimes = undefined;
+    flow.gridSource = 'simulated qualifying';
+    flow.quali = undefined;
+    flow.mode = 'race';
+    flow.online = {
+      room, start, myUserId: me.id, rivals: new Map(), finishes: new Map(),
+      lastSendAt: 0, localFinish: null, sentFinish: false,
+    };
+    this.session = flow;
+    room.setHandlers({
+      onStatus: (status) => {
+        if (status === 'error' && this.session === flow && flow.kind === 'online') this.toast('Online room connection lost.');
+      },
+      onState: (st) => { this.applyOnlineState(flow, st); },
+      onFinish: (fin) => { this.applyOnlineFinish(flow, fin); },
+    });
+    this.mountEngine(flow, this.raceConfig(flow));
+    this.input?.setEnabled(true);
+    this.engine?.go();
+    this.hideOverlay();
+    this.showOnlinePanel(true);
+    this.onlinePanelKey = '';
+    this.updateOnlinePanel(flow);
+  }
+
   private ensureSessionShell(): void {
     if (this.hud) return;
     this.sessionRoot.innerHTML = `
       <canvas id="game-canvas" class="game-canvas" aria-label="Race circuit seen from above"></canvas>
       <div class="session-vignette" aria-hidden="true"></div>
-      ${hudMarkup()}`;
+      ${hudMarkup()}
+      <div id="online-rivals" class="online-rivals glass" hidden></div>`;
     this.hud = new Hud(this.sessionRoot, {
       layout: this.save.settings.hudLayout,
       onSaveLayout: (layout) => {
@@ -536,6 +711,7 @@ export class App {
         this.hud?.update(snap);
         this.audio.update(snap);
         this.input?.poll();
+        if (flow.kind === 'online') this.broadcastOnlineState(flow, snap);
         // The pit wall mechanic reads new radio calls aloud (browser voice, no data sent).
         for (const m of snap.messages) {
           if (m.id > this.lastSpokenId) {
@@ -570,11 +746,24 @@ export class App {
     this.lastSpokenId = 0;
     this.hud!.show();
     engine.start();
+    if (flow.kind === 'online' && flow.online) {
+      this.showOnlinePanel(true);
+      this.onlinePanelKey = '';
+      for (const r of flow.online.rivals.values()) {
+        engine.setGhostRival(r.userId, {
+          s: r.s, d: r.d, angle: r.angle, lapsCompleted: r.lapsCompleted,
+          bestLap: r.bestLap, lastLap: r.lastLap, finished: r.finished, retired: r.retired,
+          finishTime: r.finishedAt ?? null,
+        });
+      }
+    } else {
+      this.showOnlinePanel(false);
+    }
     return engine;
   }
 
   private raceConfig(flow: SessionFlow): EngineConfig {
-    return {
+    const base: EngineConfig = {
       mode: 'race',
       trackId: flow.trackId,
       playerDriverId: flow.playerDriverId,
@@ -593,6 +782,27 @@ export class App {
       camera: this.save.settings.camera,
       racingLine: this.save.settings.racingLine,
     };
+    if (flow.kind === 'timetrial') {
+      return {
+        ...base, grid: [flow.playerDriverId], totalLaps: flow.laps, mandatoryPit: false,
+        scoring: 'none', isSprintRace: true, sessionLabel: 'TRACK TIME',
+        strictness: 'standard', weather: 'dry', timeTrial: true,
+      };
+    }
+    if (flow.kind === 'online' && flow.online) {
+      const { start, myUserId } = flow.online;
+      const rivals = start.players
+        .filter((p) => p.userId !== myUserId)
+        .map((p) => ({ id: p.userId, username: p.username, driverId: p.driverId }));
+      return {
+        ...base, grid: [flow.playerDriverId], totalLaps: flow.laps, mandatoryPit: false,
+        scoring: 'none', isSprintRace: true, sessionLabel: 'ONLINE RACE',
+        seed: `online-${start.trackId}-${Math.floor(start.startAt / 1000)}`,
+        ghostRivals: rivals, syncStartAt: start.startAt, timeTrial: true,
+        strictness: 'standard', weather: 'dry', pace: 'normal',
+      };
+    }
+    return base;
   }
 
   private mountRaceEngine(flow: SessionFlow): void {
@@ -806,6 +1016,7 @@ export class App {
       phase: snap?.phase ?? 'racing',
       settings: this.save.settings,
       context: flow.context,
+      allowRestart: flow.kind !== 'online',
     }));
   }
 
@@ -872,6 +1083,10 @@ export class App {
   }
 
   private endSession(): void {
+    const flow = this.session;
+    if (flow?.kind === 'online') flow.online?.room.leave();
+    this.showOnlinePanel(false);
+    this.ttResultToken += 1;
     this.destroyEngine();
     this.hideOverlay();
     this.hud?.setEditMode(false);
@@ -900,6 +1115,13 @@ export class App {
     flow.result = result;
     const track = TRACK_MAP[flow.trackId] ?? TRACKS[0];
     const playerRow = result.classification.find((c) => c.driverId === flow.playerDriverId);
+
+    // Online races use their own results screen and never touch the Track Time leaderboard.
+    if (flow.kind === 'online') {
+      this.finishOnlineRace(flow, result, playerRow);
+      return;
+    }
+
     let newBest = false;
     if (playerRow?.bestLap != null && playerRow.status !== 'dsq') {
       const prev = this.save.bestLaps[flow.trackId];
@@ -910,6 +1132,47 @@ export class App {
         newBest = true;
       }
     }
+    persistSave(this.save);
+
+    // Track Time: show the solo result and post the best clean lap to the leaderboard.
+    if (flow.kind === 'timetrial') {
+      this.ttResultToken += 1;
+      const token = this.ttResultToken;
+      const bestLap = playerRow?.bestLap ?? null;
+      this.setOverlay('tracktime-result', trackTimeResultMarkup({
+        track,
+        driverId: flow.playerDriverId,
+        bestLap,
+        raceTime: result.raceTime,
+        newPersonalBest: newBest,
+        loggedIn: !!this.auth.state.user,
+        configured: this.auth.state.configured,
+      }));
+      if (newBest) window.setTimeout(() => this.toast(`New personal best at ${track.shortName}: ${formatLapTime(bestLap)}`), 500);
+      const user = this.auth.state.user;
+      if (user && bestLap != null) {
+        const lapMs = Math.round(bestLap * 1000);
+        void submitTrackTimeLap({ userId: user.id, trackId: flow.trackId, lapTimeMs: lapMs, driverId: flow.playerDriverId, assists: flow.assists })
+          .then(async () => {
+            if (token !== this.ttResultToken) return;
+            let rank: number | null = null;
+            try { rank = await fetchTrackTimeRank(flow.trackId, user.id); } catch { /* Rank is optional. */ }
+            if (token !== this.ttResultToken) return;
+            const el = document.getElementById('tt-submit-status');
+            if (el) el.innerHTML = `${icon('check')}<span>Saved to the ${escapeHtml(track.shortName)} Track Time leaderboard${rank ? ` — you are P${rank}` : ''}.</span>`;
+          })
+          .catch((error: unknown) => {
+            if (token !== this.ttResultToken) return;
+            const el = document.getElementById('tt-submit-status');
+            if (!el) return;
+            el.innerHTML = `${icon('warning')}<span></span>`;
+            const span = el.querySelector('span');
+            if (span) span.textContent = `Could not save your lap: ${error instanceof Error ? error.message : 'unknown error'}`;
+          });
+      }
+      return;
+    }
+
     if (flow.context === 'championship') {
       const champ = this.save.championship;
       if (champ && !champ.results.some((r) => r.round === track.round)) {
@@ -941,6 +1204,207 @@ export class App {
     const podium = pos <= 3 && !result.dsq && playerRow?.status !== 'dnf';
     this.setOverlay('results', html + (podium ? confettiMarkup() : ''));
     if (newBest) window.setTimeout(() => this.toast(`New personal best at ${track.shortName}: ${formatLapTime(playerRow?.bestLap)}`), 500);
+  }
+
+  private finishOnlineRace(flow: SessionFlow, _result: SessionResult, playerRow: SessionClassificationRow | undefined): void {
+    const o = flow.online;
+    if (!o) return;
+    const retired = playerRow?.status === 'dnf' || playerRow?.status === 'dsq';
+    // Use the shared start time, not the local race clock: all players' finish times
+    // are then measured from the same moment, even if one page loaded a little late.
+    const sharedTime = Math.max(0, (Date.now() - o.start.startAt) / 1000);
+    const finishTime = retired ? null : sharedTime;
+    const bestLap = playerRow?.bestLap ?? null;
+    o.localFinish = { finishTime, bestLap, retired, lapsCompleted: playerRow?.laps ?? flow.laps };
+    if (!o.sentFinish) {
+      o.sentFinish = true;
+      o.room.sendFinish({ raceTime: finishTime ?? sharedTime, bestLap, retired });
+    }
+    this.refreshOnlineResultsOverlay(flow);
+  }
+
+  private refreshOnlineResultsOverlay(flow: SessionFlow): void {
+    const o = flow.online;
+    if (!o) return;
+    const track = TRACK_MAP[flow.trackId] ?? TRACKS[0];
+    const rows = this.buildOnlineResults(flow);
+    const myRow = rows.find((r) => r.isMe);
+    this.setOverlay('online-results', onlineResultsMarkup({
+      track, laps: flow.laps, rows, myBest: o.localFinish?.bestLap ?? null, myPosition: myRow?.rank ?? rows.length,
+    }));
+  }
+
+  private buildOnlineResults(flow: SessionFlow): OnlineResultRow[] {
+    const o = flow.online;
+    if (!o) return [];
+    const me = this.auth.state.user;
+    const L = this.engine?.track.L ?? 1;
+    const entries: { row: OnlineResultRow; progress: number }[] = [];
+    const myCar = flow.latest?.cars.find((c) => c.isPlayer);
+    const lf = o.localFinish;
+    if (me) {
+      const finished = !!lf && !lf.retired && lf.finishTime != null;
+      const retired = !!lf?.retired;
+      const lapsCompleted = lf?.lapsCompleted ?? myCar?.lapsCompleted ?? 0;
+      entries.push({
+        row: {
+          rank: 0, userId: me.id, username: me.username, driverId: flow.playerDriverId,
+          bestLap: lf?.bestLap ?? myCar?.bestLap ?? null,
+          finishTime: finished ? lf!.finishTime : null,
+          lapsCompleted, retired, finished, isMe: true,
+        },
+        progress: finished ? flow.laps * L : lapsCompleted * L + (this.engine?.player.s ?? 0),
+      });
+    }
+    for (const p of o.start.players) {
+      if (p.userId === o.myUserId) continue;
+      const r = o.rivals.get(p.userId);
+      const fin = o.finishes.get(p.userId);
+      const retired = fin?.retired ?? r?.retired ?? false;
+      const finishTime = !retired ? (fin?.raceTime ?? (r?.finished ? (r.finishedAt ?? null) : null)) : null;
+      const finished = finishTime != null;
+      const lapsCompleted = Math.max(0, r?.lapsCompleted ?? 0);
+      entries.push({
+        row: {
+          rank: 0, userId: p.userId, username: r?.username ?? fin?.username ?? p.username, driverId: p.driverId,
+          bestLap: fin?.bestLap ?? r?.bestLap ?? null,
+          finishTime, lapsCompleted, retired, finished, isMe: false,
+        },
+        progress: finished ? flow.laps * L : lapsCompleted * L + (r?.s ?? 0),
+      });
+    }
+    entries.sort((a, b) => {
+      if (a.row.retired !== b.row.retired) return a.row.retired ? 1 : -1;
+      if (a.row.finished !== b.row.finished) return a.row.finished ? -1 : 1;
+      if (a.row.finished && b.row.finished) return (a.row.finishTime ?? 0) - (b.row.finishTime ?? 0);
+      return b.progress - a.progress;
+    });
+    return entries.map((e, i) => ({ ...e.row, rank: i + 1 }));
+  }
+
+  private applyOnlineState(flow: SessionFlow, st: RivalState): void {
+    const o = flow.online;
+    if (!o || st.userId === o.myUserId) return;
+    const prev = o.rivals.get(st.userId);
+    const fin = o.finishes.get(st.userId);
+    // A late position message must not undo a finish that already arrived.
+    const merged: RivalState = {
+      userId: st.userId,
+      username: st.username || prev?.username || 'Player',
+      s: st.s, d: st.d, angle: st.angle, lapsCompleted: st.lapsCompleted,
+      bestLap: fin?.bestLap ?? st.bestLap, lastLap: st.lastLap,
+      finished: fin ? !fin.retired : st.finished, retired: fin ? fin.retired : st.retired,
+      finishedAt: fin ? fin.raceTime : (st.finishedAt ?? prev?.finishedAt ?? null),
+      raceTime: st.raceTime,
+    };
+    o.rivals.set(st.userId, merged);
+    if (this.session === flow && this.engine && !flow.finished) {
+      this.engine.setGhostRival(st.userId, {
+        s: merged.s, d: merged.d, angle: merged.angle, lapsCompleted: merged.lapsCompleted,
+        bestLap: merged.bestLap, lastLap: merged.lastLap, finished: merged.finished, retired: merged.retired,
+        finishTime: merged.finishedAt ?? this.engine.raceTime,
+      });
+    }
+    if (!flow.finished) this.updateOnlinePanel(flow);
+  }
+
+  private applyOnlineFinish(flow: SessionFlow, fin: RivalFinish): void {
+    const o = flow.online;
+    if (!o) return;
+    o.finishes.set(fin.userId, fin);
+    const prev = o.rivals.get(fin.userId);
+    if (prev) {
+      o.rivals.set(fin.userId, {
+        ...prev, finished: !fin.retired, retired: fin.retired, finishedAt: fin.raceTime,
+        raceTime: fin.raceTime, bestLap: fin.bestLap ?? prev.bestLap, username: fin.username || prev.username,
+      });
+    }
+    if (this.session === flow && this.engine && !flow.finished) {
+      this.engine.setGhostRival(fin.userId, {
+        s: prev?.s ?? 0, d: prev?.d ?? 0, angle: prev?.angle ?? 0, lapsCompleted: flow.laps,
+        bestLap: fin.bestLap ?? prev?.bestLap ?? null, lastLap: prev?.lastLap ?? null,
+        finished: !fin.retired, retired: fin.retired, finishTime: fin.raceTime,
+      });
+    }
+    if (!flow.finished) this.updateOnlinePanel(flow);
+  }
+
+  private broadcastOnlineState(flow: SessionFlow, snap: SessionSnapshot): void {
+    const o = flow.online;
+    if (!o || snap.phase !== 'racing' || snap.paused) return;
+    const now = performance.now();
+    if (now - o.lastSendAt < 180) return;
+    o.lastSendAt = now;
+    const car = snap.cars.find((c) => c.isPlayer);
+    const p = this.engine?.player;
+    if (!car || !p) return;
+    o.room.sendState({
+      userId: o.myUserId, s: p.s, d: p.d, angle: car.angle, lapsCompleted: car.lapsCompleted,
+      bestLap: car.bestLap, lastLap: car.lastLap, finished: car.finished,
+      retired: car.status === 'retired', raceTime: snap.raceTime, finishedAt: null,
+    });
+    this.updateOnlinePanel(flow);
+  }
+
+  private showOnlinePanel(on: boolean): void {
+    const panel = document.getElementById('online-rivals');
+    if (!panel) return;
+    panel.hidden = !on;
+    if (!on) {
+      panel.innerHTML = '';
+      this.onlinePanelKey = '';
+    }
+  }
+
+  /** Live order of the players in an online room: usernames, laps and best laps. */
+  private updateOnlinePanel(flow: SessionFlow): void {
+    const panel = document.getElementById('online-rivals');
+    const o = flow.online;
+    if (!panel || panel.hidden || !o) return;
+    const L = this.engine?.track.L ?? 1;
+    const me = this.auth.state.user;
+    const p = this.engine?.player;
+    const car = flow.latest?.cars.find((c) => c.isPlayer);
+    const rows: { name: string; isMe: boolean; lap: number; best: number | null; progress: number; status: string; color: string }[] = [];
+    if (me && car) {
+      const retired = car.status === 'retired';
+      const finished = car.finished || !!o.localFinish;
+      rows.push({
+        name: me.username, isMe: true, lap: Math.min(flow.laps, car.lapsCompleted + 1), best: car.bestLap,
+        progress: finished ? flow.laps * L : car.lapsCompleted * L + (p?.s ?? 0),
+        status: retired ? 'DNF' : finished ? 'FINISHED' : '', color: car.teamColor,
+      });
+    }
+    for (const member of o.start.players) {
+      if (member.userId === o.myUserId) continue;
+      const r = o.rivals.get(member.userId);
+      const fin = o.finishes.get(member.userId);
+      const retired = fin?.retired ?? r?.retired ?? false;
+      const finished = !!fin && !fin.retired;
+      const laps = r?.lapsCompleted ?? 0;
+      const d = DRIVER_MAP[member.driverId];
+      rows.push({
+        name: r?.username ?? fin?.username ?? member.username, isMe: false,
+        lap: Math.min(flow.laps, laps + 1), best: fin?.bestLap ?? r?.bestLap ?? null,
+        progress: finished ? flow.laps * L : laps * L + (r?.s ?? 0),
+        status: retired ? 'DNF' : finished ? 'FINISHED' : r ? '' : 'CONNECTING',
+        color: (d ? TEAM_MAP[d.teamId]?.color : undefined) ?? '#7f93ad',
+      });
+    }
+    rows.sort((a, b) => b.progress - a.progress);
+    const key = rows.map((r) => `${r.name}:${r.lap}:${r.best ?? ''}:${r.status}:${Math.floor(r.progress / 8)}`).join('|');
+    if (key === this.onlinePanelKey) return;
+    this.onlinePanelKey = key;
+    panel.innerHTML = `
+      <div class="orv-head"><span class="eyebrow">ONLINE RACE</span><span class="orv-code">ROOM ${escapeHtml(o.room.code)}</span></div>
+      <div class="orv-rows">${rows.map((r, i) => `
+        <div class="orv-row${r.isMe ? ' is-me' : ''}">
+          <span class="orv-pos">${i + 1}</span>
+          <i class="orv-bar" style="background:${r.color}"></i>
+          <span class="orv-name">${escapeHtml(r.name)}${r.isMe ? '<em>YOU</em>' : ''}<small>LAP ${r.lap}/${flow.laps}${r.status ? ` · ${r.status}` : ''}</small></span>
+          <span class="orv-best">${r.best != null ? formatLapTime(r.best) : '—'}</span>
+        </div>`).join('')}
+      </div>`;
   }
 
   // ───────────────────────────── Overlay click handling ─────────────────────────────
@@ -1070,7 +1534,8 @@ export class App {
       }
       if (action === 'back-to-setup') {
         this.audio.uiBack();
-        this.quitToSetup();
+        if (flow.kind === 'timetrial') { this.endSession(); this.openTrackTime(); }
+        else this.quitToSetup();
         return;
       }
       return;
@@ -1124,6 +1589,7 @@ export class App {
           this.resumeRace();
           break;
         case 'restart-session':
+          if (flow.kind === 'online') break;
           this.audio.uiClick();
           this.restartFromPause();
           break;
@@ -1175,7 +1641,7 @@ export class App {
       if (!flow) return;
       switch (action) {
         case 'race-again':
-          if (flow.context !== 'standalone') return;
+          if (flow.context !== 'standalone' || flow.kind !== 'race') return;
           this.audio.uiConfirm();
           flow.raceNonce += 1;
           this.hideOverlay();
@@ -1184,7 +1650,8 @@ export class App {
           break;
         case 'back-to-setup':
           this.audio.uiBack();
-          this.quitToSetup();
+          if (flow.kind === 'timetrial') { this.endSession(); this.openTrackTime(); }
+          else this.quitToSetup();
           break;
         case 'next-round': {
           this.audio.uiConfirm();
@@ -1203,6 +1670,52 @@ export class App {
           this.audio.uiBack();
           this.endSession();
           this.openMenu();
+          break;
+      }
+      return;
+    }
+
+    if (type === 'tracktime-result') {
+      const flow = this.session;
+      if (!flow) return;
+      switch (action) {
+        case 'quit-menu':
+          this.audio.uiBack();
+          this.endSession();
+          this.openMenu();
+          break;
+        case 'tracktime-again':
+          this.audio.uiConfirm();
+          flow.raceNonce += 1;
+          this.hideOverlay();
+          this.mountRaceEngine(flow);
+          this.showPreRaceOverlay(flow);
+          break;
+        case 'tracktime-back':
+          this.audio.uiClick();
+          this.endSession();
+          this.openTrackTime();
+          break;
+        case 'tt-login':
+          this.audio.uiClick();
+          this.endSession();
+          this.openAccount('login', 'tracktime');
+          break;
+      }
+      return;
+    }
+
+    if (type === 'online-results') {
+      switch (action) {
+        case 'quit-menu':
+          this.audio.uiBack();
+          this.endSession();
+          this.openMenu();
+          break;
+        case 'online-again':
+          this.audio.uiClick();
+          this.endSession();
+          this.openOnline();
           break;
       }
     }

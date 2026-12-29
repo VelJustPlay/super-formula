@@ -1,0 +1,240 @@
+import { DRIVERS, DRIVER_MAP, TEAMS, TEAM_MAP, teamDrivers } from '../data/teams';
+import { TRACKS, TRACK_MAP, formatLapRecord, type TrackDef } from '../data/tracks';
+import type { SaveData } from '../core/storage';
+import { escapeHtml, formatLapTime, flagBadge } from '../core/format';
+import type { AuthManager } from '../net/auth';
+import { fetchTrackTimeLeaderboard, type LeaderboardRow } from '../net/leaderboard';
+import { trackSvg } from './trackSvg';
+import { icon } from './icons';
+import { ASSIST_META } from './setupModel';
+
+export interface TrackTimeCallbacks {
+  onBack(): void;
+  onStart(trackId: string, driverId: string): void;
+  onLogin(): void;
+}
+
+/**
+ * Track Time: a 3-lap solo time attack on one circuit. This is the only page
+ * that shows the global Track Time leaderboard.
+ */
+export class TrackTimePage {
+  private trackId: string;
+  private driverId: string;
+  private rows: LeaderboardRow[] = [];
+  private loading = false;
+  private error = '';
+  private token = 0;
+  private page: HTMLElement | null = null;
+  private unsub: (() => void) | null = null;
+
+  constructor(
+    private root: HTMLElement,
+    private save: SaveData,
+    private auth: AuthManager,
+    private cb: TrackTimeCallbacks,
+  ) {
+    this.trackId = TRACK_MAP[save.favouriteTrackId] ? save.favouriteTrackId : TRACKS[0].id;
+    this.driverId = DRIVER_MAP[save.favouriteDriverId] ? save.favouriteDriverId : DRIVERS[0].id;
+    this.render();
+    void this.loadBoard();
+    this.unsub = auth.onChange(() => {
+      if (this.page?.isConnected) this.render();
+    });
+  }
+
+  destroy(): void {
+    this.unsub?.();
+    this.unsub = null;
+  }
+
+  private track(): TrackDef {
+    return TRACK_MAP[this.trackId] ?? TRACKS[0];
+  }
+
+  private async loadBoard(): Promise<void> {
+    const token = ++this.token;
+    this.loading = true;
+    this.error = '';
+    if (this.page?.isConnected) this.renderBoard();
+    try {
+      if (!this.auth.state.configured) {
+        this.rows = [];
+      } else {
+        const rows = await fetchTrackTimeLeaderboard(this.trackId, 30, this.auth.state.user?.id ?? null);
+        if (token !== this.token) return;
+        this.rows = rows;
+      }
+    } catch (error) {
+      if (token !== this.token) return;
+      this.rows = [];
+      this.error = error instanceof Error ? error.message : 'Could not load the leaderboard.';
+    }
+    this.loading = false;
+    if (this.page?.isConnected) this.renderBoard();
+  }
+
+  private boardMarkup(): string {
+    const state = this.auth.state;
+    const track = this.track();
+    let body: string;
+    if (!state.configured) {
+      body = `<div class="tt-board-empty">${icon('info')}<b>LEADERBOARD OFFLINE</b><span>Connect Supabase to load and post Track Time laps. See SUPABASE_SETUP.md.</span></div>`;
+    } else if (this.loading) {
+      body = `<div class="tt-board-empty"><b>LOADING TIMES…</b><span>Reading the fastest laps for ${escapeHtml(track.shortName)}.</span></div>`;
+    } else if (this.error) {
+      body = `<div class="tt-board-empty is-error">${icon('warning')}<b>COULD NOT LOAD THE BOARD</b><span>${escapeHtml(this.error)}</span><button class="btn btn-ghost btn-sm" type="button" data-action="tt-retry">TRY AGAIN</button></div>`;
+    } else if (!this.rows.length) {
+      body = `<div class="tt-board-empty">${icon('clock')}<b>NO TIMES YET</b><span>Be the first player to set a clean lap at ${escapeHtml(track.shortName)}.</span></div>`;
+    } else {
+      body = `<div class="tt-board-rows">${this.rows.map((r) => {
+        const d = r.driverId ? DRIVER_MAP[r.driverId] : undefined;
+        const when = r.achievedAt ? new Date(r.achievedAt).toLocaleDateString() : '';
+        const assist = r.assists ? (ASSIST_META.find((a) => a.id === r.assists)?.label ?? r.assists) : '';
+        return `
+          <div class="tt-row${r.isMe ? ' is-me' : ''}${r.rank <= 3 ? ' is-podium' : ''}">
+            <span class="tt-rank">${r.rank}</span>
+            <span class="tt-user">${escapeHtml(r.username)}${r.isMe ? '<em>YOU</em>' : ''}<small>${d ? `${escapeHtml(d.lastName)}${assist ? ` · assists ${escapeHtml(assist.toLowerCase())}` : ''}` : ''}</small></span>
+            <span class="tt-time">${formatLapTime(r.lapTimeMs / 1000)}</span>
+            <span class="tt-date">${escapeHtml(when)}</span>
+          </div>`;
+      }).join('')}</div>`;
+    }
+    return `
+      <div class="tt-board-head">
+        <div><span class="eyebrow">GLOBAL · BEST CLEAN LAP</span><h3>${flagBadge(track.flag)} ${escapeHtml(track.shortName)} LEADERBOARD</h3></div>
+        <span class="hint">${this.rows.length ? `TOP ${this.rows.length}` : 'TRACK TIME ONLY'}</span>
+      </div>
+      ${body}`;
+  }
+
+  private renderBoard(): void {
+    const board = this.page?.querySelector<HTMLElement>('#tt-board');
+    if (board) board.innerHTML = this.boardMarkup();
+  }
+
+  private template(): string {
+    const track = this.track();
+    const driver = DRIVER_MAP[this.driverId] ?? DRIVERS[0];
+    const team = TEAM_MAP[driver.teamId];
+    const state = this.auth.state;
+    const best = this.save.bestLaps[track.id];
+    const trackOptions = TRACKS.map((t) => `<option value="${t.id}">R${String(t.round).padStart(2, '0')} · ${escapeHtml(t.shortName)} — ${escapeHtml(t.circuitName)}</option>`).join('');
+    const driverOptions = TEAMS.map((t) => `<optgroup label="${escapeHtml(t.name)}">${teamDrivers(t.id).map((d) => `<option value="${d.id}">${escapeHtml(d.name)} · #${d.number}</option>`).join('')}</optgroup>`).join('');
+    let accountLine: string;
+    if (!state.configured) {
+      accountLine = `<span class="tt-account is-guest">${icon('info')}Leaderboard is offline until Supabase is connected.</span>`;
+    } else if (state.user) {
+      accountLine = `<span class="tt-account is-in">${icon('check')}Posting as <b>${escapeHtml(state.user.username)}</b></span>`;
+    } else {
+      accountLine = `<span class="tt-account is-guest">${icon('lock')}Log in to post your time. <button class="link-btn" type="button" data-action="tt-login">LOG IN</button></span>`;
+    }
+    return `
+      <section class="page page-tracktime" aria-label="Track Time">
+        <header class="topbar">
+          <button class="btn btn-ghost btn-back" type="button" data-action="back">${icon('chevronLeft')}<span>MENU</span></button>
+          <div class="topbar-title">
+            <span class="eyebrow">SINGLE PLAYER · 3 LAPS · CLEAN LAP COUNTS</span>
+            <h1>TRACK TIME</h1>
+          </div>
+          <div class="topbar-side"><span class="ctx-chip">${icon('clock')} LEADERBOARD MODE</span></div>
+        </header>
+
+        <div class="tt-layout">
+          <div class="tt-left">
+            <div class="tt-hero card" style="--accent:${team.color}">
+              <div class="tt-hero-head">
+                <div>
+                  <span class="eyebrow">ROUND ${String(track.round).padStart(2, '0')} · ${escapeHtml(track.country)}</span>
+                  <h2>${escapeHtml(track.gpName)}</h2>
+                  <p>${escapeHtml(track.circuitName)} · ${(track.length / 1000).toFixed(3)} km · ${track.corners} turns</p>
+                </div>
+                <span class="tt-hero-lap">${escapeHtml(formatLapRecord(track.lapRecord))}<small>LAP RECORD</small></span>
+              </div>
+              <div class="tt-hero-map">${trackSvg(track.id, 'tt-track-svg', true)}</div>
+              <div class="tt-hero-foot">
+                <span class="best-chip${best ? '' : ' is-empty'}">${icon('clock')} ${best ? `YOUR BEST ${formatLapTime(best.time)}` : 'NO PERSONAL BEST YET'}</span>
+                <span class="tt-best-note">${best ? `Set with ${escapeHtml(DRIVER_MAP[best.driverId]?.lastName ?? 'a car')}` : 'Laps with a cut are deleted.'}</span>
+              </div>
+            </div>
+
+            <div class="tt-setup card">
+              <div class="section-head">
+                <div><span class="eyebrow">YOUR RUN</span><h3>PICK A CAR AND A CIRCUIT</h3></div>
+                <span class="hint">Dry track · 3 laps · no pit stop</span>
+              </div>
+              <div class="tt-fields">
+                <label class="field">
+                  <span>Circuit</span>
+                  <select class="field-select" id="tt-track" aria-label="Circuit">${trackOptions}</select>
+                </label>
+                <label class="field">
+                  <span>Team and driver</span>
+                  <select class="field-select" id="tt-driver" aria-label="Driver">${driverOptions}</select>
+                </label>
+              </div>
+              <div class="tt-car-line">
+                <span class="tt-team-bar" style="background:${team.color}"></span>
+                <b>${flagBadge(driver.flag)} ${escapeHtml(driver.name)}</b>
+                <span>${escapeHtml(team.shortName)} · #${driver.number}</span>
+                <span class="tt-assists">Assists: ${escapeHtml((ASSIST_META.find((a) => a.id === this.save.settings.assists)?.label ?? 'Some').toUpperCase())}</span>
+              </div>
+              <ul class="tt-rules">
+                <li>${icon('flag')}<span>Lap 1 starts from the grid. Your <b>fastest clean lap</b> over the 3 laps is your Track Time.</span></li>
+                <li>${icon('warning')}<span>Two cuts in one lap delete that lap. The race rules stay relaxed: only clear cuts count.</span></li>
+                <li>${icon('trophy')}<span>The fastest lap of every player is saved on the circuit's leaderboard when you are logged in.</span></li>
+              </ul>
+              ${accountLine}
+              <button class="btn btn-primary btn-lg btn-block" type="button" data-action="tt-start">${icon('play')}START TRACK TIME</button>
+            </div>
+          </div>
+
+          <div class="tt-right card">
+            <div id="tt-board">${this.boardMarkup()}</div>
+            <p class="tt-board-note">${icon('info')}<span>The leaderboard is only for Track Time. Race and online race results are not saved here.</span></p>
+          </div>
+        </div>
+      </section>`;
+  }
+
+  private render(): void {
+    this.root.innerHTML = this.template();
+    this.page = this.root.querySelector<HTMLElement>('.page-tracktime');
+    if (!this.page) return;
+    const trackSel = this.page.querySelector<HTMLSelectElement>('#tt-track');
+    if (trackSel) trackSel.value = this.trackId;
+    const driverSel = this.page.querySelector<HTMLSelectElement>('#tt-driver');
+    if (driverSel) driverSel.value = this.driverId;
+    this.page.addEventListener('click', this.onClick);
+    this.page.addEventListener('change', this.onChange);
+  }
+
+  private onClick = (e: MouseEvent): void => {
+    const target = e.target as HTMLElement | null;
+    const actionEl = target?.closest<HTMLElement>('[data-action]');
+    if (!actionEl) return;
+    const action = actionEl.dataset.action;
+    if (action === 'back') { this.cb.onBack(); return; }
+    if (action === 'tt-login') { this.cb.onLogin(); return; }
+    if (action === 'tt-retry') { void this.loadBoard(); return; }
+    if (action === 'tt-start') {
+      this.save.favouriteTrackId = this.trackId;
+      this.save.favouriteDriverId = this.driverId;
+      this.cb.onStart(this.trackId, this.driverId);
+    }
+  };
+
+  private onChange = (e: Event): void => {
+    const el = e.target as HTMLSelectElement | null;
+    if (!el || el.tagName !== 'SELECT') return;
+    if (el.id === 'tt-track') {
+      this.trackId = TRACK_MAP[el.value] ? el.value : TRACKS[0].id;
+      this.rows = [];
+      this.render();
+      void this.loadBoard();
+    } else if (el.id === 'tt-driver') {
+      this.driverId = DRIVER_MAP[el.value] ? el.value : DRIVERS[0].id;
+      this.render();
+    }
+  };
+}

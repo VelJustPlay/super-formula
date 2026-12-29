@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Super Formula \u2014 a simple top-down 2D racing game with 24 real circuits, a live pit wall mechanic, realistic pit stops, an on-screen joystick on phone and tablet, and the 2026 grid.",
+  "description": "Super Formula — a simple top-down 2D racing game with 24 real circuits, a live pit wall mechanic, realistic pit stops, an on-screen joystick on phone and tablet, and the 2026 grid.",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc --noEmit && vite build",
@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.2.8",
-    "@fontsource/barlow-condensed": "^5.2.8"
+    "@fontsource/barlow-condensed": "^5.2.8",
+    "@supabase/supabase-js": "^2.121.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

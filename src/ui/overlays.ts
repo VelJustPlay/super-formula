@@ -268,6 +268,8 @@ export interface PauseArgs {
   phase: string;
   settings: Settings;
   context: 'standalone' | 'championship';
+  /** Online races cannot be restarted alone; the button is hidden for them. */
+  allowRestart?: boolean;
 }
 
 export function pauseMarkup(a: PauseArgs): string {
@@ -311,7 +313,7 @@ export function pauseMarkup(a: PauseArgs): string {
         <button class="btn btn-ghost btn-danger-ghost" type="button" data-action="quit-menu">${icon('home')}Quit to menu</button>
         <button class="btn btn-ghost" type="button" data-action="edit-hud">${icon('sliders')}Edit HUD</button>
         ${a.mode === 'race' && a.phase === 'racing' ? `<button class="btn btn-ghost btn-danger-ghost" type="button" data-action="retire-race" title="End your race and park the car">${icon('flag')}Retire from race</button>` : ''}
-        <button class="btn btn-ghost" type="button" data-action="restart-session">${icon('restart')}Restart</button>
+        ${a.allowRestart === false ? '' : `<button class="btn btn-ghost" type="button" data-action="restart-session">${icon('restart')}Restart</button>`}
         <button class="btn btn-primary btn-lg" type="button" data-action="resume">${icon('play')}Resume</button>
       </div>
     </div>`;

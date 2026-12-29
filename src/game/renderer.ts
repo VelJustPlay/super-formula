@@ -1493,6 +1493,7 @@ export class Renderer {
       drawCar(ctx, carSpec(car));
       if (!car.ghost) this.drawPitCrew(car);
       ctx.restore();
+      if (car.onlineName) this.drawNameTag(car.x, car.y, car.onlineName, car.team.color);
     }
 
     // Player marker (ground ring + chevron).
@@ -1532,6 +1533,27 @@ export class Renderer {
 
     for (const car of eng.cars) this.prevSpeeds.set(car, car.v);
     void viewR;
+  }
+
+  /** Username above an online rival's ghost car. */
+  private drawNameTag(x: number, y: number, name: string, color: string): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.font = '700 1.05px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const w = Math.max(2.4, ctx.measureText(name).width + 0.8);
+    const ty = y - 3.65;
+    ctx.fillStyle = 'rgba(6,10,16,0.82)';
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, ty - 0.72, w, 1.44, 0.4);
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 0.1;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(name, x, ty + 0.05);
+    ctx.restore();
   }
 
   private drawHeadlights(x: number, y: number, angle: number): void {

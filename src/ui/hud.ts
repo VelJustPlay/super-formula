@@ -499,8 +499,9 @@ export class Hud {
     if (this.ersBar.style.width !== ersW) this.ersBar.style.width = ersW;
     this.ersBar.classList.toggle('is-low', ersPct < 20);
 
-    // Track limits.
-    if (isQuali) {
+    // Track limits. Qualifying, Track Time and online races delete a lap with too many cuts.
+    const cutMode = isQuali || p.cutMode;
+    if (cutMode) {
       const cuts = p.trackLimitCuts;
       const cutLimit = Math.max(1, p.qualiCutLimit);
       const deleted = cuts >= cutLimit;
@@ -520,7 +521,8 @@ export class Hud {
     setText(this.bestLap, formatLapTime(p.bestLap));
 
     // Strategy buttons.
-    const nextTyre = isQuali ? p.tyre : p.pitTyreNext;
+    const noPit = isQuali || p.cutMode;
+    const nextTyre = noPit ? p.tyre : p.pitTyreNext;
     const ntc = TYRES[nextTyre];
     if (this.stratDot.dataset.c !== nextTyre) {
       this.stratDot.dataset.c = nextTyre;
@@ -529,7 +531,7 @@ export class Hud {
     setText(this.stratLetter, nextTyre);
     if (this.tcTyre) setText(this.tcTyre, nextTyre);
     const used = p.compoundsUsed.filter((c, i, arr) => arr.indexOf(c) === i).join(' → ') || '—';
-    setText(this.stratUsed, isQuali ? '' : used);
+    setText(this.stratUsed, noPit ? '' : used);
     this.stratTyre.classList.toggle('is-hidden', isQuali);
     this.stratTyre.disabled = isQuali;
     const pitCls = `strat-btn strat-pit${p.pitRequested ? ' is-requested' : ''}${p.inPit ? ' is-inpit' : ''}`;
@@ -541,19 +543,22 @@ export class Hud {
       setText(this.stratPitLabel, p.pitEntryDistance == null ? 'BOX NEXT LAP' : 'BOX THIS LAP');
       setText(this.stratPitState, p.pitEntryDistance == null ? 'ENTRY PASSED' : `ENTRY IN ${Math.max(0, Math.round(p.pitEntryDistance))} m`);
     } else {
-      setText(this.stratPitLabel, 'BOX');
-      setText(this.stratPitState, p.mandatoryPit ? (p.dryRuleMet ? 'STOP DONE' : 'STOP REQUIRED') : 'PIT STOP');
+      setText(this.stratPitLabel, noPit ? 'NO PIT' : 'BOX');
+      setText(this.stratPitState, noPit ? 'TIME ATTACK' : p.mandatoryPit ? (p.dryRuleMet ? 'STOP DONE' : 'STOP REQUIRED') : 'PIT STOP');
     }
     if (this.tcPit) setText(this.tcPit, p.inPit ? 'IN PIT' : p.pitRequested ? 'CANCEL' : 'PIT');
     if (this.tcBoost) {
       setText(this.tcBoost, p.overtakeActive ? 'DEPLOYING' : p.overtakeEligible ? 'ARMED — HOLD' : 'ERS');
     }
-    this.stratPit.disabled = isQuali;
+    this.stratPit.disabled = noPit;
 
     // Pit wall live info.
     const lifeNow = Math.max(0, 100 - p.tyreWear);
     if (isQuali) {
       setText(this.pwTyres, `${TYRES[p.tyre].short} · 100%`);
+      setText(this.pwPit, 'NO PIT STOP');
+    } else if (p.cutMode) {
+      setText(this.pwTyres, `${TYRES[p.tyre].short} · ${lifeNow.toFixed(0)}% · ~${Math.max(0, Math.round(p.tyreLapsLeft))} LAPS`);
       setText(this.pwPit, 'NO PIT STOP');
     } else {
       setText(this.pwTyres, `${TYRES[p.tyre].short} · ${lifeNow.toFixed(0)}% · ~${Math.max(0, Math.round(p.tyreLapsLeft))} LAPS`);

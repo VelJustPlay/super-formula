@@ -58,6 +58,12 @@ export interface EngineConfig {
   quali?: QualiSessionConfig;
   camera?: import('../core/storage').CameraMode;
   racingLine?: boolean;
+  /** Other players in an online race. They are shown as ghost cars and driven by network updates. */
+  ghostRivals?: { id: string; username: string; driverId?: string }[];
+  /** Epoch milliseconds when an online race starts. All players get lights out at this moment. */
+  syncStartAt?: number;
+  /** Time attack rules: clean laps only, no pit stops and no mechanical failures. */
+  timeTrial?: boolean;
 }
 
 export interface Controls {
@@ -145,6 +151,8 @@ export interface PlayerSnapshot {
   trackLimitWarnLimit: number;
   /** Cuts in a qualifying lap that delete the lap. */
   qualiCutLimit: number;
+  /** The session deletes laps for track limits (qualifying, Track Time and online races). */
+  cutMode: boolean;
   /** Metres to the pit entry for this lap, or null (no stop planned, or the entry has gone past). */
   pitEntryDistance: number | null;
   pitEntrySide: 'left' | 'right';

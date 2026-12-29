@@ -1,6 +1,6 @@
 # Super Formula
 
-Super Formula is a single-player, top-down 2D racing game for PC, phone and tablet. You sit above the cockpit and race a full 2026-style season: 11 teams, 22 drivers, 24 real circuits, live qualifying, realistic pit stops, a pit wall mechanic who talks to you, and a Kids mode that drives for you. The interface is flat and simple: no gradients, two font families and only a few screens.
+Super Formula is a top-down 2D racing game for PC, phone and tablet. You sit above the cockpit and race a full 2026-style season: 11 teams, 22 drivers, 24 real circuits, live qualifying, realistic pit stops, a pit wall mechanic who talks to you, and a Kids mode that drives for you. You can play solo, chase a best lap in **Track Time**, or race friends in private **online rooms**. The interface is flat and simple: no gradients, two font families and only a few screens.
 
 **Play online:** https://veljustplay.github.io/super-formula/
 
@@ -11,6 +11,9 @@ Super Formula is a single-player, top-down 2D racing game for PC, phone and tabl
 - **Two ways to race:**
   - **Quick Race** – simulated qualifying sets the grid, then straight to the race.
   - **Grand Prix Weekend** – live Q1 → Q2 → Q3 qualifying (16 → 10 → pole shootout), then the race from your grid slot.
+- **Track Time:** a 3-lap solo time attack on any circuit. A clean lap is a lap without a track-limits cut; two cuts delete that lap. The best lap of every logged-in player is saved to the circuit **leaderboard**, which is shown only in Track Time.
+- **Online races:** create or join a private room with a 5-letter code, pick a circuit and race 3 laps against friends. Other players appear as semi-transparent cars with their **username** above the car, in the race order panel and on the results screen.
+- **Accounts (optional, Supabase):** sign up with a **username, email and password**. You must click the link in a verification email (valid for **10 minutes**) before the first login. You can then log in with either your email or your username. Playing without an account stays possible.
 - **Full season mode:** 24 rounds, driver and team standings, sprint weekends, and a season finale.
 - **Pit wall with Maya, your race mechanic:**
   - Live radio messages in the pit wall panel and with voice (browser speech) on every screen.
@@ -37,7 +40,7 @@ Super Formula is a single-player, top-down 2D racing game for PC, phone and tabl
   - Change both in **Race Setup**, in **Settings** from the main menu, or from the **pause menu** during a race.
 - **Built for every screen:** PC and laptop use keyboard or gamepad. Phone and tablet show an **on-screen joystick** for steering, with GAS and BRAKE pedals and action buttons.
 - **Extras:** live timing tower with intervals and tyre icons, minimap, speed/gear/ERS telemetry, engine and UI sounds, racing-line aid, chase and north camera, saved personal bests and saved championship.
-- **Legal & Privacy page** in the main menu: fan-made and trademark notice, terms of use, privacy policy, cookies and local storage, third-party credits, contact, and the data rules that will apply before Firebase or any online feature is connected. The same text is in [LEGAL.md](LEGAL.md).
+- **Legal & Privacy page** in the main menu: fan-made and trademark notice, terms of use, privacy policy, online data rules, cookies and local storage, third-party credits, and contact. The same text is in [LEGAL.md](LEGAL.md).
 
 ## Controls
 
@@ -70,17 +73,22 @@ The production build is written to `docs/` with relative asset paths, so it work
 
 ## Configuration
 
-The game is a static, single-player app. It needs **no API keys or backend**. Firebase is planned for the future and is **not connected**.
+The game is a static site. Solo modes need **no API keys or backend**. Accounts, the Track Time leaderboard and online races use **Supabase** and are optional: without keys, the new buttons show a setup message and the rest of the game works as before.
 
-Copy `.env.example` to `.env` to change local app values. `.env` is ignored by git.
+To turn on the online features, follow the full step-by-step guide in [SUPABASE_SETUP.md](SUPABASE_SETUP.md), then copy `.env.example` to `.env` and fill in the two values. `.env` is ignored by git.
 
 | Variable | Default | Use |
 | --- | --- | --- |
+| `VITE_SUPABASE_URL` | – | Supabase Project URL (safe in a browser build) |
+| `VITE_SUPABASE_ANON_KEY` | – | Supabase publishable / anon key (safe in a browser build) |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | – | Other name for the same publishable key (optional) |
 | `VITE_APP_NAME` | `Super Formula` | App name shown in local builds |
 | `VITE_APP_VERSION` | `1.0.0` | App version |
 | `VITE_APP_ENV` | `local` | Environment label |
 
-Saved data (settings, voice, driver pace, driving assists, personal best laps, championship) stays in your browser under the local storage key `superformula.save.v1`. Use **Settings → Reset saved data** to clear it. No cookies or analytics are used.
+The two Supabase values are read at **build time**. After you add them, run `npm run build` and publish again. Never put the `service_role` or secret key in `.env` or in the game. The required tables, rules and Realtime policies are in [`supabase/schema.sql`](supabase/schema.sql).
+
+Saved data (settings, voice, driver pace, driving assists, personal best laps, championship) stays in your browser under the local storage key `superformula.save.v1`. Use **Settings → Reset saved data** to clear it. A pending email-verification timer uses `superformula.verify.v1`, and Supabase keeps the login session in local storage. No cookies or analytics are used.
 
 ## 2026 season note
 
@@ -99,8 +107,11 @@ src/main.ts           boot and loading
 src/data/             teams, 24 rounds, circuit geometry
 src/core/             save storage, formatting, rng
 src/game/             track, engine, renderer, rules, tyres, qualifying, championship
+src/net/              Supabase client, auth, Track Time leaderboard, online rooms
 src/ui/               pages, HUD, overlays, legal, input, audio
 src/styles/           design tokens and per-screen styles
+supabase/schema.sql   tables, RLS rules, RPC and Realtime policies for Supabase
+SUPABASE_SETUP.md     step-by-step Supabase guide
 tests/                unit tests (Vitest)
 docs/                 built static site for GitHub Pages
 ```
