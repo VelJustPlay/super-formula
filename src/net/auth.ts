@@ -247,6 +247,13 @@ export class AuthManager {
         this.emit();
         return 'expired';
       }
+      // Refresh the login token so the database rules see email_verified = true.
+      // Without this, the old token (sent at sign-up) can say false for up to an hour.
+      try {
+        await fresh.getIdToken(true);
+      } catch {
+        // Offline: the online screens show a connection error.
+      }
       await this.applyLoggedIn(fresh);
       return 'verified';
     }
@@ -454,6 +461,11 @@ export class AuthManager {
     if (user.emailVerified) {
       // Recovery when the player clicked the link after the 10-minute window:
       // no new email is needed, start a fresh 10-minute login window.
+      try {
+        await user.getIdToken(true);
+      } catch {
+        // The next login still refreshes the token.
+      }
       try {
         await this.writeVerification(user.uid, email, now);
       } catch {

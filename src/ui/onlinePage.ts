@@ -222,7 +222,7 @@ export class OnlinePage {
         <div class="online-lobby card">
           <span class="eyebrow">ROOM ${escapeHtml(room?.code ?? '')}</span>
           <h2>${this.status === 'error' ? 'COULD NOT CONNECT' : 'JOINING THE ROOM…'}</h2>
-          <p class="account-copy">${this.status === 'error' ? 'Check the room code, your connection, and the rules in firebase/database.rules.json.' : 'Looking for the host and the other players.'}</p>
+          <p class="account-copy">${this.status === 'error' ? 'Check the room code, your connection, and that your email is verified. The host must also publish firebase/database.rules.json in Firebase.' : 'Looking for the host and the other players.'}</p>
           ${err}
           <div class="online-actions">
             <button class="btn btn-ghost" type="button" data-action="leave-lobby">${icon('chevronLeft')}BACK</button>

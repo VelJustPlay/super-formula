@@ -9,7 +9,7 @@ import {
   type DataSnapshot,
   type Unsubscribe,
 } from 'firebase/database';
-import { dbError, firebaseDb } from './firebase';
+import { dbError, firebaseAuth, firebaseDb } from './firebase';
 
 export interface OnlineIdentity {
   userId: string;
@@ -172,8 +172,17 @@ export class OnlineRoom {
    */
   async join(create = false): Promise<void> {
     if (!firebaseDb || this.left) return;
+    // A joiner needs a verified email in the database token to read and write the room.
     const db = firebaseDb;
     this.handlers.onStatus?.('connecting');
+    // Make sure the login token carries the current email_verified value.
+    // A token from sign-up can still say false after the player verified the email.
+    try {
+      const authUser = firebaseAuth?.currentUser;
+      if (authUser) await authUser.getIdToken(true);
+    } catch {
+      // Offline: the request below shows the connection error.
+    }
     const roomRef = ref(db, `rooms/${this.code}`);
     try {
       const existing = await get(roomRef);
@@ -200,7 +209,15 @@ export class OnlineRoom {
         if (typeof data.meta.trackId === 'string') this.trackId = data.meta.trackId;
         if (typeof data.meta.laps === 'number') this.laps = data.meta.laps;
         const pRef = ref(db, `rooms/${this.code}/players/${this.me.userId}`);
-        await set(pRef, this.playerEntry());
+        try {
+          await set(pRef, this.playerEntry());
+        } catch (writeError) {
+          // Retry once with a fresh token in case the old token was not verified yet.
+          const authUser = firebaseAuth?.currentUser;
+          if (!authUser) throw writeError;
+          await authUser.getIdToken(true);
+          await set(pRef, this.playerEntry());
+        }
       }
       if (this.left) {
         await this.cleanupOnline();
