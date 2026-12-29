@@ -767,7 +767,8 @@ export class RaceEngine {
     this.smooth.brake = approach(this.smooth.brake, brakeTarget, dt * (brakeTarget > this.smooth.brake ? 20 : 12));
     const steerTarget = raw.steer;
     const reversing = steerTarget !== 0 && this.smooth.steer !== 0 && Math.sign(steerTarget) !== Math.sign(this.smooth.steer);
-    this.smooth.steer = approach(this.smooth.steer, steerTarget, dt * (reversing ? 14 : steerTarget === 0 ? 11 : 9));
+    // Faster steering response: the wheel reaches the input quicker, and returns to centre quicker.
+    this.smooth.steer = approach(this.smooth.steer, steerTarget, dt * (reversing ? 24 : steerTarget === 0 ? 18 : 16));
     this.smooth.overtake = raw.overtake;
   }
 
@@ -879,7 +880,7 @@ export class RaceEngine {
     const maxLat = (LAT_A + LAT_B * v * v) * gripMult * surfaceGrip;
     // Less steering lock at high speed: full lock still corners at the grip limit, but
     // small inputs are calmer at 300 km/h.
-    const maxSteerAngle = 0.55 / (1 + v * 0.05);
+    const maxSteerAngle = 0.62 / (1 + v * 0.05);
     const desiredYaw = (v / 3.6) * Math.tan(steerInput * maxSteerAngle);
     const gripYaw = maxLat / Math.max(v, 5);
     const yawRate = clamp(desiredYaw, -gripYaw, gripYaw);
@@ -902,9 +903,12 @@ export class RaceEngine {
     if (active) engine += 4.0 * this.teamFactor * traction;
     if (offTrack) engine *= 0.72;
     const drag = 0.25 + (straight ? 0.000065 : 0.00013) * v * v + (offTrack ? 0.5 + 0.035 * v : 0);
-    const brakeDecel = brake * BRAKE_DECEL * (offTrack ? 0.7 : 1) * (suit > 0.85 ? 1 : 0.88);
+    // Rain: the car slides more and brakes later. The tyres give less grip and the car
+    // loses more speed when the driver asks for more than the grip allows.
+    const wet = this.wetness;
+    const brakeDecel = brake * BRAKE_DECEL * (offTrack ? 0.7 : 1) * (suit > 0.85 ? 1 : 0.88) * (1 - 0.12 * wet);
     let accel = engine - drag - brakeDecel;
-    if (ratio > 1.08) accel -= Math.min(8, (ratio - 1.08) * 2.2);
+    if (ratio > 1.08) accel -= Math.min(8, (ratio - 1.08) * 2.2) * (1 + 0.9 * wet);
     const newV = clamp(v + accel * dt, 0, TOP_SPEED);
     car.v = newV;
     if (newV > car.topSpeed) car.topSpeed = newV;

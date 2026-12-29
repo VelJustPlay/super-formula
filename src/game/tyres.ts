@@ -46,11 +46,11 @@ export function tyreSuitability(compound: Compound, wetness: number): number {
     case 'S':
     case 'M':
     case 'H':
-      return 1 - 0.30 * w;
+      return 1 - 0.48 * w;
     case 'I':
-      return 0.86 + 0.08 * w;
+      return 0.80 + 0.10 * w;
     case 'W':
-      return 0.78 + 0.22 * w;
+      return 0.72 + 0.22 * w;
   }
 }
 
