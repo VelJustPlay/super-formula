@@ -881,6 +881,8 @@ export class RaceEngine {
     car.s = prevInfo.s;
     car.d = prevInfo.d;
     const prevS = car.s;
+    const prevX = car.x;
+    const prevY = car.y;
     const prevDist = car.dist;
     const inZone = this.track.zoneAtS(car.s);
     const offTrack = Math.abs(car.d) > this.track.halfWidthAt(car.dist) + 0.15;
@@ -996,8 +998,11 @@ export class RaceEngine {
     car.s = info.s;
     car.d = info.d;
     const dsMove = mod(car.s - prevS + this.track.L / 2, this.track.L) - this.track.L / 2;
-    // Anti-cheat: a jump in track progress (teleport) makes this lap invalid.
-    if (car.isPlayer && !stepDistanceOk(dsMove, dt)) car.lapCheat = true;
+    // Anti-cheat: a jump in the car position (teleport) makes this lap invalid.
+    // Use the real movement distance, because the track distance can be larger on
+    // a tight corner and the nearest-node projection can snap by one track step.
+    const moved = Math.hypot(car.x - prevX, car.y - prevY);
+    if (car.isPlayer && !stepDistanceOk(moved, dt)) car.lapCheat = true;
     let newDist = prevDist + dsMove;
     if (Math.abs(dsMove) > this.track.L * 0.25) newDist = prevDist;
 
@@ -1826,8 +1831,8 @@ export class RaceEngine {
         if (cutRules && !this.config.freeDrive && car.lapCuts >= this.rules.qualiCuts) {
           valid = false;
           invalidReason = 'cut';
-        } else if (!lapSpeedOk(car.lapMaxSpeed, TOP_SPEED)) {
-          // More than 10 km/h faster than the car can really go.
+        } else if (!lapSpeedOk(car.lapMaxSpeed)) {
+          // The car reached 400 km/h or more.
           valid = false;
           invalidReason = 'speed';
         } else if (car.lapCheat) {
@@ -1887,7 +1892,7 @@ export class RaceEngine {
           this.addMessage('LAP DELETED — TRACK LIMITS', 'warn', 'control');
           this.callbacks.onFx?.('penalty');
         } else if (invalidReason === 'speed') {
-          this.addMessage('LAP NOT COUNTED — SPEED ABOVE THE CAR LIMIT', 'warn', 'control');
+          this.addMessage('LAP NOT COUNTED — SPEED 400 KM/H OR MORE', 'warn', 'control');
         } else if (invalidReason === 'track') {
           this.addMessage('LAP NOT COUNTED — INVALID MOVEMENT', 'warn', 'control');
         } else {
@@ -1899,7 +1904,7 @@ export class RaceEngine {
       if (car.isPlayer && this.config.freeDrive) {
         const notes: Record<string, string> = {
           cut: 'TRACK LIMITS',
-          speed: 'SPEED ABOVE CAR LIMIT',
+          speed: 'SPEED 400 KM/H OR MORE',
           track: 'INVALID MOVEMENT',
           time: 'LAP TIME NOT POSSIBLE',
         };

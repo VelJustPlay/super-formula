@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ENGINE_TOP_SPEED,
-  SPEED_TOLERANCE_KMH,
+  LAP_SPEED_LIMIT_KMH,
   lapSpeedOk,
   lapTimeOk,
   minimumLapTimeSeconds,
@@ -16,12 +16,12 @@ function fakeTrack(length: number, speed: number): { L: number; ds: number; spee
 }
 
 describe('lap anti-cheat', () => {
-  it('rejects speed more than 10 km/h above the car maximum', () => {
-    const limit = speedLimitMs();
-    expect(limit).toBeCloseTo(ENGINE_TOP_SPEED + SPEED_TOLERANCE_KMH / 3.6, 6);
-    expect(lapSpeedOk(ENGINE_TOP_SPEED)).toBe(true);
-    expect(lapSpeedOk(limit)).toBe(true);
-    expect(lapSpeedOk(limit + 0.05)).toBe(false);
+  it('rejects a lap when the car reaches 400 km/h or more', () => {
+    const limitMs = LAP_SPEED_LIMIT_KMH / 3.6;
+    expect(lapSpeedOk(380 / 3.6)).toBe(true);
+    expect(lapSpeedOk(limitMs - 0.01)).toBe(true);
+    expect(lapSpeedOk(limitMs)).toBe(false);
+    expect(lapSpeedOk(limitMs + 0.05)).toBe(false);
     expect(lapSpeedOk(Number.NaN)).toBe(false);
   });
 
@@ -39,12 +39,14 @@ describe('lap anti-cheat', () => {
     expect(lapTimeOk(5000 / ENGINE_TOP_SPEED - 1, fast)).toBe(false);
   });
 
-  it('flags a position or progress jump in one physics step', () => {
+  it('flags a position jump in one physics step', () => {
     const dt = 1 / 120;
     expect(stepDistanceOk(ENGINE_TOP_SPEED * dt, dt)).toBe(true);
     expect(stepDistanceOk(0, dt)).toBe(true);
-    // Moving 200 m/s worth of track in one step is a teleport.
+    // Moving 200 m/s worth of position in one step is a teleport.
     expect(stepDistanceOk(200 * dt, dt)).toBe(false);
     expect(stepDistanceOk(Number.NaN, dt)).toBe(false);
+    // The step limit is based on the physics top speed, not the 400 km/h lap limit.
+    expect(speedLimitMs()).toBeGreaterThan(ENGINE_TOP_SPEED);
   });
 });

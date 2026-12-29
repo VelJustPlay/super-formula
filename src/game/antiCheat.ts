@@ -9,17 +9,19 @@ import { buildTrack } from './track';
 
 /** Top speed the physics can reach, in metres per second (about 418 km/h). */
 export const ENGINE_TOP_SPEED = 116;
-/** A car may be at most this much faster than its real maximum before the lap stops counting. */
-export const SPEED_TOLERANCE_KMH = 10;
+/** A lap does not count when the car reaches this speed or more, in km/h. */
+export const LAP_SPEED_LIMIT_KMH = 400;
+/** Margin above the physics top speed used by the step movement check, in km/h. */
+export const STEP_SPEED_MARGIN_KMH = 10;
 
-/** Highest allowed speed in m/s, including the 10 km/h tolerance. */
-export function speedLimitMs(topSpeed = ENGINE_TOP_SPEED, toleranceKmh = SPEED_TOLERANCE_KMH): number {
-  return topSpeed + toleranceKmh / 3.6;
+/** Highest speed used for the step movement check, in m/s. */
+export function speedLimitMs(topSpeed = ENGINE_TOP_SPEED, marginKmh = STEP_SPEED_MARGIN_KMH): number {
+  return topSpeed + marginKmh / 3.6;
 }
 
-/** True when the fastest speed of the lap is within the car's limit plus 10 km/h. */
-export function lapSpeedOk(maxSpeedMs: number, topSpeed = ENGINE_TOP_SPEED): boolean {
-  return Number.isFinite(maxSpeedMs) && maxSpeedMs <= speedLimitMs(topSpeed) + 1e-6;
+/** True when the fastest speed of the lap is below 400 km/h. */
+export function lapSpeedOk(maxSpeedMs: number): boolean {
+  return Number.isFinite(maxSpeedMs) && maxSpeedMs < LAP_SPEED_LIMIT_KMH / 3.6;
 }
 
 export interface TrackForLapCheck {
@@ -69,7 +71,11 @@ export function minimumLapTimeForCircuit(trackId: string, topSpeed = ENGINE_TOP_
 
 /**
  * True when the car moved a possible distance in one physics step. This catches a
- * position or progress jump (teleport) that would otherwise give a fake lap time.
+ * position jump (teleport) that would otherwise give a fake lap time.
+ *
+ * Check the real distance between two car positions, not the distance along the
+ * track: on a tight corner the track distance of a legal step can be larger than
+ * the car movement, and the nearest-node projection can snap by one track step.
  */
 export function stepDistanceOk(dsMove: number, dt: number, topSpeed = ENGINE_TOP_SPEED): boolean {
   if (!Number.isFinite(dsMove) || !Number.isFinite(dt) || dt <= 0) return false;

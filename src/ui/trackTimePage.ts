@@ -184,7 +184,7 @@ export class TrackTimePage {
                 <li>${icon('flag')}<span><b>Free driving:</b> no lap limit. Drive as many laps as you want on the circuit.</span></li>
                 <li>${icon('tire')}<span><b>Soft tyres only.</b> They do not wear out in Track Time. The track is dry: no rain.</span></li>
                 <li>${icon('warning')}<span><b>No penalties.</b> No cuts, no lap limits and no track-limit rules. It is just normal driving.</span></li>
-                <li>${icon('check')}<span><b>Valid laps only.</b> A lap counts only if the car stays within its real speed limit (10 km/h tolerance) and the lap time is possible for this circuit.</span></li>
+                <li>${icon('check')}<span><b>Valid laps only.</b> A lap counts only if the car stays below 400 km/h and the lap time is possible for this circuit.</span></li>
                 <li>${icon('trophy')}<span><b>Automatic save.</b> Every clean lap saves at once. Your fastest valid lap goes on the leaderboard as soon as you set it (when you are logged in). Cheated laps (too fast or impossible movement) never save.</span></li>
                 <li>${icon('clock')}<span><b>Lap list.</b> Your lap times show on screen and on the result page. Press <b>End run</b> in the pause menu to finish.</span></li>
                 <li>${icon('steer')}<span><b>Ghost car.</b> ${ghost ? `A faint ghost car races you every lap at your best clean lap on this device (${formatLapTime(ghost.time)}).` : 'Set a clean lap and a faint ghost car of your best clean lap races you on the next lap. The ghost is saved on this device.'}</span></li>
