@@ -1123,17 +1123,16 @@ export class RaceEngine {
         car.inPit = false;
         car.pitState = 'none';
         car.pitOrder = 0;
-        car.passOffset = 0;
-        car.passOffsetTarget = 0;
+        // The lane merges back onto the track near the outer edge. Start there, then
+        // the car (or the driver) moves smoothly onto the racing line.
+        const exitD = T.pitLaneOffsetAtU(T.pitLength);
+        car.passOffset = exitD;
+        car.passOffsetTarget = exitD;
         car.passTimer = 0;
         car.dist = car.pitEntryDist + T.pitLength;
         car.s = mod(car.dist, T.L);
-        car.d = 0;
+        car.d = exitD;
         car.idxHint = Math.floor(car.s / T.ds) % T.N;
-        const pos = T.posAt(car.s, 0);
-        car.x = pos.x;
-        car.y = pos.y;
-        car.angle = pos.angle;
         this.checkUnsafeRelease(car);
       }
     }
@@ -1142,18 +1141,22 @@ export class RaceEngine {
     let py = sample.y;
     if (car.inPit && car.pitState === 'entering' && car.pitU < 75) {
       // Blend from where the car left the track onto the pit lane (no sideways jump).
-      const k = smoothstep(car.pitU / 75);
-      const nx = -Math.sin(sample.angle);
-      const ny = Math.cos(sample.angle);
-      px += nx * car.pitEntryD * (1 - k);
-      py += ny * car.pitEntryD * (1 - k);
+      // At u = 0 the lane centre sits on the track edge, so only the difference counts.
+      const m = 1 - smoothstep(car.pitU / 75);
+      const extra = car.pitEntryD - T.pitLaneOffsetAtU(0);
+      if (Math.abs(extra) > 0.001) {
+        const nx = -Math.sin(sample.angle);
+        const ny = Math.cos(sample.angle);
+        px += nx * extra * m;
+        py += ny * extra * m;
+      }
     }
     car.x = px;
     car.y = py;
     car.angle = sample.angle;
     if (!car.inPit) {
       car.s = mod(car.dist, T.L);
-      const pos = T.posAt(car.s, 0);
+      const pos = T.posAt(car.s, car.d);
       car.x = pos.x;
       car.y = pos.y;
       car.angle = pos.angle;

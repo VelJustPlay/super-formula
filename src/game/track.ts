@@ -427,15 +427,33 @@ export class Track {
     this.bounds = { minX: minX - pad, maxX: maxX + pad, minY: minY - pad, maxY: maxY + pad, width: maxX - minX + pad * 2, height: maxY - minY + pad * 2 };
   }
 
+  /** Lateral offset of the pit lane centre at distance u along the pit lane (signed, pit side). */
+  pitLaneOffsetAtU(u: number): number {
+    return this.pitOffsetForP(this.pitEntryS + clamp(u, 0, this.pitLength));
+  }
+
+  /**
+   * Pit lane centre offset. The lane branches off the outer edge of the track at the entry
+   * and merges back just inside the edge at the exit, so it never starts in the middle of the track.
+   */
   private pitOffsetForP(p: number): number {
     const shiftIn = Math.min(115, (this.pitLength - 30) * 0.35);
     const shiftOut = Math.min(100, (this.pitLength - 30) * 0.3);
     const endP = this.L + this.pitExitS;
+    const entryD = this.halfWidth;
+    const exitD = this.halfWidth * 0.72;
     let k: number;
-    if (p <= this.pitEntryS + shiftIn) k = smoothstep((p - this.pitEntryS) / shiftIn);
-    else if (p >= endP - shiftOut) k = smoothstep((endP - p) / shiftOut);
-    else k = 1;
-    return this.pitSide * this.pitLaneOffset * k;
+    let edgeD = exitD;
+    if (p <= this.pitEntryS + shiftIn) {
+      k = smoothstep((p - this.pitEntryS) / shiftIn);
+      edgeD = entryD;
+    } else if (p >= endP - shiftOut) {
+      k = smoothstep((endP - p) / shiftOut);
+      edgeD = exitD;
+    } else {
+      k = 1;
+    }
+    return this.pitSide * (edgeD + (this.pitLaneOffset - edgeD) * k);
   }
 
   private choosePitSide(): 1 | -1 {
@@ -447,10 +465,11 @@ export class Track {
         const p = this.pitEntryS + (this.pitLength * k) / 36;
         const s = mod(p, this.L);
         let offK: number;
-        if (p <= this.pitEntryS + 115) offK = smoothstep((p - this.pitEntryS) / 115);
-        else if (p >= endP - 100) offK = smoothstep((endP - p) / 100);
+        let edgeD = this.halfWidth * 0.72;
+        if (p <= this.pitEntryS + 115) { offK = smoothstep((p - this.pitEntryS) / 115); edgeD = this.halfWidth; }
+        else if (p >= endP - 100) { offK = smoothstep((endP - p) / 100); edgeD = this.halfWidth * 0.72; }
         else offK = 1;
-        const d = side * this.pitLaneOffset * offK;
+        const d = side * (edgeD + (this.pitLaneOffset - edgeD) * offK);
         const pos = this.posAt(s, d);
         // Compare against track nodes not on the main straight section.
         const idx = Math.floor(s / this.ds) % this.N;
