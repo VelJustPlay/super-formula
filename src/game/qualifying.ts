@@ -190,5 +190,5 @@ export function completeGridAfterElimination(
   return { order: finalOrder, times };
 }
 
-export const QUALI_DURATIONS = [150, 115, 90];
+export const QUALI_DURATIONS = [210, 175, 150];
 export const QUALI_CUT_LINES = [16, 10, 0];
