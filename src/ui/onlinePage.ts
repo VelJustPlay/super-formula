@@ -24,8 +24,8 @@ const LAP_CHOICES = [3, 5];
 
 /**
  * Online lobby. Create a private room or join one with a 5-letter code.
- * The room uses Supabase Realtime Presence for the player list and Broadcast
- * for the start signal and live car positions during the race.
+ * The room uses Firebase Realtime Database for player presence, the start
+ * signal and live car positions during the race.
  */
 export class OnlinePage {
   private page: HTMLElement | null = null;
@@ -73,7 +73,7 @@ export class OnlinePage {
   private handlers = {
     onStatus: (status: 'connecting' | 'connected' | 'error' | 'left', detail?: string): void => {
       this.status = status;
-      if (status === 'error') this.error = detail ?? 'Could not connect to the race room. Run the Realtime SQL policies from supabase/schema.sql.';
+      if (status === 'error') this.error = detail ?? 'Could not connect to the race room. Check firebase/database.rules.json in Firebase.';
       if (status === 'connected') this.error = '';
       if (this.page?.isConnected && this.view === 'lobby') this.render();
     },
@@ -92,7 +92,7 @@ export class OnlinePage {
     },
   };
 
-  private startRoom(codeInput: string): void {
+  private startRoom(codeInput: string, create: boolean): void {
     const me = this.auth.state.user;
     if (!me) return;
     const code = normalizeRoomCode(codeInput);
@@ -110,7 +110,7 @@ export class OnlinePage {
     this.started = false;
     const identity: OnlineIdentity = { userId: me.id, username: me.username, driverId: this.driverId };
     this.room = new OnlineRoom(code, identity, this.handlers, { trackId: this.trackId, laps: this.laps });
-    this.room.join();
+    void this.room.join(create);
     this.render();
   }
 
@@ -130,12 +130,12 @@ export class OnlinePage {
     return `
       <div class="online-card card">
         <span class="eyebrow">ONLINE RACES</span>
-        <h2>SUPABASE IS NOT CONNECTED YET</h2>
-        <p class="account-copy">Online rooms need a Supabase project. The rest of the game works normally.</p>
+        <h2>NOT AVAILABLE RIGHT NOW</h2>
+        <p class="account-copy">Online races are not available right now. The rest of the game works normally.</p>
         <ol class="account-steps">
-          <li>Follow <b>SUPABASE_SETUP.md</b> in the game folder.</li>
-          <li>Run <code>supabase/schema.sql</code> in the Supabase SQL Editor.</li>
-          <li>Put <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> in <code>.env</code>, then run <code>npm run build</code> and publish.</li>
+          <li>Follow <b>FIREBASE_SETUP.md</b> in the game folder.</li>
+          <li>Turn on Email/Password sign-in, create a Realtime Database and publish <code>firebase/database.rules.json</code>.</li>
+          <li>Put the five <code>VITE_FIREBASE_*</code> values in <code>.env</code>, then run <code>npm run build</code> and publish.</li>
         </ol>
       </div>`;
   }
@@ -222,7 +222,7 @@ export class OnlinePage {
         <div class="online-lobby card">
           <span class="eyebrow">ROOM ${escapeHtml(room?.code ?? '')}</span>
           <h2>${this.status === 'error' ? 'COULD NOT CONNECT' : 'JOINING THE ROOM…'}</h2>
-          <p class="account-copy">${this.status === 'error' ? 'Check the room code, your connection, and the Realtime policies in supabase/schema.sql.' : 'Looking for the host and the other players.'}</p>
+          <p class="account-copy">${this.status === 'error' ? 'Check the room code, your connection, and the rules in firebase/database.rules.json.' : 'Looking for the host and the other players.'}</p>
           ${err}
           <div class="online-actions">
             <button class="btn btn-ghost" type="button" data-action="leave-lobby">${icon('chevronLeft')}BACK</button>
@@ -363,7 +363,7 @@ export class OnlinePage {
     if (action === 'create-room') {
       this.save.favouriteTrackId = TRACK_MAP[this.trackId] ? this.trackId : this.save.favouriteTrackId;
       this.save.favouriteDriverId = this.driverId;
-      this.startRoom(newRoomCode());
+      this.startRoom(newRoomCode(), true);
       return;
     }
     if (action === 'leave-lobby') { this.leaveLobby(); return; }
@@ -435,6 +435,6 @@ export class OnlinePage {
       return;
     }
     this.save.favouriteDriverId = this.driverId;
-    this.startRoom(code);
+    this.startRoom(code, false);
   };
 }

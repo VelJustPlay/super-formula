@@ -79,7 +79,7 @@ export class TrackTimePage {
     const track = this.track();
     let body: string;
     if (!state.configured) {
-      body = `<div class="tt-board-empty">${icon('info')}<b>LEADERBOARD OFFLINE</b><span>Connect Supabase to load and post Track Time laps. See SUPABASE_SETUP.md.</span></div>`;
+      body = `<div class="tt-board-empty">${icon('info')}<b>LEADERBOARD NOT AVAILABLE RIGHT NOW</b><span>The Track Time leaderboard is not available right now. Free driving still works.</span></div>`;
     } else if (this.loading) {
       body = `<div class="tt-board-empty"><b>LOADING TIMES…</b><span>Reading the fastest laps for ${escapeHtml(track.shortName)}.</span></div>`;
     } else if (this.error) {
@@ -123,7 +123,7 @@ export class TrackTimePage {
     const driverOptions = TEAMS.map((t) => `<optgroup label="${escapeHtml(t.name)}">${teamDrivers(t.id).map((d) => `<option value="${d.id}">${escapeHtml(d.name)} · #${d.number}</option>`).join('')}</optgroup>`).join('');
     let accountLine: string;
     if (!state.configured) {
-      accountLine = `<span class="tt-account is-guest">${icon('info')}Leaderboard is offline until Supabase is connected.</span>`;
+      accountLine = `<span class="tt-account is-guest">${icon('info')}The leaderboard is not available right now.</span>`;
     } else if (state.user) {
       accountLine = `<span class="tt-account is-in">${icon('check')}Posting as <b>${escapeHtml(state.user.username)}</b></span>`;
     } else {
@@ -134,7 +134,7 @@ export class TrackTimePage {
         <header class="topbar">
           <button class="btn btn-ghost btn-back" type="button" data-action="back">${icon('chevronLeft')}<span>MENU</span></button>
           <div class="topbar-title">
-            <span class="eyebrow">SINGLE PLAYER · 3 LAPS · CLEAN LAP COUNTS</span>
+            <span class="eyebrow">SINGLE PLAYER · FREE DRIVING · CLEAN LAP COUNTS</span>
             <h1>TRACK TIME</h1>
           </div>
           <div class="topbar-side"><span class="ctx-chip">${icon('clock')} LEADERBOARD MODE</span></div>
@@ -161,7 +161,7 @@ export class TrackTimePage {
             <div class="tt-setup card">
               <div class="section-head">
                 <div><span class="eyebrow">YOUR RUN</span><h3>PICK A CAR AND A CIRCUIT</h3></div>
-                <span class="hint">Dry track · 3 laps · no pit stop</span>
+                <span class="hint">Dry track · soft tyres · no lap limit</span>
               </div>
               <div class="tt-fields">
                 <label class="field">
@@ -180,12 +180,13 @@ export class TrackTimePage {
                 <span class="tt-assists">Assists: ${escapeHtml((ASSIST_META.find((a) => a.id === this.save.settings.assists)?.label ?? 'Some').toUpperCase())}</span>
               </div>
               <ul class="tt-rules">
-                <li>${icon('flag')}<span>Lap 1 starts from the grid. Your <b>fastest clean lap</b> over the 3 laps is your Track Time.</span></li>
-                <li>${icon('warning')}<span>Two cuts in one lap delete that lap. The race rules stay relaxed: only clear cuts count.</span></li>
-                <li>${icon('trophy')}<span>The fastest lap of every player is saved on the circuit's leaderboard when you are logged in.</span></li>
+                <li>${icon('flag')}<span><b>Free driving:</b> no lap limit. Drive as many laps as you want on the circuit.</span></li>
+                <li>${icon('tire')}<span><b>Soft tyres only.</b> They do not wear out in Track Time. The track is dry: no rain.</span></li>
+                <li>${icon('warning')}<span>Two cuts in one lap delete that lap. Only clear cuts count.</span></li>
+                <li>${icon('trophy')}<span>When you are done, open the pause menu and press <b>End run &amp; save lap</b>. Your fastest clean lap goes on the leaderboard when you are logged in.</span></li>
               </ul>
               ${accountLine}
-              <button class="btn btn-primary btn-lg btn-block" type="button" data-action="tt-start">${icon('play')}START TRACK TIME</button>
+              <button class="btn btn-primary btn-lg btn-block" type="button" data-action="tt-start">${icon('play')}START DRIVING</button>
             </div>
           </div>
 

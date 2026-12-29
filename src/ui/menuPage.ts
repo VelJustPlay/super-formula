@@ -10,7 +10,7 @@ import { LEGAL_SHORT } from './legal';
 export function menuMarkup(save: SaveData, account: { username: string | null; configured: boolean } = { username: null, configured: false }): string {
   const driver = DRIVER_MAP[save.favouriteDriverId] ?? DRIVER_MAP.antonelli;
   const accountLabel = account.username ? escapeHtml(account.username) : 'LOG IN';
-  const accountTitle = account.username ? 'Account' : account.configured ? 'Log in or create an account' : 'Account setup';
+  const accountTitle = account.username ? 'Account' : account.configured ? 'Log in or create an account' : 'Not available right now';
   const accountIcon = account.username ? 'check' : 'lock';
   const track = getTrack(save.favouriteTrackId);
   const champ = save.championship;

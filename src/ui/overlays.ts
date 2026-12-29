@@ -25,6 +25,8 @@ export interface PreRaceArgs {
   assists: Assists;
   context: 'standalone' | 'championship';
   gridSource: 'simulated qualifying' | 'live qualifying';
+  /** Track Time free driving: no lap limit, soft tyres only, no weather or tyre wear. */
+  freeDrive?: boolean;
 }
 
 export function preRaceMarkup(a: PreRaceArgs): string {
@@ -56,18 +58,22 @@ export function preRaceMarkup(a: PreRaceArgs): string {
     };
     pairs.push(`<div class="grid-pair">${cell(i)}${cell(i + 1)}</div>`);
   }
-  const tyreBtns = TYRE_PICKER[a.weather].map((o) => {
+  const tyreOptions = a.freeDrive ? [{ id: 'S' as const, name: 'Soft · no wear' }] : TYRE_PICKER[a.weather];
+  const tyreBtns = tyreOptions.map((o) => {
     const info = TYRES[o.id];
     const sel = o.id === a.startTyre;
     return `<button class="tyre-pick${sel ? ' is-selected' : ''}" type="button" data-action="pick-start-tyre" data-tyre="${o.id}" aria-pressed="${sel}" title="${info.name}">
       <b style="color:${info.color};border-color:${info.color}">${o.id}</b><span>${o.name}</span>
     </button>`;
   }).join('');
-  const pitNote = a.mandatoryPit
-    ? `You must use two dry tyre compounds. Press <kbd>P</kbd> before the pit lane to come in.`
-    : a.weather === 'wet'
-      ? 'Wet race. No pit stop needed.'
-      : 'No pit stop needed in this race, but tyres still wear.';
+  const pitNote = a.freeDrive
+    ? 'Soft tyres only. They do not wear out in Track Time. Free driving: no lap limit and no rain.'
+    : a.mandatoryPit
+      ? `You must use two dry tyre compounds. Press <kbd>P</kbd> before the pit lane to come in.`
+      : a.weather === 'wet'
+        ? 'Wet race. No pit stop needed.'
+        : 'No pit stop needed in this race, but tyres still wear.';
+  const sessionInfo = `${a.freeDrive ? 'Free driving' : `${a.laps} laps`} · ${a.weather === 'wet' ? 'wet' : 'dry'} · pace ${pace.toLowerCase()} · assists ${assists.toLowerCase()}`;
   return `
     <div class="overlay-card grid-overlay" role="dialog" aria-modal="true" aria-label="Starting grid">
       <header class="overlay-head">
@@ -80,7 +86,7 @@ export function preRaceMarkup(a: PreRaceArgs): string {
       </header>
       <div class="grid-overlay-body">
         <section class="grid-list" aria-label="Starting grid">
-          <div class="grid-list-head"><h3>Starting grid</h3><span>${a.laps} laps · ${a.weather === 'wet' ? 'wet' : 'dry'} · pace ${pace.toLowerCase()} · assists ${assists.toLowerCase()}</span></div>
+          <div class="grid-list-head"><h3>Starting grid</h3><span>${sessionInfo}</span></div>
           <div class="grid-rows">${pairs.join('')}</div>
         </section>
         <aside class="pre-race-side">
@@ -94,7 +100,7 @@ export function preRaceMarkup(a: PreRaceArgs): string {
             <div class="your-grid-pos"><span>Grid</span><b>P${playerIdx + 1}</b></div>
           </div>
           <div class="pre-race-block">
-            <div class="option-label">Starting tyre</div>
+            <div class="option-label">${a.freeDrive ? 'Tyres' : 'Starting tyre'}</div>
             <div class="tyre-picks" id="start-tyre-picks">${tyreBtns}</div>
           </div>
           <div class="pre-race-block race-brief">
@@ -106,7 +112,7 @@ export function preRaceMarkup(a: PreRaceArgs): string {
             </ul>
           </div>
           <div class="overlay-actions">
-            <button class="btn btn-primary btn-lg btn-block" type="button" data-action="start-race">${icon('play')}Start race</button>
+            <button class="btn btn-primary btn-lg btn-block" type="button" data-action="start-race">${icon('play')}${a.freeDrive ? 'Start driving' : 'Start race'}</button>
             <button class="btn btn-ghost btn-block" type="button" data-action="back-to-setup">Back to setup</button>
           </div>
         </aside>
@@ -270,12 +276,16 @@ export interface PauseArgs {
   context: 'standalone' | 'championship';
   /** Online races cannot be restarted alone; the button is hidden for them. */
   allowRestart?: boolean;
+  /** Track Time free driving: the button ends the run and saves the best lap. */
+  freeDrive?: boolean;
 }
 
 export function pauseMarkup(a: PauseArgs): string {
   const info = a.mode === 'quali'
     ? `Q${(a.sessionLabel.match(/Q(\d)/)?.[1] ?? '1')} · ${formatClock(Math.ceil(a.remainingTime))} remaining`
-    : `Lap ${a.lap}/${a.lapsTotal} · P${a.position}`;
+    : a.freeDrive
+      ? 'Free driving · no time limit'
+      : `Lap ${a.lap}/${a.lapsTotal} · P${a.position}`;
   const rules = RULES[a.settings.strictness];
   return `
     <div class="overlay-card pause-overlay" role="dialog" aria-modal="true" aria-label="Paused">
@@ -304,7 +314,7 @@ export function pauseMarkup(a: PauseArgs): string {
           <div class="option-label">Race control</div>
           <p class="pause-rules-line">${icon('flag')}<span><b>Rules:</b> ${rules.label} — ${escapeHtml(rules.tag)}. Locked for this session.</span></p>
           <p class="pause-rules-line">${icon('warning')}<span><b>Jump start:</b> +${rules.falseStartPenalty}s. Wait for lights out.</span></p>
-          <p class="pause-rules-line">${icon('steer')}<span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive, <kbd>E</kbd> overtake, <kbd>P</kbd> pit, <kbd>T</kbd> tyre, <kbd>C</kbd> camera. On a phone, use the joystick.</span></p>
+          <p class="pause-rules-line">${icon('steer')}<span>${a.freeDrive ? '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive, <kbd>E</kbd> overtake, <kbd>C</kbd> camera. On a phone, use the joystick. Drive as many laps as you want, then press End run &amp; save lap.' : '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive, <kbd>E</kbd> overtake, <kbd>P</kbd> pit, <kbd>T</kbd> tyre, <kbd>C</kbd> camera. On a phone, use the joystick.'}</span></p>
           <p class="pause-rules-line">${icon('sliders')}<span><b>HUD:</b> Edit HUD lets you move, hide or show any panel, and move the joystick and pedals on a phone.</span></p>
           <p class="pause-rules-line">${icon('info')}<span>Sound, voice and camera are in Settings on the main menu.</span></p>
         </div>
@@ -312,8 +322,12 @@ export function pauseMarkup(a: PauseArgs): string {
       <div class="overlay-actions pause-actions">
         <button class="btn btn-ghost btn-danger-ghost" type="button" data-action="quit-menu">${icon('home')}Quit to menu</button>
         <button class="btn btn-ghost" type="button" data-action="edit-hud">${icon('sliders')}Edit HUD</button>
-        ${a.mode === 'race' && a.phase === 'racing' ? `<button class="btn btn-ghost btn-danger-ghost" type="button" data-action="retire-race" title="End your race and park the car">${icon('flag')}Retire from race</button>` : ''}
-        ${a.allowRestart === false ? '' : `<button class="btn btn-ghost" type="button" data-action="restart-session">${icon('restart')}Restart</button>`}
+        ${a.mode === 'race' && a.phase === 'racing'
+          ? (a.freeDrive
+            ? `<button class="btn btn-primary" type="button" data-action="finish-free-drive" title="End the run and save your best clean lap">${icon('flag')}End run &amp; save lap</button>`
+            : `<button class="btn btn-ghost btn-danger-ghost" type="button" data-action="retire-race" title="End your race and park the car">${icon('flag')}Retire from race</button>`)
+          : ''}
+        ${a.allowRestart === false || a.freeDrive ? '' : `<button class="btn btn-ghost" type="button" data-action="restart-session">${icon('restart')}Restart</button>`}
         <button class="btn btn-primary btn-lg" type="button" data-action="resume">${icon('play')}Resume</button>
       </div>
     </div>`;

@@ -374,8 +374,9 @@ export class Hud {
     } else {
       setText(this.lapLabel, 'LAP');
       setText(this.lapVal, String(snap.currentLap));
-      setText(this.lapSep, '/');
-      setText(this.lapsTotal, String(snap.totalLaps));
+      // Free driving (Track Time) has no lap limit, so show only the current lap.
+      setText(this.lapSep, snap.totalLaps > 0 ? '/' : '');
+      setText(this.lapsTotal, snap.totalLaps > 0 ? String(snap.totalLaps) : '');
       setText(this.clock, formatClock(Math.floor(snap.raceTime)));
       this.clock.classList.remove('is-urgent');
     }

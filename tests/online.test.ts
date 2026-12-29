@@ -5,6 +5,7 @@ import { trackTimeResultMarkup, onlineResultsMarkup } from '../src/ui/extraOverl
 import { menuMarkup } from '../src/ui/menuPage';
 import { DEFAULT_SAVE } from '../src/core/storage';
 import { TRACK_MAP } from '../src/data/tracks';
+import { preRaceMarkup, pauseMarkup } from '../src/ui/overlays';
 
 describe('online room codes', () => {
   it('makes 5-letter codes without look-alike letters', () => {
@@ -52,6 +53,30 @@ describe('menu and new result screens', () => {
     expect(empty).toContain('No clean lap to post');
     const guest = trackTimeResultMarkup({ track, driverId: 'antonelli', bestLap: 81.234, raceTime: 250, newPersonalBest: false, loggedIn: false, configured: true });
     expect(guest).toContain('data-action="tt-login"');
+  });
+  it('Track Time free driving uses soft tyres, no lap limit and an end-run button', () => {
+    const track = TRACK_MAP.australia;
+    const pre = preRaceMarkup({
+      track, sessionLabel: 'TRACK TIME', grid: ['antonelli'], playerDriverId: 'antonelli', weather: 'dry',
+      laps: 0, sprint: true, mandatoryPit: false, startTyre: 'S',
+      strictness: DEFAULT_SAVE.settings.strictness, pace: DEFAULT_SAVE.settings.pace, assists: DEFAULT_SAVE.settings.assists,
+      context: 'standalone', gridSource: 'simulated qualifying', freeDrive: true,
+    });
+    expect(pre).toContain('Free driving');
+    expect(pre).not.toContain('3 laps');
+    expect(pre).toContain('Soft tyres only');
+    expect(pre).not.toContain('data-tyre="M"');
+    expect(pre).not.toContain('data-tyre="H"');
+
+    const pause = pauseMarkup({
+      track, mode: 'race', sessionLabel: 'TRACK TIME', position: 1, lap: 2, lapsTotal: 0,
+      remainingTime: 0, phase: 'racing', settings: DEFAULT_SAVE.settings, context: 'standalone',
+      allowRestart: true, freeDrive: true,
+    });
+    expect(pause).toContain('data-action="finish-free-drive"');
+    expect(pause).toContain('End run &amp; save lap');
+    expect(pause).not.toContain('Retire from race');
+    expect(pause).not.toContain('data-action="restart-session"');
   });
   it('online results show usernames and keep the Track Time leaderboard separate', () => {
     const html = onlineResultsMarkup({

@@ -1,4 +1,5 @@
-import { supabase } from './supabase';
+import { get, limitToFirst, orderByChild, query, ref, runTransaction, type DataSnapshot } from 'firebase/database';
+import { dbError, firebaseDb } from './firebase';
 
 /** One row of the public Track Time leaderboard (best lap per player, per circuit). */
 export interface LeaderboardRow {
@@ -12,59 +13,86 @@ export interface LeaderboardRow {
   isMe: boolean;
 }
 
-interface RawRow {
-  user_id?: string;
-  username?: string;
-  lap_time_ms?: number;
-  driver_id?: string | null;
-  assists?: string | null;
-  achieved_at?: string;
+interface RawLap {
+  username?: unknown;
+  lapTimeMs?: unknown;
+  driverId?: unknown;
+  assists?: unknown;
+  achievedAt?: unknown;
 }
 
-function mapRows(data: RawRow[] | null, currentUserId?: string | null): LeaderboardRow[] {
-  return (data ?? []).map((r, i) => ({
-    rank: i + 1,
-    userId: String(r.user_id ?? ''),
-    username: String(r.username ?? 'Player'),
-    lapTimeMs: Number(r.lap_time_ms ?? 0),
-    driverId: r.driver_id ?? null,
-    assists: r.assists ?? null,
-    achievedAt: String(r.achieved_at ?? ''),
-    isMe: !!currentUserId && r.user_id === currentUserId,
-  }));
+function longAgo(ms: unknown): string | null {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return null;
+  try {
+    return new Date(ms).toISOString();
+  } catch {
+    return null;
+  }
+}
+
+function mapSnapshot(snap: DataSnapshot, currentUserId?: string | null): LeaderboardRow[] {
+  const rows: LeaderboardRow[] = [];
+  snap.forEach((child) => {
+    const v = (child.val() ?? {}) as RawLap;
+    const ms = Number(v.lapTimeMs ?? 0);
+    if (!Number.isFinite(ms) || ms <= 0) return;
+    rows.push({
+      rank: rows.length + 1,
+      userId: child.key ?? '',
+      username: typeof v.username === 'string' && v.username ? v.username : 'Player',
+      lapTimeMs: ms,
+      driverId: typeof v.driverId === 'string' ? v.driverId : null,
+      assists: typeof v.assists === 'string' ? v.assists : null,
+      achievedAt: longAgo(v.achievedAt) ?? '',
+      isMe: !!currentUserId && child.key === currentUserId,
+    });
+  });
+  return rows;
 }
 
 /** Best lap per player for one circuit, fastest first. The leaderboard is only used by Track Time. */
 export async function fetchTrackTimeLeaderboard(trackId: string, limit = 30, currentUserId?: string | null): Promise<LeaderboardRow[]> {
-  if (!supabase) return [];
-  const { data, error } = await supabase
-    .from('track_time_leaderboard')
-    .select('user_id, username, lap_time_ms, driver_id, assists, achieved_at')
-    .eq('track_id', trackId)
-    .order('lap_time_ms', { ascending: true })
-    .limit(limit);
-  if (error) throw new Error(error.message);
-  return mapRows(data as RawRow[] | null, currentUserId);
+  if (!firebaseDb) return [];
+  try {
+    const snap = await get(query(ref(firebaseDb, `trackTime/${trackId}`), orderByChild('lapTimeMs'), limitToFirst(limit)));
+    return mapSnapshot(snap, currentUserId);
+  } catch (error) {
+    throw new Error(dbError(error, 'Could not load the leaderboard.'));
+  }
 }
 
-/** Save a Track Time lap for the logged-in player. RLS on the table only allows your own user id. */
+/**
+ * Save a Track Time lap for the logged-in player. The database keeps only the
+ * player's fastest lap for each circuit. Security rules also reject slower laps,
+ * other users' entries and unverified accounts.
+ */
 export async function submitTrackTimeLap(input: {
   userId: string;
+  username: string;
   trackId: string;
   lapTimeMs: number;
   driverId: string;
   assists: string;
-}): Promise<void> {
-  if (!supabase) throw new Error('Supabase is not configured.');
-  const { error } = await supabase.from('track_time_laps').insert({
-    user_id: input.userId,
-    track_id: input.trackId,
-    lap_time_ms: Math.round(input.lapTimeMs),
-    driver_id: input.driverId,
-    assists: input.assists,
-    mode: 'track_time',
-  });
-  if (error) throw new Error(error.message);
+}): Promise<{ improved: boolean }> {
+  if (!firebaseDb) throw new Error('Firebase is not configured.');
+  const ms = Math.round(input.lapTimeMs);
+  try {
+    const result = await runTransaction(ref(firebaseDb, `trackTime/${input.trackId}/${input.userId}`), (current) => {
+      const prev = current as { lapTimeMs?: unknown } | null;
+      if (prev && typeof prev.lapTimeMs === 'number' && prev.lapTimeMs <= ms) return;
+      return {
+        username: input.username,
+        driverId: input.driverId,
+        assists: input.assists,
+        lapTimeMs: ms,
+        achievedAt: Date.now(),
+        mode: 'track_time',
+      };
+    });
+    return { improved: result.committed };
+  } catch (error) {
+    throw new Error(dbError(error, 'Could not save your lap.'));
+  }
 }
 
 /** Find this player's place on a circuit's leaderboard. Returns null if no lap is saved yet. */

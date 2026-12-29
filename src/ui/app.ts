@@ -596,7 +596,7 @@ export class App {
       format: 'quick', distanceKey: 'blitz', weather: 'dry', strictness: 'standard', startTyre: 'M',
     });
     flow.kind = 'timetrial';
-    flow.laps = 3;
+    flow.laps = 0;
     flow.sprint = true;
     flow.mandatoryPit = false;
     flow.scoring = 'none';
@@ -786,7 +786,7 @@ export class App {
       return {
         ...base, grid: [flow.playerDriverId], totalLaps: flow.laps, mandatoryPit: false,
         scoring: 'none', isSprintRace: true, sessionLabel: 'TRACK TIME',
-        strictness: 'standard', weather: 'dry', timeTrial: true,
+        strictness: 'standard', weather: 'dry', startTyre: 'S', timeTrial: true, freeDrive: true,
       };
     }
     if (flow.kind === 'online' && flow.online) {
@@ -993,6 +993,7 @@ export class App {
       assists: flow.assists,
       context: flow.context,
       gridSource: flow.gridSource,
+      freeDrive: flow.kind === 'timetrial',
     };
   }
 
@@ -1017,6 +1018,7 @@ export class App {
       settings: this.save.settings,
       context: flow.context,
       allowRestart: flow.kind !== 'online',
+      freeDrive: flow.kind === 'timetrial',
     }));
   }
 
@@ -1145,6 +1147,7 @@ export class App {
         bestLap,
         raceTime: result.raceTime,
         newPersonalBest: newBest,
+        lapsCompleted: playerRow?.laps ?? flow.laps,
         loggedIn: !!this.auth.state.user,
         configured: this.auth.state.configured,
       }));
@@ -1152,7 +1155,7 @@ export class App {
       const user = this.auth.state.user;
       if (user && bestLap != null) {
         const lapMs = Math.round(bestLap * 1000);
-        void submitTrackTimeLap({ userId: user.id, trackId: flow.trackId, lapTimeMs: lapMs, driverId: flow.playerDriverId, assists: flow.assists })
+        void submitTrackTimeLap({ userId: user.id, username: user.username, trackId: flow.trackId, lapTimeMs: lapMs, driverId: flow.playerDriverId, assists: flow.assists })
           .then(async () => {
             if (token !== this.ttResultToken) return;
             let rank: number | null = null;
@@ -1603,6 +1606,11 @@ export class App {
           this.audio.uiBack();
           this.resumeRace();
           this.engine?.retirePlayer();
+          break;
+        case 'finish-free-drive':
+          this.audio.uiConfirm();
+          this.resumeRace();
+          this.engine?.endFreeDrive();
           break;
         case 'quit-menu':
           this.audio.uiBack();

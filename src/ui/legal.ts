@@ -1,7 +1,7 @@
 import { icon } from './icons';
 
 export const LEGAL_UPDATED = '29 December 2026';
-export const LEGAL_VERSION = '1.1';
+export const LEGAL_VERSION = '1.2';
 
 const REPO = 'https://github.com/VelJustPlay/super-formula';
 const ISSUES = `${REPO}/issues`;
@@ -17,7 +17,7 @@ export function legalMarkup(): string {
         <div>
           <span class="eyebrow">LEGAL · PRIVACY · DATA · CREDITS · VERSION ${LEGAL_VERSION} · UPDATED ${LEGAL_UPDATED}</span>
           <h2>${icon('info')} LEGAL &amp; PRIVACY</h2>
-          <p>The rules of the game, how your data is handled, and how accounts, the Track Time leaderboard and online races use Supabase.</p>
+          <p>The rules of the game, how your data is handled, and how accounts, the Track Time leaderboard and online races use Firebase.</p>
         </div>
         <button class="overlay-close icon-btn" type="button" data-action="close-legal" aria-label="Close legal">${icon('close')}</button>
       </header>
@@ -28,8 +28,8 @@ export function legalMarkup(): string {
           <ul>
             <li>Super Formula is a free <b>fan-made game</b>. It is not connected to Formula 1, the FIA, or any team.</li>
             <li>It has <b>no ads and no tracking</b>. Solo play sends nothing to us.</li>
-            <li>You can play <b>without an account</b>. If you create one, you give a <b>username, email and password</b>. You must verify your email (link valid for <b>10 minutes</b>) before your first login.</li>
-            <li>Accounts, the Track Time leaderboard and online races use <b>Supabase</b> as the data processor. Email addresses are not shown to other players.</li>
+            <li>You can play <b>without an account</b>. If you create one, you give a <b>username, email and password</b>. You must verify your email (the game gives the link a <b>10-minute</b> window) before your first login. Login uses your email address and password; your username is shown in the game.</li>
+            <li>Accounts, the Track Time leaderboard and online races use <b>Google Firebase</b> (Google LLC) as the data processor. Email addresses are not shown to other players.</li>
             <li>Your settings and progress stay <b>on your device</b> in your browser's local storage.</li>
           </ul>
         </section>
@@ -55,12 +55,12 @@ export function legalMarkup(): string {
         <section class="legal-section" id="legal-privacy">
           <h3>3. Privacy policy (current version)</h3>
           <ul>
-            <li><b>Optional account.</b> Solo play needs no account and no network service. Online features are off when the game is built without Supabase keys. When they are on, you may create an account with a username, email address and password. Supabase Auth stores your email and a password hash. Your username is shown to other players. Your email is not shown to other players.</li>
+            <li><b>Optional account.</b> Solo play needs no account and no network service. Online features are off when the game is built without Firebase settings. When they are on, you may create an account with a username, email address and password. Firebase Authentication stores your email and a password hash. Your username is shown to other players. Your email is not shown to other players. Login uses your email address and password.</li>
             <li><b>Track Time leaderboard.</b> If you are logged in and finish a Track Time run, the game stores your user id, circuit, best lap time, chosen driver, assists setting and the date. Your username is shown on the public board for that circuit.</li>
-            <li><b>Online races.</b> While you are in a room, your username, chosen driver and live car position are sent through Supabase Realtime to the other players in that room. Race positions are not saved to the database.</li>
-            <li><b>Email verification.</b> When you sign up, Supabase sends a verification email with a link that is valid for 10 minutes. Your pending email address and send time are kept in your browser for the countdown.</li>
+            <li><b>Online races.</b> While you are in a room, your username, chosen driver, live car position, the race start time and finish results are stored in Firebase Realtime Database under that room and are visible to the other players in that room. The room is removed when the last player leaves. Race results are not added to the Track Time leaderboard.</li>
+            <li><b>Email verification.</b> When you sign up, Firebase Authentication sends a verification email. The game gives the link a 10-minute window: your email address and the send time are stored in Firebase (<code>verifications/&lt;uid&gt;</code>) and in your browser so the game can show the countdown and refuse a late login. If the link is clicked after 10 minutes, the game asks for a new link before it logs you in.</li>
             <li><b>No cookies, no tracking.</b> The game sets no cookies. It uses no analytics, advertising, fingerprinting, or cross-site trackers.</li>
-            <li><b>Saved on your device.</b> The game uses your browser's local storage for your settings and progress (<code>superformula.save.v1</code>), the pending verification timer (<code>superformula.verify.v1</code>), and, when you are logged in, your Supabase login session. This storage is functional: it only lets the game remember your choices. You can erase the save data in the game with <b>Settings → Reset saved data</b>, or clear site data in your browser.</li>
+            <li><b>Saved on your device.</b> The game uses your browser's local storage for your settings and progress (<code>superformula.save.v1</code>), the pending verification timer (<code>superformula.verify.v1</code>), and, when you are logged in, your Firebase login session. This storage is functional: it only lets the game remember your choices. You can erase the save data in the game with <b>Settings → Reset saved data</b>, or clear site data in your browser.</li>
             <li><b>Hosting.</b> The game is a static website served through GitHub Pages. GitHub may keep standard server logs (such as IP address and browser type) for security and operation under its own privacy statement. The project owner does not receive or combine these logs.</li>
             <li><b>Children.</b> Online accounts are not offered to children under 13 (or under 16 in the EEA and UK where applicable) without consent from a parent or guardian. Kids mode is a driving aid only and does not need an account.</li>
           </ul>
@@ -70,10 +70,10 @@ export function legalMarkup(): string {
           <h3>4. Online data: why, sharing and your rights</h3>
           <ul>
             <li><b>Why, and the lawful basis.</b> To provide accounts, email verification, leaderboards and online races (performance of a contract); to keep the game secure and fair, for example by limiting fake laps or room abuse (legitimate interests). Playing without an account stays possible.</li>
-            <li><b>Processor.</b> Supabase acts as a data processor for the project (database, authentication, email delivery and realtime messages). The project owner chooses the Supabase project and its region. Data may be stored outside your country. Transfers use the safeguards required by law, such as the European Commission's Standard Contractual Clauses where they apply.</li>
+            <li><b>Processor.</b> Google Firebase (Google LLC) acts as a data processor for the project (authentication, database, email delivery and realtime data). The project owner chooses the Firebase project and its location. Data may be stored outside your country. Transfers use the safeguards required by law, such as the European Commission's Standard Contractual Clauses where they apply.</li>
             <li><b>Sharing.</b> Your username, chosen driver, lap times and race positions are visible to other players as described in section 3. Personal data is not sold, and is not shared for cross-context behavioural advertising. No advertising is included.</li>
             <li><b>How long data is kept.</b> Account data, profile data and Track Time laps are kept until you delete them or ask for deletion. Online race positions are not saved after the race. Email verification links expire after 10 minutes.</li>
-            <li><b>Security.</b> Access to the Supabase project is limited to the project owner and protected by Supabase security features and row-level security rules. Only the data needed for the game is stored. The key in the game is the public publishable key; the secret service-role key is never included.</li>
+            <li><b>Security.</b> Access to the Firebase project is limited to the project owner and protected by Google account security and Firebase Realtime Database security rules. Only the data needed for the game is stored. The game includes only the public Firebase web-app settings, never an owner or admin key.</li>
             <li><b>Your rights.</b> Depending on where you live (for example under the GDPR and UK GDPR, or the CCPA/CPRA in California), you may have the right to know, access, correct, delete, or get a copy of your personal data; to object to or restrict processing; to withdraw consent; to opt out of the sale or sharing of personal data (the project does not sell personal data); and not to be treated unfairly for using your rights. You may also complain to your local data protection authority. To use a right, open an issue at <span class="legal-url">${ISSUES}</span>.</li>
             <li><b>Changes.</b> When online features or providers change, this policy will be updated with the exact data, purposes, provider details and contact information. The new version date will be shown in the game.</li>
           </ul>
@@ -83,7 +83,7 @@ export function legalMarkup(): string {
           <h3>5. Cookies and local storage</h3>
           <ul>
             <li><b>Cookies:</b> none.</li>
-            <li><b>Local storage:</b> <code>superformula.save.v1</code> (settings and progress), <code>superformula.verify.v1</code> (pending email verification countdown), and the Supabase login session when you are signed in.</li>
+            <li><b>Local storage:</b> <code>superformula.save.v1</code> (settings and progress), <code>superformula.verify.v1</code> (pending email verification countdown), and the Firebase login session when you are signed in.</li>
             <li><b>Analytics or tracking storage:</b> none.</li>
             <li>You can clear the save data at any time with <b>Settings → Reset saved data</b>, log out in the account page to remove the login session, or clear site data in your browser.</li>
           </ul>
@@ -94,7 +94,7 @@ export function legalMarkup(): string {
           <ul>
             <li><b>Barlow Condensed</b> — Copyright The Barlow Project Authors — SIL Open Font License 1.1.</li>
             <li><b>Inter</b> — Copyright The Inter Project Authors — SIL Open Font License 1.1.</li>
-            <li><b>Supabase</b> and <b>@supabase/supabase-js</b> — authentication, database, email delivery and realtime service — Supabase is a data processor; the client library is Apache-2.0.</li>
+            <li><b>Google Firebase</b> and the <b>Firebase JavaScript SDK</b> — authentication, database, email delivery and realtime service — Google LLC is a data processor; the client library is Apache-2.0.</li>
             <li><b>Vite, TypeScript and Vitest</b> — build tools only, not part of the playable game — MIT and Apache-2.0 licences.</li>
             <li>Fonts are bundled with the game. No requests are sent to Google Fonts or other font services.</li>
             <li>Sound is generated in your browser with the Web Audio API. No third-party music or sound recordings are used. The mechanic voice uses your browser's built-in speech engine when available.</li>

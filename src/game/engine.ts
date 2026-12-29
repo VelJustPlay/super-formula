@@ -138,7 +138,7 @@ export interface CarState {
   engineTrouble: boolean;
   /** Race time when a damaged engine stops for good (Infinity = never). */
   mechFailAt: number;
-  /** Online rival ghost: position comes from Supabase Realtime, not from local AI. */
+  /** Online rival ghost: position comes from Firebase Realtime Database, not from local AI. */
   external: boolean;
   onlineId: string | null;
   onlineName: string | null;
@@ -233,7 +233,7 @@ export class RaceEngine {
     this.rules = getRules(config.strictness);
     this.weather = config.weather;
     this.wetness = config.weather === 'wet' ? 0.9 : 0;
-    this.totalLaps = config.mode === 'race' ? config.totalLaps : 0;
+    this.totalLaps = config.mode === 'race' && !config.freeDrive ? config.totalLaps : 0;
     this.mandatoryPit = config.mode === 'race' && config.weather === 'dry' && (config.mandatoryPit ?? true) && this.totalLaps >= 6;
     this.seed = config.seed ?? `${config.trackId}-${Date.now()}`;
     this.rng = seededRng(this.seed);
@@ -348,7 +348,10 @@ export class RaceEngine {
       }
       // Race-start tyre allocation.
       let startTyre: Compound;
-      if (this.wetness > 0.4) {
+      if (this.config.freeDrive) {
+        // Track Time: soft tyres only, on a dry track.
+        startTyre = 'S';
+      } else if (this.wetness > 0.4) {
         startTyre = car.isPlayer ? (this.config.startTyre && !TYRES[this.config.startTyre].dry ? this.config.startTyre : 'I') : 'I';
       } else if (this.config.isSprintRace) {
         startTyre = car.isPlayer ? (this.config.startTyre ?? 'S') : 'S';
@@ -552,6 +555,12 @@ export class RaceEngine {
     this.finishRace();
   }
 
+  /** Track Time: end the free drive and show the result with the best clean lap. */
+  endFreeDrive(): void {
+    if (!this.config.freeDrive || this.mode !== 'race' || this.phase !== 'racing' || this.player.retired || this.player.finished) return;
+    this.finishRace();
+  }
+
   togglePitRequest(): void {
     if (this.mode !== 'race' || this.config.timeTrial || this.phase !== 'racing' || this.paused) return;
     const p = this.player;
@@ -579,6 +588,7 @@ export class RaceEngine {
 
   cycleNextTyre(dir = 1): void {
     const p = this.player;
+    if (this.config.freeDrive) return;
     if (p.inPit && p.pitState !== 'entering') return;
     const options: Compound[] = this.wetness > 0.4 ? ['I', 'W'] : ['S', 'M', 'H'];
     let i = options.indexOf(p.nextTyre);
@@ -595,6 +605,7 @@ export class RaceEngine {
   }
 
   setNextTyre(compound: Compound): void {
+    if (this.config.freeDrive) return;
     const allowed: Compound[] = this.wetness > 0.4 ? ['I', 'W'] : ['S', 'M', 'H'];
     if (allowed.includes(compound)) {
       this.player.nextTyre = compound;
@@ -679,7 +690,7 @@ export class RaceEngine {
 
     this.computeOrder();
     this.computeGaps();
-    if (this.mode === 'race' && this.phase === 'racing') this.updateEngineer();
+    if (this.mode === 'race' && this.phase === 'racing' && !this.config.freeDrive) this.updateEngineer();
 
     if (this.phase === 'racing' && (this.player.finished || (this.mode === 'race' && this.player.retired))) {
       this.finishRace();
@@ -778,7 +789,7 @@ export class RaceEngine {
     }
     // The player's car can break too: a sudden engine failure, or a loss of power that
     // gets worse until the engine stops.
-    if (this.mode === 'race' && this.phase === 'racing' && !car.inPit) {
+    if (this.mode === 'race' && this.phase === 'racing' && !car.inPit && !this.config.freeDrive) {
       if (car.mechAt !== Infinity && car.dist >= car.mechAt) {
         car.mechAt = Infinity;
         if (this.rng() < 0.4) {
@@ -916,8 +927,8 @@ export class RaceEngine {
     let newDist = prevDist + dsMove;
     if (Math.abs(dsMove) > this.track.L * 0.25) newDist = prevDist;
 
-    // Tyre wear and track limits.
-    if (this.mode === 'race') {
+    // Tyre wear and track limits. Track Time tyres never wear.
+    if (this.mode === 'race' && !this.config.freeDrive) {
       const rate = wearPerLap(car.tyre, this.track.def.abrasion, this.wetness) * (car.v * dt / this.track.L) * (offTrack ? 1.7 : 1);
       car.tyreWear = clamp(car.tyreWear + rate, 0, 100);
     }
@@ -1268,7 +1279,7 @@ export class RaceEngine {
     car.y = pos.y;
     car.angle = pos.angle + clamp(Math.atan2(lateralSpeed * 0.5, Math.max(car.v, 10)), -0.3, 0.3);
 
-    if (this.mode === 'race') {
+    if (this.mode === 'race' && !this.config.freeDrive) {
       const rate = wearPerLap(car.tyre, T.def.abrasion, this.wetness) * (move / L);
       car.tyreWear = clamp(car.tyreWear + rate, 0, 100);
     }
@@ -1787,7 +1798,7 @@ export class RaceEngine {
       car.lapStartTime = now;
       car.tentativeSectors = [null, null, null];
 
-      if (this.mode === 'race' && car.lapsCompleted >= this.totalLaps) {
+      if (this.mode === 'race' && this.totalLaps > 0 && car.lapsCompleted >= this.totalLaps) {
         car.finished = true;
         // Interpolate the exact crossing moment within this step.
         const targetDist = this.totalLaps * L;
@@ -1801,7 +1812,7 @@ export class RaceEngine {
         }
         break;
       }
-      if (this.mode === 'race' && car.isPlayer && lapNumber === this.totalLaps - 1 && !car.finished) {
+      if (this.mode === 'race' && this.totalLaps > 0 && car.isPlayer && lapNumber === this.totalLaps - 1 && !car.finished) {
         this.addMessage('FINAL LAP — PUSH NOW!', 'flag', 'mechanic');
         this.callbacks.onFx?.('radio');
       }
@@ -2172,12 +2183,18 @@ export class RaceEngine {
     this.finishHandled = true;
     this.phase = 'finished';
     const L = this.track.L;
+    const freeDrive = !!this.config.freeDrive;
     const entries = this.cars.filter((c) => !c.ghost).map((car) => {
       if (car.retired) return { car, total: Infinity };
       let ft = car.finishTime;
       if (ft == null) {
-        const remaining = Math.max(0, this.totalLaps * L - car.dist);
-        ft = this.raceTime + remaining / Math.max(30, car.v || 42);
+        if (freeDrive) {
+          // Track Time: the run ends when the player stops, so the run time is now.
+          ft = this.raceTime;
+        } else {
+          const remaining = Math.max(0, this.totalLaps * L - car.dist);
+          ft = this.raceTime + remaining / Math.max(30, car.v || 42);
+        }
         car.finishTime = ft;
       }
       car.dsq = false;
@@ -2194,7 +2211,8 @@ export class RaceEngine {
       return a.total - b.total;
     });
     const winnerTotal = entries.find((e) => !e.car.dsq && !e.car.retired)?.total ?? entries[0].total;
-    const avgLap = Math.max(30, winnerTotal / Math.max(1, this.totalLaps));
+    const lapCount = freeDrive ? Math.max(1, this.player.lapsCompleted) : Math.max(1, this.totalLaps);
+    const avgLap = Math.max(30, winnerTotal / lapCount);
     const scoring = this.config.scoring ?? 'points';
     const rows: SessionClassificationRow[] = entries.map((e, idx) => {
       const { car } = e;
@@ -2225,7 +2243,7 @@ export class RaceEngine {
         time,
         gap,
         bestLap: car.bestLap,
-        laps: car.retired ? car.lapsCompleted : this.totalLaps,
+        laps: freeDrive || car.retired ? car.lapsCompleted : this.totalLaps,
         stops: car.stops,
         penalties: car.penaltySeconds,
         status: car.dsq ? 'dsq' : car.retired ? 'dnf' : 'finished',
@@ -2237,7 +2255,7 @@ export class RaceEngine {
     const result: SessionResult = {
       mode: 'race',
       trackId: this.config.trackId,
-      laps: this.totalLaps,
+      laps: freeDrive ? this.player.lapsCompleted : this.totalLaps,
       weather: this.weather,
       isSprint: !!this.config.isSprintRace,
       classification: rows,
@@ -2308,6 +2326,8 @@ export class RaceEngine {
   // ─────────────────────────────── Snapshots ───────────────────────────────
 
   addMessage(text: string, tone: SessionMessage['tone'], speaker?: MessageSpeaker): void {
+    // Track Time: silence the pit wall and race control. Only the HUD shows timing.
+    if (this.config.freeDrive) return;
     const who: MessageSpeaker = speaker ?? (tone === 'penalty' ? 'control' : 'mechanic');
     this.messages.push({ id: this.messageId++, text, tone, time: this.raceTime, speaker: who });
     if (this.messages.length > 10) this.messages = this.messages.slice(-10);
@@ -2493,7 +2513,7 @@ export class RaceEngine {
     const lapTime = this.phase === 'racing' ? Math.max(0, this.raceTime - p.lapStartTime) : 0;
     const speed = p.v * 3.6;
     const gear = speed < 1 ? 0 : speed < 90 ? 1 : speed < 130 ? 2 : speed < 170 ? 3 : speed < 210 ? 4 : speed < 250 ? 5 : speed < 290 ? 6 : speed < 335 ? 7 : 8;
-    const currentLap = this.mode === 'race' ? Math.min(this.totalLaps, p.lapsCompleted + 1) : 1;
+    const currentLap = this.mode === 'race' ? (this.totalLaps > 0 ? Math.min(this.totalLaps, p.lapsCompleted + 1) : p.lapsCompleted + 1) : 1;
     return {
       position: p.position,
       speedKmh: speed,
@@ -2507,9 +2527,9 @@ export class RaceEngine {
       straightMode: p.straightMode,
       inAeroZone: this.track.zoneAtS(mod(p.dist, this.track.L)) !== null,
       tyre: p.tyre,
-      tyreWear: p.tyreWear,
-      tyreAgeLaps: Math.max(0, p.lapsCompleted - p.stintStartLap),
-      tyreLapsLeft: this.tyreLapsLeft(p),
+      tyreWear: this.config.freeDrive ? 0 : p.tyreWear,
+      tyreAgeLaps: this.config.freeDrive ? 0 : Math.max(0, p.lapsCompleted - p.stintStartLap),
+      tyreLapsLeft: this.config.freeDrive ? 99 : this.tyreLapsLeft(p),
       recommendedPitLap: this.recommendedPitLap(),
       lapTime,
       lastLap: p.lastLap,
@@ -2548,7 +2568,7 @@ export class RaceEngine {
     const order = this.order.length ? this.order : this.cars;
     const carsSnap = order.map((c) => this.carSnapshot(c, fastestId));
     const leader = order[0];
-    const leaderLap = this.mode === 'race' ? Math.min(this.totalLaps, (leader?.lapsCompleted ?? 0) + 1) : 1;
+    const leaderLap = this.mode === 'race' ? (this.totalLaps > 0 ? Math.min(this.totalLaps, (leader?.lapsCompleted ?? 0) + 1) : (leader?.lapsCompleted ?? 0) + 1) : 1;
     const oz = this.overtakeText();
     const playerSnap = this.playerSnapshot();
     const manageableFastest = this.mode === 'quali'

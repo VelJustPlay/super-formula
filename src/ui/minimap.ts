@@ -56,8 +56,10 @@ export class Minimap {
     if (this.lapEl) {
       if (snapshot.mode === 'quali') {
         this.lapEl.textContent = `Q${(snapshot.sessionLabel.match(/Q(\d)/)?.[1] ?? '1')} · ${formatClock(Math.ceil(snapshot.remainingTime))}`;
-      } else {
+      } else if (snapshot.totalLaps > 0) {
         this.lapEl.textContent = `LAP ${snapshot.currentLap}/${snapshot.totalLaps}`;
+      } else {
+        this.lapEl.textContent = `LAP ${snapshot.currentLap}`;
       }
     }
   }

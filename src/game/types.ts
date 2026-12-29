@@ -64,6 +64,8 @@ export interface EngineConfig {
   syncStartAt?: number;
   /** Time attack rules: clean laps only, no pit stops and no mechanical failures. */
   timeTrial?: boolean;
+  /** Track Time free driving: no lap limit, soft tyres only, no tyre wear, no rain and no radio talk. */
+  freeDrive?: boolean;
 }
 
 export interface Controls {

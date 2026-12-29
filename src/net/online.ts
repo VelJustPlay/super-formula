@@ -1,5 +1,15 @@
-import type { RealtimeChannel } from '@supabase/supabase-js';
-import { supabase } from './supabase';
+import {
+  get,
+  onDisconnect,
+  onValue,
+  ref,
+  remove,
+  set,
+  update,
+  type DataSnapshot,
+  type Unsubscribe,
+} from 'firebase/database';
+import { dbError, firebaseDb } from './firebase';
 
 export interface OnlineIdentity {
   userId: string;
@@ -29,7 +39,7 @@ export interface RaceStart {
   players: { userId: string; username: string; driverId: string }[];
 }
 
-/** One live update from a rival car, sent over Supabase Realtime broadcast. */
+/** One live update from a rival car. */
 export interface RivalState {
   userId: string;
   username: string;
@@ -75,33 +85,51 @@ export function normalizeRoomCode(input: string): string {
   return input.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
 }
 
-interface PresenceEntry {
-  user_id?: string;
+interface RoomMeta {
+  trackId?: string;
+  laps?: number;
+  hostId?: string;
+  createdAt?: number;
+}
+
+interface RoomPlayer {
+  userId?: string;
   username?: string;
-  driver_id?: string;
-  joined_at?: number;
+  driverId?: string;
+  joinedAt?: number;
+}
+
+interface RoomData {
+  meta?: RoomMeta;
+  players?: Record<string, RoomPlayer>;
+  start?: { startAt?: number; trackId?: string; laps?: number; by?: string };
+  states?: Record<string, RivalState>;
+  finishes?: Record<string, RivalFinish>;
 }
 
 /**
- * One Supabase Realtime channel per race room. Lobby state is shared with Presence,
- * race start / car positions / results are Broadcast messages.
+ * One Firebase Realtime Database room. Player membership (with onDisconnect
+ * cleanup) works as the lobby list; race start, car positions and finishes are
+ * stored under the same room so every player gets live updates.
  *
- * The channel is private, so the SQL policies in supabase/schema.sql allow only
- * logged-in users to read and write topics that start with "race:".
+ * Security rules in firebase/database.rules.json allow only logged-in players
+ * with a verified email to read or change race rooms.
  */
 export class OnlineRoom {
   readonly code: string;
   readonly me: OnlineIdentity;
-  private channel: RealtimeChannel | null = null;
   private handlers: OnlineRoomHandlers;
-  private tabId = Math.random().toString(36).slice(2, 8);
   private members: RoomMember[] = [];
   private hostId = '';
   private trackId = 'australia';
   private laps = 3;
   private left = false;
-  private roomBroadcastTimer = 0;
-  private startedAt = 0;
+  private connectedOnce = false;
+  private startHandled = false;
+  private unsubscribe: Unsubscribe | null = null;
+  private playerRef: ReturnType<typeof ref> | null = null;
+  private stateSignatures = new Map<string, string>();
+  private finishSeen = new Set<string>();
 
   constructor(code: string, me: OnlineIdentity, handlers: OnlineRoomHandlers, options: { trackId?: string; laps?: number } = {}) {
     this.code = normalizeRoomCode(code);
@@ -129,154 +157,187 @@ export class OnlineRoom {
     };
   }
 
-  join(): void {
-    if (!supabase || this.left) return;
-    this.handlers.onStatus?.('connecting');
-    const channel = supabase.channel(`race:${this.code}`, {
-      config: {
-        private: true,
-        broadcast: { self: false },
-        presence: { key: `${this.me.userId}:${this.tabId}` },
-      },
-    });
-    this.channel = channel;
-
-    channel.on('presence', { event: 'sync' }, () => this.handlePresence());
-    channel.on('presence', { event: 'join' }, () => this.handlePresence());
-    channel.on('presence', { event: 'leave' }, () => this.handlePresence());
-
-    channel.on('broadcast', { event: 'room' }, ({ payload }) => {
-      const p = payload as { from?: string; trackId?: string; laps?: number; track?: string } | null;
-      if (!p) return;
-      // Once a room has two or more players, only the host can change its settings.
-      // A brand-new joiner may send its default settings before it knows who the
-      // host is; the host ignores that and sends the real settings a moment later.
-      if (this.members.length >= 2 && p.from) {
-        if (this.hostId === this.me.userId && p.from !== this.me.userId) return;
-        if (this.hostId !== this.me.userId && p.from !== this.hostId) return;
-      }
-      const nextTrack = p.trackId ?? p.track;
-      if (nextTrack) this.trackId = nextTrack;
-      if (typeof p.laps === 'number') this.laps = p.laps;
-      this.handlers.onRoom?.(this.snapshot);
-    });
-
-    channel.on('broadcast', { event: 'start' }, ({ payload }) => {
-      const start = payload as RaceStart | null;
-      if (!start || typeof start.startAt !== 'number' || !start.trackId) return;
-      this.startedAt = start.startAt;
-      this.handlers.onStart?.(start);
-    });
-
-    channel.on('broadcast', { event: 'state' }, ({ payload }) => {
-      const state = payload as (RivalState & { from?: string }) | null;
-      if (!state || state.userId === this.me.userId) return;
-      if (this.hostId && (state as { from?: string }).from && (state as { from?: string }).from !== state.userId) return;
-      this.handlers.onState?.(state);
-    });
-
-    channel.on('broadcast', { event: 'finish' }, ({ payload }) => {
-      const finish = payload as RivalFinish | null;
-      if (!finish || finish.userId === this.me.userId) return;
-      this.handlers.onFinish?.(finish);
-    });
-
-    channel.subscribe((status, err) => {
-      if (this.left) return;
-      if (status === 'SUBSCRIBED') {
-        this.handlers.onStatus?.('connected');
-        void channel.track({
-          user_id: this.me.userId,
-          username: this.me.username,
-          driver_id: this.me.driverId,
-          joined_at: Date.now(),
-        });
-        this.handlePresence();
-      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-        this.handlers.onStatus?.('error', err?.message ?? 'Could not connect to the race room.');
-      }
-    });
+  private playerEntry(): RoomMember {
+    return {
+      userId: this.me.userId,
+      username: this.me.username,
+      driverId: this.me.driverId,
+      joinedAt: Date.now(),
+    };
   }
 
-  private handlePresence(): void {
-    if (!this.channel || this.left) return;
-    const raw = this.channel.presenceState() as unknown as Record<string, PresenceEntry[]>;
-    const byUser = new Map<string, RoomMember>();
-    for (const key of Object.keys(raw)) {
-      for (const entry of raw[key] ?? []) {
-        if (!entry || typeof entry.user_id !== 'string') continue;
-        const member: RoomMember = {
-          userId: entry.user_id,
-          username: typeof entry.username === 'string' && entry.username ? entry.username : 'Player',
-          driverId: typeof entry.driver_id === 'string' && entry.driver_id ? entry.driver_id : 'antonelli',
-          joinedAt: typeof entry.joined_at === 'number' ? entry.joined_at : Date.now(),
-        };
-        const prev = byUser.get(member.userId);
-        if (!prev || member.userId === this.me.userId) byUser.set(member.userId, member);
+  /**
+   * Create a new room (create = true) or join an existing one by code.
+   * A joiner never creates a room by accident.
+   */
+  async join(create = false): Promise<void> {
+    if (!firebaseDb || this.left) return;
+    const db = firebaseDb;
+    this.handlers.onStatus?.('connecting');
+    const roomRef = ref(db, `rooms/${this.code}`);
+    try {
+      const existing = await get(roomRef);
+      if (this.left) return;
+      const data = (existing.val() ?? null) as RoomData | null;
+      if (create) {
+        if (data) {
+          this.handlers.onStatus?.('error', 'That room code is already in use. Go back and press CREATE ROOM again.');
+          return;
+        }
+        await set(roomRef, {
+          meta: { trackId: this.trackId, laps: this.laps, hostId: this.me.userId, createdAt: Date.now() },
+          players: { [this.me.userId]: this.playerEntry() },
+        });
+      } else {
+        if (!data || !data.meta) {
+          this.handlers.onStatus?.('error', 'Room not found. Check the 5-letter code and try again.');
+          return;
+        }
+        if (data.start && typeof data.start.startAt === 'number') {
+          this.handlers.onStatus?.('error', 'This race has already started. Ask the host to make a new room.');
+          return;
+        }
+        if (typeof data.meta.trackId === 'string') this.trackId = data.meta.trackId;
+        if (typeof data.meta.laps === 'number') this.laps = data.meta.laps;
+        const pRef = ref(db, `rooms/${this.code}/players/${this.me.userId}`);
+        await set(pRef, this.playerEntry());
       }
+      if (this.left) {
+        await this.cleanupOnline();
+        return;
+      }
+      this.playerRef = ref(db, `rooms/${this.code}/players/${this.me.userId}`);
+      void onDisconnect(this.playerRef).remove();
+      this.unsubscribe = onValue(
+        roomRef,
+        (snap) => this.handleRoomSnapshot(snap),
+        (error) => {
+          if (!this.left) this.handlers.onStatus?.('error', dbError(error, 'Could not read the race room.'));
+        },
+      );
+      this.handlers.onStatus?.('connected');
+    } catch (error) {
+      if (this.left) return;
+      this.unsubscribe?.();
+      this.unsubscribe = null;
+      this.handlers.onStatus?.('error', dbError(error, 'Could not connect to the race room.'));
     }
-    if (!byUser.has(this.me.userId)) {
-      byUser.set(this.me.userId, {
-        userId: this.me.userId,
-        username: this.me.username,
-        driverId: this.me.driverId,
-        joinedAt: Date.now(),
+  }
+
+  private handleRoomSnapshot(snap: DataSnapshot): void {
+    if (this.left) return;
+    const data = (snap.val() ?? null) as RoomData | null;
+    if (!data || !data.meta) {
+      if (this.connectedOnce) this.handlers.onStatus?.('error', 'The race room was closed.');
+      return;
+    }
+    this.connectedOnce = true;
+    const meta = data.meta;
+    const playersMap = data.players ?? {};
+    const members: RoomMember[] = Object.keys(playersMap)
+      .map((key) => {
+        const p = playersMap[key] ?? {};
+        return {
+          userId: typeof p.userId === 'string' ? p.userId : key,
+          username: typeof p.username === 'string' && p.username ? p.username : 'Player',
+          driverId: typeof p.driverId === 'string' && p.driverId ? p.driverId : 'antonelli',
+          joinedAt: typeof p.joinedAt === 'number' ? p.joinedAt : Date.now(),
+        };
+      })
+      .sort((a, b) => a.joinedAt - b.joinedAt || a.userId.localeCompare(b.userId));
+
+    // The local player should always be visible, even before the server echoes our write.
+    if (!members.some((m) => m.userId === this.me.userId)) {
+      members.push({ userId: this.me.userId, username: this.me.username, driverId: this.me.driverId, joinedAt: Date.now() });
+      members.sort((a, b) => a.joinedAt - b.joinedAt || a.userId.localeCompare(b.userId));
+    }
+
+    // Host = the player saved in meta while still in the room; otherwise the
+    // earliest player who is left. The new host writes itself into meta.
+    let nextHost = members[0]?.userId ?? this.me.userId;
+    if (typeof meta.hostId === 'string' && members.some((m) => m.userId === meta.hostId)) nextHost = meta.hostId;
+    if (meta.hostId !== nextHost && nextHost === this.me.userId && firebaseDb) {
+      void update(ref(firebaseDb, `rooms/${this.code}/meta`), { hostId: this.me.userId }).catch(() => { /* next sync retries */ });
+    }
+
+    const oldTrack = this.trackId;
+    const oldLaps = this.laps;
+    const oldHost = this.hostId;
+    const membersChanged = JSON.stringify(members) !== JSON.stringify(this.members);
+    if (typeof meta.trackId === 'string') this.trackId = meta.trackId;
+    if (typeof meta.laps === 'number') this.laps = meta.laps;
+    this.hostId = nextHost;
+    this.members = members;
+    if (membersChanged || oldTrack !== this.trackId || oldLaps !== this.laps || oldHost !== this.hostId) {
+      this.handlers.onRoom?.(this.snapshot);
+    }
+
+    const startRaw = data.start;
+    if (!this.startHandled && startRaw && typeof startRaw.startAt === 'number' && typeof startRaw.trackId === 'string') {
+      this.startHandled = true;
+      this.handlers.onStart?.({
+        startAt: startRaw.startAt,
+        trackId: startRaw.trackId,
+        laps: typeof startRaw.laps === 'number' ? startRaw.laps : this.laps,
+        players: members.map((m) => ({ userId: m.userId, username: m.username, driverId: m.driverId })),
       });
     }
-    // Keep the local driver choice fresh while the player is in the lobby.
-    if (this.startedAt === 0) {
-      const mine = byUser.get(this.me.userId);
-      if (mine) mine.driverId = this.me.driverId;
-    }
-    this.members = [...byUser.values()].sort((a, b) => a.joinedAt - b.joinedAt || a.userId.localeCompare(b.userId));
-    const nextHost = this.members[0]?.userId ?? this.me.userId;
-    this.hostId = nextHost;
-    this.handlers.onRoom?.(this.snapshot);
-    // The host shares the circuit and laps on every player-list change, so late
-    // joiners get the right circuit and a new host takes over cleanly. Wait a
-    // moment first: a new joiner starts with only itself in Presence and must
-    // not send its own default circuit before it learns who the real host is.
-    window.clearTimeout(this.roomBroadcastTimer);
-    if (this.hostId === this.me.userId) {
-      this.roomBroadcastTimer = window.setTimeout(() => {
-        if (!this.left && this.hostId === this.me.userId) this.broadcastRoom();
-      }, 180);
-    }
-  }
 
-  private broadcastRoom(): void {
-    if (!this.channel || this.left) return;
-    void this.channel.send({
-      type: 'broadcast',
-      event: 'room',
-      payload: { from: this.me.userId, trackId: this.trackId, laps: this.laps },
-    });
+    const states = data.states ?? {};
+    for (const uid of Object.keys(states)) {
+      if (uid === this.me.userId) continue;
+      const raw = states[uid];
+      if (!raw || typeof raw !== 'object') continue;
+      const signature = JSON.stringify(raw);
+      if (this.stateSignatures.get(uid) === signature) continue;
+      this.stateSignatures.set(uid, signature);
+      this.handlers.onState?.({
+        ...raw,
+        userId: raw.userId ?? uid,
+        username: raw.username || playersMap[uid]?.username || 'Player',
+      });
+    }
+
+    const finishes = data.finishes ?? {};
+    for (const uid of Object.keys(finishes)) {
+      if (uid === this.me.userId || this.finishSeen.has(uid)) continue;
+      const raw = finishes[uid];
+      if (!raw || typeof raw !== 'object') continue;
+      this.finishSeen.add(uid);
+      this.handlers.onFinish?.({
+        ...raw,
+        userId: raw.userId ?? uid,
+        username: raw.username || playersMap[uid]?.username || 'Player',
+      });
+    }
   }
 
   /** Host only: pick the circuit and lap count for the room. */
   setRoomConfig(trackId: string, laps: number): void {
-    if (!this.isHost) return;
+    if (!this.isHost || !firebaseDb || this.left) return;
     this.trackId = trackId;
     this.laps = laps;
-    this.broadcastRoom();
+    void update(ref(firebaseDb, `rooms/${this.code}/meta`), { trackId, laps })
+      .catch((error) => this.handlers.onError?.(dbError(error, 'Could not change the room circuit.')));
     this.handlers.onRoom?.(this.snapshot);
   }
 
-  /** Host only: change the local driver choice (sent with Presence on the next track call). */
+  /** Change your own car in the lobby. */
   setMyDriver(driverId: string): void {
+    if (this.left) return;
     this.me.driverId = driverId;
-    void this.channel?.track({
-      user_id: this.me.userId,
-      username: this.me.username,
-      driver_id: driverId,
-      joined_at: this.members.find((m) => m.userId === this.me.userId)?.joinedAt ?? Date.now(),
-    });
-    this.handlePresence();
+    const mine = this.members.find((m) => m.userId === this.me.userId);
+    if (mine) mine.driverId = driverId;
+    if (firebaseDb) {
+      void update(ref(firebaseDb, `rooms/${this.code}/players/${this.me.userId}`), { driverId })
+        .catch((error) => this.handlers.onError?.(dbError(error, 'Could not change your car.')));
+    }
+    this.handlers.onRoom?.(this.snapshot);
   }
 
   /** Host only: start the race for everyone in the room. At least two players are needed. */
-  startRace(): void {
-    if (!this.isHost || !this.channel || this.left) return;
+  async startRace(): Promise<void> {
+    if (!this.isHost || !firebaseDb || this.left) return;
     if (this.members.length < 2) {
       this.handlers.onError?.('Wait for at least one more player to join. Share the room code.');
       return;
@@ -288,43 +349,66 @@ export class OnlineRoom {
       laps: this.laps,
       players: this.members.map((m) => ({ userId: m.userId, username: m.username, driverId: m.driverId })),
     };
-    void this.channel.send({ type: 'broadcast', event: 'start', payload: start });
-    this.startedAt = start.startAt;
+    this.startHandled = true;
+    try {
+      await set(ref(firebaseDb, `rooms/${this.code}/start`), {
+        startAt: start.startAt,
+        trackId: start.trackId,
+        laps: start.laps,
+        by: this.me.userId,
+      });
+    } catch (error) {
+      this.startHandled = false;
+      this.handlers.onError?.(dbError(error, 'Could not start the race.'));
+      return;
+    }
+    if (this.left) return;
     this.handlers.onStart?.(start);
   }
 
   sendState(state: Omit<RivalState, 'username'> & { username?: string }): void {
-    if (!this.channel || this.left) return;
-    void this.channel.send({
-      type: 'broadcast',
-      event: 'state',
-      payload: { ...state, username: this.me.username, from: this.me.userId },
-    });
+    if (!firebaseDb || this.left) return;
+    void set(ref(firebaseDb, `rooms/${this.code}/states/${this.me.userId}`), {
+      ...state,
+      userId: this.me.userId,
+      username: this.me.username,
+    }).catch(() => { /* Drop a late position message while offline. */ });
   }
 
   sendFinish(finish: Omit<RivalFinish, 'username' | 'userId'>): void {
-    if (!this.channel || this.left) return;
-    void this.channel.send({
-      type: 'broadcast',
-      event: 'finish',
-      payload: { ...finish, userId: this.me.userId, username: this.me.username },
-    });
+    if (!firebaseDb || this.left) return;
+    void set(ref(firebaseDb, `rooms/${this.code}/finishes/${this.me.userId}`), {
+      ...finish,
+      userId: this.me.userId,
+      username: this.me.username,
+    }).catch(() => { /* Results overlay still shows the local finish. */ });
+  }
+
+  private async cleanupOnline(): Promise<void> {
+    const db = firebaseDb;
+    if (!db) return;
+    const pRef = this.playerRef ?? ref(db, `rooms/${this.code}/players/${this.me.userId}`);
+    try { await onDisconnect(pRef).cancel(); } catch { /* ignore */ }
+    try { await remove(pRef); } catch { /* ignore */ }
+    try { await remove(ref(db, `rooms/${this.code}/states/${this.me.userId}`)); } catch { /* ignore */ }
+    try {
+      const players = await get(ref(db, `rooms/${this.code}/players`));
+      let count = 0;
+      players.forEach(() => { count += 1; });
+      if (!players.exists() || count === 0) {
+        await remove(ref(db, `rooms/${this.code}`));
+      }
+    } catch {
+      // A stale empty room does no harm; the next host creates a new room.
+    }
   }
 
   leave(): void {
     if (this.left) return;
     this.left = true;
-    window.clearTimeout(this.roomBroadcastTimer);
-    const channel = this.channel;
-    this.channel = null;
-    if (channel && supabase) {
-      try {
-        void channel.untrack();
-      } catch {
-        // Ignore if the socket is already closed.
-      }
-      void supabase.removeChannel(channel);
-    }
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+    void this.cleanupOnline();
     this.handlers.onStatus?.('left');
   }
 }

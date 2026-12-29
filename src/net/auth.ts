@@ -1,8 +1,26 @@
-import type { Session, User } from '@supabase/supabase-js';
-import { siteRedirectUrl, supabase, supabaseReady } from './supabase';
+import {
+  createUserWithEmailAndPassword,
+  deleteUser,
+  onAuthStateChanged,
+  reload,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signOut,
+  updateProfile,
+  type ActionCodeSettings,
+  type User,
+} from 'firebase/auth';
+import { get, ref, runTransaction, update } from 'firebase/database';
+import { firebaseAuth, firebaseDb, firebaseReady, firebaseInitError, siteRedirectUrl } from './firebase';
 
-/** The email verification link is valid for 10 minutes (set in the Supabase dashboard). */
+/**
+ * The game lets a player log in only inside a 10-minute window after the latest
+ * verification email. Firebase's own email link has a fixed 1-hour lifetime and
+ * no setting to shorten it, so the window is checked in the app and saved in the
+ * database (`verifications/<uid>/sentAt`).
+ */
 export const VERIFY_MINUTES = 10;
+const VERIFY_WINDOW_MS = VERIFY_MINUTES * 60 * 1000;
 const PENDING_KEY = 'superformula.verify.v1';
 const USERNAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 
@@ -43,12 +61,16 @@ export function loadPendingVerification(): PendingVerification | null {
   }
 }
 
-export function savePendingVerification(email: string): void {
+function storePending(pending: PendingVerification): void {
   try {
-    localStorage.setItem(PENDING_KEY, JSON.stringify({ email, sentAt: Date.now() } satisfies PendingVerification));
+    localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
   } catch {
-    // Local storage can be blocked. The sign-up flow still works for this page load.
+    // Local storage can be blocked. Verification still works for this page load.
   }
+}
+
+export function savePendingVerification(email: string): void {
+  storePending({ email, sentAt: Date.now() });
 }
 
 export function clearPendingVerification(): void {
@@ -63,38 +85,61 @@ export function verificationSecondsLeft(pending: PendingVerification): number {
   return Math.max(0, VERIFY_MINUTES * 60 - Math.floor((Date.now() - pending.sentAt) / 1000));
 }
 
-function friendlyError(message: string): string {
-  const m = message.toLowerCase();
-  if (m.includes('email not confirmed')) return 'Verify your email first. Open the link in your inbox (it expires after 10 minutes), or send a new link.';
-  if (m.includes('invalid login credentials')) return 'Wrong email/username or password.';
-  if (m.includes('user already registered')) return 'This email already has an account. Log in instead.';
-  if (m.includes('database error saving new user')) return 'That username is already taken. Pick another username.';
-  if (m.includes('over_email_send_rate_limit') || m.includes('rate limit')) return 'Too many emails for now. Wait about a minute, then try again.';
-  if (m.includes('email_address_not_authorized')) return 'The built-in Supabase email service can only send test mail to team members. Add a custom SMTP provider in Supabase (see SUPABASE_SETUP.md).';
-  if (m.includes('failed to fetch') || m.includes('network')) return 'Cannot reach Supabase. Check your internet connection and the Supabase URL.';
-  if (m.includes('relation') && m.includes('does not exist')) return 'The database tables are missing. Run supabase/schema.sql in the Supabase SQL Editor first.';
-  return message;
+function friendlyError(error: unknown): string {
+  const code = typeof error === 'object' && error && 'code' in error
+    ? String((error as { code: unknown }).code)
+    : '';
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  const text = `${code} ${raw}`.toLowerCase();
+  if (text.includes('auth/email-already-in-use')) return 'This email already has an account. Log in instead.';
+  if (text.includes('auth/invalid-email')) return 'Enter a valid email address.';
+  if (text.includes('auth/weak-password')) return 'Password must have at least 6 characters.';
+  if (
+    text.includes('auth/wrong-password')
+    || text.includes('auth/user-not-found')
+    || text.includes('auth/invalid-credential')
+    || text.includes('auth/invalid-login-credentials')
+  ) return 'Wrong email or password.';
+  if (text.includes('auth/too-many-requests')) return 'Too many emails or attempts for now. Wait a few minutes, then try again.';
+  if (text.includes('auth/network-request-failed') || text.includes('auth/network-error')) {
+    return 'Cannot reach Firebase. Check your internet connection.';
+  }
+  if (text.includes('auth/operation-not-allowed')) {
+    return 'Email sign-in is not turned on in Firebase. Enable Email/Password in Authentication → Sign-in method.';
+  }
+  if (text.includes('auth/unauthorized-continue-uri') || text.includes('auth/unauthorized-domain')) {
+    return 'This website address is not allowed in Firebase. Add it under Authentication → Settings → Authorized domains.';
+  }
+  if (text.includes('auth/missing-continue-uri') || text.includes('auth/invalid-continue-uri')) {
+    return 'Firebase needs a valid game address. Check the Authorized domains in Firebase Authentication.';
+  }
+  if (text.includes('permission_denied') || text.includes('permission denied')) {
+    return 'Firebase Database refused this action. Check that firebase/database.rules.json is published in Firebase.';
+  }
+  if (text.includes('auth/api-key-not-valid') || text.includes('auth/invalid-api-key')) {
+    return 'The Firebase API key is not valid. Check the VITE_FIREBASE_* values in .env.';
+  }
+  return raw || 'Firebase request failed.';
 }
 
-function cleanUrl(): void {
-  try {
-    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-  } catch {
-    // Ignore history restrictions.
-  }
+function actionCodeSettings(): ActionCodeSettings {
+  return { url: siteRedirectUrl(), handleCodeInApp: false };
 }
 
 export class AuthManager {
   state: AuthState = {
-    configured: supabaseReady,
-    loading: supabaseReady,
+    configured: firebaseReady,
+    loading: firebaseReady,
     user: null,
-    verification: loadPendingVerification(),
+    verification: null,
     redirectError: null,
   };
 
   private listeners = new Set<(state: AuthState) => void>();
   private started = false;
+  private fbUser: User | null = null;
+  private signingUp = false;
+  private rechecking = false;
 
   onChange(fn: (state: AuthState) => void): () => void {
     this.listeners.add(fn);
@@ -102,209 +147,348 @@ export class AuthManager {
   }
 
   private emit(): void {
-    const next: AuthState = { ...this.state, verification: loadPendingVerification() };
+    const next: AuthState = { ...this.state };
     this.state = next;
     for (const fn of this.listeners) fn(next);
-  }
-
-  private readRedirectError(): string | null {
-    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-    const query = new URLSearchParams(window.location.search);
-    const code = hash.get('error_code') ?? query.get('error_code');
-    const desc = hash.get('error_description') ?? query.get('error_description');
-    if (!code && !desc) return null;
-    const text = `${code ?? ''} ${desc ?? ''}`.toLowerCase();
-    let message = 'Email verification failed. Try to log in, or sign up again to get a new link.';
-    if (text.includes('otp_expired') || text.includes('expired')) {
-      message = 'Your email verification link expired. Links last 10 minutes. Log in to get a new link, or sign up again.';
-    } else if (text.includes('access_denied')) {
-      message = 'The email verification link was cancelled or is no longer valid.';
-    }
-    try {
-      window.history.replaceState(null, '', window.location.pathname);
-    } catch {
-      // Ignore history restrictions.
-    }
-    return message;
   }
 
   async init(): Promise<void> {
     if (this.started) return;
     this.started = true;
-    if (!supabase) {
+    if (!firebaseAuth || !firebaseDb) {
       this.state.loading = false;
       this.emit();
       return;
     }
-    const urlError = this.readRedirectError();
-    if (urlError) this.state.redirectError = urlError;
-
-    supabase.auth.onAuthStateChange((_event, session) => {
-      // Do not await other Supabase calls inside the callback itself (auth lock rule).
-      window.setTimeout(() => { void this.applySession(session); }, 0);
+    const auth = firebaseAuth;
+    onAuthStateChanged(auth, (user) => {
+      this.fbUser = user;
+      if (this.signingUp) return;
+      void this.handleFirebaseUser();
     });
-    try {
-      const { data } = await supabase.auth.getSession();
-      await this.applySession(data.session);
-      if (data.session && window.location.hash) cleanUrl();
-    } catch {
-      this.state.user = null;
-    }
-    this.state.loading = false;
-    this.emit();
+    // When the player opens the email link in another tab and comes back, check again.
+    const recheck = (): void => {
+      if (document.hidden) return;
+      if (!this.fbUser || this.state.user || this.rechecking) return;
+      void this.recheckVerification(true);
+    };
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', recheck);
   }
 
-  private async applySession(session: Session | null): Promise<void> {
-    if (!supabase || !session?.user) {
+  private async readVerification(uid: string): Promise<PendingVerification | null> {
+    if (!firebaseDb) return null;
+    try {
+      const snap = await get(ref(firebaseDb, `verifications/${uid}`));
+      const val = snap.val() as { email?: unknown; sentAt?: unknown } | null;
+      if (!val || typeof val.sentAt !== 'number') return null;
+      return { email: typeof val.email === 'string' ? val.email : '', sentAt: val.sentAt };
+    } catch {
+      return null;
+    }
+  }
+
+  private async writeVerification(uid: string, email: string, sentAt: number): Promise<void> {
+    if (!firebaseDb) return;
+    await update(ref(firebaseDb, `verifications/${uid}`), { email, sentAt });
+  }
+
+  private async handleFirebaseUser(): Promise<void> {
+    const user = this.fbUser;
+    if (!user) {
       this.state.user = null;
+      this.state.verification = null;
       this.state.loading = false;
+      clearPendingVerification();
       this.emit();
       return;
     }
-    const user: User = session.user;
-    let username = '';
+    await this.evaluateVerification(user);
+  }
+
+  /**
+   * Check a Firebase user against the 10-minute verification window.
+   * A verified email logs in (and loads the profile). Anything else stays on the
+   * "check your email" screen, and the game login is never set.
+   */
+  private async evaluateVerification(user: User): Promise<'verified' | 'pending' | 'expired'> {
+    if (!firebaseAuth || !firebaseDb) return 'pending';
     try {
-      const { data } = await supabase.from('profiles').select('username').eq('id', user.id).maybeSingle();
-      if (data && typeof (data as { username?: unknown }).username === 'string') {
-        username = (data as { username: string }).username;
-      }
+      await reload(user);
     } catch {
-      // Fall back to the sign-up metadata below.
+      // Offline: use the cached user state below.
     }
-    if (!username) {
-      const meta = user.user_metadata as { username?: unknown } | undefined;
-      username = typeof meta?.username === 'string' ? meta.username : (user.email?.split('@')[0] ?? 'Player');
+    const fresh = firebaseAuth.currentUser;
+    if (!fresh || fresh.uid !== user.uid) return 'pending';
+    this.fbUser = fresh;
+    const email = fresh.email ?? '';
+    const record = await this.readVerification(fresh.uid);
+
+    if (fresh.emailVerified) {
+      // A link clicked after the 10-minute window does not log the player in.
+      if (record && Date.now() - record.sentAt > VERIFY_WINDOW_MS) {
+        const pending: PendingVerification = { email, sentAt: record.sentAt };
+        this.state.user = null;
+        this.state.verification = pending;
+        this.state.loading = false;
+        storePending(pending);
+        this.emit();
+        return 'expired';
+      }
+      await this.applyLoggedIn(fresh);
+      return 'verified';
     }
-    this.state.user = { id: user.id, email: user.email ?? null, username };
+
+    let sentAt = record?.sentAt;
+    if (sentAt == null) {
+      // Browser session from before the record existed: start a fresh window.
+      sentAt = Date.now();
+      try {
+        await this.writeVerification(fresh.uid, email, sentAt);
+      } catch {
+        // The screen still shows the countdown; writes are blocked until verified.
+      }
+    }
+    const pending: PendingVerification = { email, sentAt };
+    this.state.user = null;
+    this.state.verification = pending;
     this.state.loading = false;
-    if (this.state.verification) clearPendingVerification();
+    storePending(pending);
+    this.emit();
+    return 'pending';
+  }
+
+  private async applyLoggedIn(user: User): Promise<void> {
+    let username = '';
+    if (firebaseDb) {
+      try {
+        const snap = await get(ref(firebaseDb, `profiles/${user.uid}/username`));
+        if (typeof snap.val() === 'string') username = snap.val() as string;
+      } catch {
+        // Fall back to the display name or email below.
+      }
+    }
+    if (!username) username = user.displayName || (user.email?.split('@')[0] || 'Player');
+    this.state.user = { id: user.uid, email: user.email ?? null, username };
     this.state.verification = null;
+    this.state.loading = false;
+    clearPendingVerification();
     this.emit();
   }
 
   clearRedirectError(): void {
     this.state.redirectError = null;
-    this.emit();
   }
 
   /** Drop the "waiting for email verification" state, for example to use another email. */
   forgetVerification(): void {
     clearPendingVerification();
     this.state.verification = null;
+    this.state.user = null;
+    this.fbUser = null;
+    if (firebaseAuth?.currentUser) {
+      void signOut(firebaseAuth).catch(() => { /* local state is already cleared */ });
+    }
     this.emit();
   }
 
+  private async releaseUsername(uid: string, lower: string): Promise<void> {
+    if (!firebaseDb) return;
+    try {
+      await runTransaction(ref(firebaseDb, `usernames/${lower}`), (current) => (current === uid ? null : undefined));
+    } catch {
+      // The claim will be released when the account is deleted below.
+    }
+  }
+
   async signUp(usernameInput: string, emailInput: string, password: string): Promise<AuthResult> {
-    if (!supabase) return { ok: false, message: 'Online accounts are not set up yet. Add the Supabase URL and key to .env, then rebuild.' };
+    if (!firebaseAuth || !firebaseDb) {
+      const extra = firebaseInitError ? ` (${firebaseInitError})` : '';
+      return { ok: false, message: `Online accounts are not set up yet. Add the Firebase values to .env, then rebuild.${extra}` };
+    }
     const username = usernameInput.trim();
     const email = emailInput.trim().toLowerCase();
     if (!USERNAME_RE.test(username)) return { ok: false, message: 'Username must be 3 to 16 letters, numbers or underscores.' };
     if (!/^\S+@\S+\.\S+$/.test(email)) return { ok: false, message: 'Enter a valid email address.' };
     if (password.length < 6) return { ok: false, message: 'Password must have at least 6 characters.' };
+    const lower = username.toLowerCase();
+    const db = firebaseDb;
+    const auth = firebaseAuth;
 
     try {
-      const { data: existing, error: checkError } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('username_lower', username.toLowerCase())
-        .limit(1);
-      if (checkError) return { ok: false, message: friendlyError(checkError.message) };
-      if (existing && existing.length > 0) return { ok: false, message: 'That username is already taken. Pick another one.' };
+      const taken = await get(ref(db, `usernames/${lower}`));
+      if (taken.exists()) return { ok: false, message: 'That username is already taken. Pick another one.' };
     } catch (error) {
-      return { ok: false, message: friendlyError(error instanceof Error ? error.message : 'Cannot check the username.') };
+      return { ok: false, message: friendlyError(error) };
     }
 
+    this.signingUp = true;
+    let user: User;
     try {
-      const { data, error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          data: { username },
-          emailRedirectTo: siteRedirectUrl(),
-        },
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      user = cred.user;
+    } catch (error) {
+      this.signingUp = false;
+      return { ok: false, message: friendlyError(error) };
+    }
+    const uid = user.uid;
+    let claimed = false;
+    try {
+      const claim = await runTransaction(ref(db, `usernames/${lower}`), (current) => (current === null ? uid : undefined));
+      if (!claim.committed) {
+        await deleteUser(user).catch(() => signOut(auth).catch(() => {}));
+        this.signingUp = false;
+        this.fbUser = null;
+        return { ok: false, message: 'That username is already taken. Pick another one.' };
+      }
+      claimed = true;
+      const now = Date.now();
+      await update(ref(db), {
+        [`profiles/${uid}`]: { username, usernameLower: lower, createdAt: now },
+        [`verifications/${uid}`]: { email, sentAt: now },
       });
-      if (error) return { ok: false, message: friendlyError(error.message) };
-      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-        return { ok: false, message: 'This email already has an account. Log in instead, or send a new verification email.' };
+      try {
+        await updateProfile(user, { displayName: username });
+      } catch {
+        // The username is stored in the profile too.
       }
-      if (data.session) {
-        await this.applySession(data.session);
-        return { ok: true, message: 'Account created. You are logged in.' };
+      let sendFailure: unknown = null;
+      try {
+        await sendEmailVerification(user, actionCodeSettings());
+      } catch (error) {
+        sendFailure = error;
       }
-      savePendingVerification(email);
-      this.state.verification = { email, sentAt: Date.now() };
+      this.signingUp = false;
+      this.fbUser = user;
+      const pending: PendingVerification = { email, sentAt: now };
+      storePending(pending);
+      this.state.user = null;
+      this.state.verification = pending;
+      this.state.loading = false;
       this.emit();
+      if (sendFailure) {
+        return { ok: false, pending: true, message: `${friendlyError(sendFailure)} Press SEND A NEW LINK to try again.` };
+      }
       return {
         ok: true,
         pending: true,
         message: `We sent a verification link to ${email}. Open it within 10 minutes to finish sign-up.`,
       };
     } catch (error) {
-      return { ok: false, message: friendlyError(error instanceof Error ? error.message : 'Sign-up failed.') };
+      if (claimed) await this.releaseUsername(uid, lower);
+      try {
+        await deleteUser(user);
+      } catch {
+        try { await signOut(auth); } catch { /* ignore */ }
+      }
+      this.signingUp = false;
+      this.fbUser = null;
+      this.state.user = null;
+      this.state.verification = null;
+      this.emit();
+      return { ok: false, message: friendlyError(error) };
     }
   }
 
-  async signIn(identifierInput: string, password: string): Promise<AuthResult> {
-    if (!supabase) return { ok: false, message: 'Online accounts are not set up yet. Add the Supabase URL and key to .env, then rebuild.' };
-    const identifier = identifierInput.trim();
-    if (!identifier) return { ok: false, message: 'Enter your email or username.' };
+  async signIn(emailInput: string, password: string): Promise<AuthResult> {
+    if (!firebaseAuth || !firebaseDb) {
+      const extra = firebaseInitError ? ` (${firebaseInitError})` : '';
+      return { ok: false, message: `Online accounts are not set up yet. Add the Firebase values to .env, then rebuild.${extra}` };
+    }
+    const email = emailInput.trim().toLowerCase();
+    if (!email) return { ok: false, message: 'Enter your email address.' };
+    if (!email.includes('@')) return { ok: false, message: 'Log in with your email address. Your username is shown to other players.' };
+    if (!/^\S+@\S+\.\S+$/.test(email)) return { ok: false, message: 'Enter a valid email address.' };
     if (!password) return { ok: false, message: 'Enter your password.' };
-    let email = identifier;
     try {
-      if (!identifier.includes('@')) {
-        const { data, error } = await supabase.rpc('email_for_login', { p_username: identifier });
-        if (error) return { ok: false, message: friendlyError(error.message) };
-        if (!data || typeof data !== 'string') return { ok: false, message: 'No account uses that username.' };
-        email = data;
+      const cred = await signInWithEmailAndPassword(firebaseAuth, email, password);
+      this.fbUser = cred.user;
+      const result = await this.evaluateVerification(cred.user);
+      if (result === 'verified') return { ok: true, message: 'Logged in.' };
+      if (result === 'expired') {
+        return { ok: false, pending: true, message: 'Your verification link expired. Links last 10 minutes. Press SEND A NEW LINK to get a new one.' };
       }
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) {
-        const message = friendlyError(error.message);
-        if (error.message.toLowerCase().includes('email not confirmed')) {
-          // Keep the original send time when possible, so the 10-minute countdown stays honest.
-          if (!loadPendingVerification()) savePendingVerification(email);
-          this.state.verification = loadPendingVerification();
-          this.emit();
-        }
-        return { ok: false, message };
-      }
-      await this.applySession(data.session);
-      return { ok: true, message: 'Logged in.' };
+      return { ok: false, pending: true, message: 'Verify your email first. Open the link in your inbox (it expires after 10 minutes), or send a new link.' };
     } catch (error) {
-      return { ok: false, message: friendlyError(error instanceof Error ? error.message : 'Login failed.') };
+      return { ok: false, message: friendlyError(error) };
     }
   }
 
-  async resendVerification(emailInput?: string): Promise<AuthResult> {
-    if (!supabase) return { ok: false, message: 'Online accounts are not set up yet.' };
-    const pending = loadPendingVerification();
-    const email = (emailInput ?? pending?.email ?? '').trim().toLowerCase();
-    if (!email) return { ok: false, message: 'Enter your email first.' };
+  async resendVerification(_emailInput?: string): Promise<AuthResult> {
+    if (!firebaseAuth || !firebaseDb) return { ok: false, message: 'Online accounts are not set up yet.' };
+    const user = firebaseAuth.currentUser ?? this.fbUser;
+    if (!user) return { ok: false, message: 'Log in or sign up again to get a new verification link.' };
+    this.fbUser = user;
     try {
-      const { error } = await supabase.auth.resend({
-        type: 'signup',
-        email,
-        options: { emailRedirectTo: siteRedirectUrl() },
-      });
-      if (error) return { ok: false, message: friendlyError(error.message) };
-      savePendingVerification(email);
-      this.state.verification = { email, sentAt: Date.now() };
+      await reload(user);
+    } catch {
+      // Use the cached user below.
+    }
+    const email = user.email ?? '';
+    const now = Date.now();
+    if (user.emailVerified) {
+      // Recovery when the player clicked the link after the 10-minute window:
+      // no new email is needed, start a fresh 10-minute login window.
+      try {
+        await this.writeVerification(user.uid, email, now);
+      } catch {
+        // The state below still lets the player retry.
+      }
+      const pending: PendingVerification = { email, sentAt: now };
+      storePending(pending);
+      this.state.user = null;
+      this.state.verification = pending;
+      this.emit();
+      return { ok: true, pending: true, message: 'Your email is already verified. Press I ALREADY VERIFIED — LOG IN.' };
+    }
+    try {
+      await sendEmailVerification(user, actionCodeSettings());
+      await this.writeVerification(user.uid, email, now);
+      const pending: PendingVerification = { email, sentAt: now };
+      storePending(pending);
+      this.state.user = null;
+      this.state.verification = pending;
       this.emit();
       return { ok: true, pending: true, message: `New verification link sent to ${email}. It expires in 10 minutes.` };
     } catch (error) {
-      return { ok: false, message: friendlyError(error instanceof Error ? error.message : 'Could not send the email.') };
+      return { ok: false, message: friendlyError(error) };
+    }
+  }
+
+  /** Check again if the email link was clicked. Called by the "I already verified" button. */
+  async recheckVerification(silent = false): Promise<AuthResult> {
+    if (!firebaseAuth) return { ok: false, message: 'Online accounts are not set up yet.' };
+    const user = firebaseAuth.currentUser ?? this.fbUser;
+    if (!user) return { ok: false, message: 'Log in or sign up again first.' };
+    if (this.rechecking && silent) return { ok: false, message: '' };
+    this.rechecking = true;
+    try {
+      this.fbUser = user;
+      const result = await this.evaluateVerification(user);
+      if (result === 'verified') return { ok: true, message: 'Email verified.' };
+      if (silent) return { ok: false, message: '' };
+      if (result === 'expired') {
+        return { ok: false, message: 'Your verification link expired. Links last 10 minutes. Press SEND A NEW LINK to get a new one.' };
+      }
+      return { ok: false, message: 'Email is not verified yet. Open the link in your inbox first.' };
+    } finally {
+      this.rechecking = false;
     }
   }
 
   async signOut(): Promise<void> {
-    if (supabase) {
+    if (firebaseAuth) {
       try {
-        await supabase.auth.signOut();
+        await signOut(firebaseAuth);
       } catch {
         // The local state is cleared below even if the network call fails.
       }
     }
+    this.fbUser = null;
     this.state.user = null;
+    this.state.verification = null;
+    this.state.loading = false;
+    clearPendingVerification();
     this.emit();
   }
 }

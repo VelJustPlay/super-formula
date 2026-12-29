@@ -9,6 +9,8 @@ export interface TrackTimeResultArgs {
   bestLap: number | null;
   raceTime: number;
   newPersonalBest: boolean;
+  /** How many laps the player completed before ending the free drive. */
+  lapsCompleted?: number;
   loggedIn: boolean;
   configured: boolean;
 }
@@ -21,7 +23,7 @@ export function trackTimeResultMarkup(a: TrackTimeResultArgs): string {
   const best = a.bestLap != null ? formatLapTime(a.bestLap) : 'NO CLEAN LAP';
   let status: string;
   if (!a.configured) {
-    status = `${icon('info')}<span>Supabase is not connected. This time is saved only as your personal best on this device.</span>`;
+    status = `${icon('info')}<span>The leaderboard is not available right now. This time is saved only as your personal best on this device.</span>`;
   } else if (!a.loggedIn) {
     status = `${icon('lock')}<span>Log in to post this lap on the Track Time leaderboard.</span><button class="btn btn-ghost btn-sm" type="button" data-action="tt-login">LOG IN</button>`;
   } else if (a.bestLap == null) {
@@ -33,7 +35,7 @@ export function trackTimeResultMarkup(a: TrackTimeResultArgs): string {
     <div class="overlay-card results-overlay tt-result-overlay" role="dialog" aria-modal="true" aria-label="Track Time result">
       <header class="overlay-head results-head">
         <div>
-          <span class="eyebrow">TRACK TIME · 3 LAPS · ${escapeHtml(a.track.country.toUpperCase())}</span>
+          <span class="eyebrow">TRACK TIME · FREE DRIVING · ${escapeHtml(a.track.country.toUpperCase())}</span>
           <h2>${flagBadge(a.track.flag)} ${escapeHtml(a.track.gpName)}</h2>
           <p>${escapeHtml(a.track.circuitName)} · Solo time attack</p>
         </div>
@@ -47,15 +49,15 @@ export function trackTimeResultMarkup(a: TrackTimeResultArgs): string {
         </div>
         <div class="tt-res-stats">
           <span>Total run time <b>${formatClock(Math.floor(a.raceTime))}</b></span>
-          <span>Laps <b>3</b></span>
-          <span>Rules <b>Clean lap · 2 cuts deletes a lap</b></span>
+          <span>Laps completed <b>${a.lapsCompleted ?? 0}</b></span>
+          <span>Tyres <b>Soft · no wear</b></span>
         </div>
       </div>
       <p class="tt-submit-status" id="tt-submit-status">${status}</p>
       <div class="overlay-actions results-actions">
         <button class="btn btn-ghost" type="button" data-action="quit-menu">${icon('home')}MAIN MENU</button>
         <button class="btn btn-ghost" type="button" data-action="tracktime-back">${icon('clock')}TRACK TIME &amp; LEADERBOARD</button>
-        <button class="btn btn-primary btn-lg" type="button" data-action="tracktime-again">${icon('restart')}RUN AGAIN</button>
+        <button class="btn btn-primary btn-lg" type="button" data-action="tracktime-again">${icon('restart')}DRIVE AGAIN</button>
       </div>
     </div>`;
 }

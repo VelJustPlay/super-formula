@@ -105,7 +105,7 @@ export class AccountPage {
         <h2>${isSignup ? 'MAKE YOUR ACCOUNT' : 'WELCOME BACK'}</h2>
         <p class="account-copy">${isSignup
           ? 'Use a username, an email address and a password. We send a verification link to your email. The link expires after 10 minutes.'
-          : 'Log in with your email address or your username, and your password.'}</p>
+          : 'Log in with your email address and your password.'}</p>
         <form id="account-form" class="account-form" autocomplete="on" novalidate>
           ${isSignup ? `
           <label class="field">
@@ -118,8 +118,8 @@ export class AccountPage {
             <input class="field-input" id="acc-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required />
           </label>` : `
           <label class="field">
-            <span>Email or username</span>
-            <input class="field-input" id="acc-identifier" name="identifier" type="text" autocomplete="username" placeholder="you@example.com or your username" required />
+            <span>Email</span>
+            <input class="field-input" id="acc-identifier" name="identifier" type="email" autocomplete="username" placeholder="you@example.com" required />
           </label>`}
           <label class="field">
             <span>Password</span>
@@ -145,12 +145,12 @@ export class AccountPage {
       body = `
         <div class="account-card card">
           <span class="eyebrow">ONLINE FEATURES</span>
-          <h2>SUPABASE IS NOT CONNECTED YET</h2>
-          <p class="account-copy">Accounts, the Track Time leaderboard and online races need a Supabase project. The rest of the game works normally.</p>
+          <h2>NOT AVAILABLE RIGHT NOW</h2>
+          <p class="account-copy">Accounts, the Track Time leaderboard and online races are not available right now. The rest of the game works normally.</p>
           <ol class="account-steps">
-            <li>Follow <b>SUPABASE_SETUP.md</b> in the game folder. It shows every step in the Supabase dashboard.</li>
-            <li>Run the SQL file <code>supabase/schema.sql</code> in the Supabase SQL Editor.</li>
-            <li>Put <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> in <code>.env</code>.</li>
+            <li>Follow <b>FIREBASE_SETUP.md</b> in the game folder. It shows every step in the Firebase console.</li>
+            <li>Turn on Email/Password sign-in, create a Realtime Database and publish <code>firebase/database.rules.json</code>.</li>
+            <li>Put the five <code>VITE_FIREBASE_*</code> values in <code>.env</code>.</li>
             <li>Build and publish the game again with <code>npm run build</code>.</li>
           </ol>
           <div class="account-actions">
@@ -251,7 +251,19 @@ export class AccountPage {
     }
     if (action === 'mode-login') { this.switchMode('login'); return; }
     if (action === 'mode-signup') { this.switchMode('signup'); return; }
-    if (action === 'show-login') { this.switchMode('login'); return; }
+    if (action === 'show-login') {
+      if (this.busy) return;
+      this.busy = true;
+      this.setMessage('', 'ok');
+      this.render();
+      void this.auth.recheckVerification().then((res) => {
+        this.busy = false;
+        if (res.ok) return; // The auth listener shows the logged-in card.
+        this.setMessage(res.message, 'error');
+        if (this.page?.isConnected) this.render();
+      });
+      return;
+    }
     if (action === 'forget') {
       this.auth.forgetVerification();
       this.message = '';
@@ -315,7 +327,7 @@ export class AccountPage {
     }
     const identifier = val('acc-identifier');
     if (!identifier || !password) {
-      this.setMessage('Enter your email or username, and your password.', 'error');
+      this.setMessage('Enter your email address and your password.', 'error');
       this.render();
       return;
     }

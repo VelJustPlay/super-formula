@@ -11,9 +11,9 @@ Super Formula is a top-down 2D racing game for PC, phone and tablet. You sit abo
 - **Two ways to race:**
   - **Quick Race** – simulated qualifying sets the grid, then straight to the race.
   - **Grand Prix Weekend** – live Q1 → Q2 → Q3 qualifying (16 → 10 → pole shootout), then the race from your grid slot.
-- **Track Time:** a 3-lap solo time attack on any circuit. A clean lap is a lap without a track-limits cut; two cuts delete that lap. The best lap of every logged-in player is saved to the circuit **leaderboard**, which is shown only in Track Time.
-- **Online races:** create or join a private room with a 5-letter code, pick a circuit and race 3 laps against friends. Other players appear as semi-transparent cars with their **username** above the car, in the race order panel and on the results screen.
-- **Accounts (optional, Supabase):** sign up with a **username, email and password**. You must click the link in a verification email (valid for **10 minutes**) before the first login. You can then log in with either your email or your username. Playing without an account stays possible.
+- **Track Time:** solo **free driving** on any circuit with no lap limit. Soft tyres only, with no tyre wear, no rain and no engineer radio. A clean lap is a lap without a track-limits cut; two cuts delete that lap. Open the pause menu and press **End run & save lap** to post your fastest clean lap to the circuit **leaderboard**, which is shown only in Track Time.
+- **Online races:** create or join a private room with a 5-letter code, pick a circuit and race 3 or 5 laps against friends. Other players appear as semi-transparent cars with their **username** above the car, in the race order panel and on the results screen.
+- **Accounts (optional, Firebase):** sign up with a **username, email and password**. You must verify your email before the first login; the game gives the link a **10-minute** window. Log in with your email and password. Your username is shown to other players. Playing without an account stays possible.
 - **Full season mode:** 24 rounds, driver and team standings, sprint weekends, and a season finale.
 - **Pit wall with Maya, your race mechanic:**
   - Live radio messages in the pit wall panel and with voice (browser speech) on every screen.
@@ -73,22 +73,26 @@ The production build is written to `docs/` with relative asset paths, so it work
 
 ## Configuration
 
-The game is a static site. Solo modes need **no API keys or backend**. Accounts, the Track Time leaderboard and online races use **Supabase** and are optional: without keys, the new buttons show a setup message and the rest of the game works as before.
+The game is a static site. Solo modes need **no API keys or backend**. Accounts, the Track Time leaderboard and online races use **Firebase** and are optional: without the Firebase values, the online pages show “Not available right now” and the rest of the game works as before.
 
-To turn on the online features, follow the full step-by-step guide in [SUPABASE_SETUP.md](SUPABASE_SETUP.md), then copy `.env.example` to `.env` and fill in the two values. `.env` is ignored by git.
+To turn on the online features, follow the full step-by-step guide in [FIREBASE_SETUP.md](FIREBASE_SETUP.md), then copy `.env.example` to `.env` and fill in the five Firebase web-app values. `.env` is ignored by git.
 
 | Variable | Default | Use |
 | --- | --- | --- |
-| `VITE_SUPABASE_URL` | – | Supabase Project URL (safe in a browser build) |
-| `VITE_SUPABASE_ANON_KEY` | – | Supabase publishable / anon key (safe in a browser build) |
-| `VITE_SUPABASE_PUBLISHABLE_KEY` | – | Other name for the same publishable key (optional) |
+| `VITE_FIREBASE_API_KEY` | – | Firebase web API key |
+| `VITE_FIREBASE_AUTH_DOMAIN` | – | Firebase Auth domain |
+| `VITE_FIREBASE_DATABASE_URL` | – | Firebase Realtime Database URL |
+| `VITE_FIREBASE_PROJECT_ID` | – | Firebase project ID |
+| `VITE_FIREBASE_APP_ID` | – | Firebase web app ID |
 | `VITE_APP_NAME` | `Super Formula` | App name shown in local builds |
 | `VITE_APP_VERSION` | `1.0.0` | App version |
 | `VITE_APP_ENV` | `local` | Environment label |
 
-The two Supabase values are read at **build time**. After you add them, run `npm run build` and publish again. Never put the `service_role` or secret key in `.env` or in the game. The required tables, rules and Realtime policies are in [`supabase/schema.sql`](supabase/schema.sql).
+The Firebase values are read at **build time**. After you add them, run `npm run build` and publish again. Do not paste the values in chat or commit `.env`. The database rules are in [`firebase/database.rules.json`](firebase/database.rules.json).
 
-Saved data (settings, voice, driver pace, driving assists, personal best laps, championship) stays in your browser under the local storage key `superformula.save.v1`. Use **Settings → Reset saved data** to clear it. A pending email-verification timer uses `superformula.verify.v1`, and Supabase keeps the login session in local storage. No cookies or analytics are used.
+The Track Time leaderboard stores only each player's fastest clean lap per circuit. Online race results are not added to it. Firebase's own email verification link lasts 1 hour and has no expiry setting, so the game enforces the 10-minute window and refuses a late login.
+
+Saved data (settings, voice, driver pace, driving assists, personal best laps, championship) stays in your browser under the local storage key `superformula.save.v1`. Use **Settings → Reset saved data** to clear it. A pending email-verification timer uses `superformula.verify.v1`, and Firebase keeps the login session in local storage. No cookies or analytics are used.
 
 ## 2026 season note
 
@@ -107,11 +111,11 @@ src/main.ts           boot and loading
 src/data/             teams, 24 rounds, circuit geometry
 src/core/             save storage, formatting, rng
 src/game/             track, engine, renderer, rules, tyres, qualifying, championship
-src/net/              Supabase client, auth, Track Time leaderboard, online rooms
+src/net/              Firebase client, auth, Track Time leaderboard, online rooms
 src/ui/               pages, HUD, overlays, legal, input, audio
 src/styles/           design tokens and per-screen styles
-supabase/schema.sql   tables, RLS rules, RPC and Realtime policies for Supabase
-SUPABASE_SETUP.md     step-by-step Supabase guide
+firebase/database.rules.json   Realtime Database rules for Firebase
+FIREBASE_SETUP.md     step-by-step Firebase guide
 tests/                unit tests (Vitest)
 docs/                 built static site for GitHub Pages
 ```
