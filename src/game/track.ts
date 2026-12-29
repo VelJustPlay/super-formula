@@ -68,10 +68,14 @@ export class Track {
   readonly angle: Float64Array;
   readonly kappa: Float64Array;
   readonly kappaSmooth: Float64Array;
+  /** Half width of the road at each node (m). Some corners are wider than the straights. */
+  readonly halfW: Float64Array;
   readonly racingD: Float64Array;
   readonly speedBase: Float64Array;
   readonly zones: AeroZone[] = [];
   readonly zoneMask: Uint8Array;
+  /** 1 where track limits are judged: corner entries and exits with kerbs, not straights. */
+  readonly limitZone: Uint8Array;
   readonly edgeLeft: [number, number][];
   readonly edgeRight: [number, number][];
   readonly centerLine: [number, number][];
@@ -112,9 +116,13 @@ export class Track {
     this.racingD = new Float64Array(this.N);
     this.speedBase = new Float64Array(this.N);
     this.zoneMask = new Uint8Array(this.N);
+    this.limitZone = new Uint8Array(this.N);
+    this.halfW = new Float64Array(this.N);
+    this.halfW.fill(this.halfWidth);
 
     this.computeFrames();
     this.computeCurvature();
+    this.computeCornerWidth();
     this.computeRacingLine();
     this.computeZones();
     this.computeSpeedProfile();
@@ -134,8 +142,8 @@ export class Track {
     this.buildPitPath();
 
     this.centerLine = this.makeCenterLine(0);
-    this.edgeLeft = this.makeCenterLine(-this.halfWidth + 0.28);
-    this.edgeRight = this.makeCenterLine(this.halfWidth - 0.28);
+    this.edgeLeft = this.makeCenterLine((i) => -(this.halfW[i] - 0.28));
+    this.edgeRight = this.makeCenterLine((i) => this.halfW[i] - 0.28);
     this.racingLine = this.makeOffsetLine((i) => this.racingD[i]);
     this.buildCurbs();
     this.buildGrid();
@@ -273,13 +281,56 @@ export class Track {
     this.kappaSmooth.set(src);
   }
 
+  /**
+   * Some corners are wider than the straights, like real circuits. Tight corners get extra
+   * room on both sides; the extra width blends in and out gently. The start/finish straight
+   * and the pit lane keep the base width.
+   */
+  private computeCornerWidth(): void {
+    const { N, halfWidth, kappaSmooth, L } = this;
+    const entryLen = clamp(L * 0.075, 180, 420);
+    const exitLen = clamp(L * 0.045, 120, 260);
+    const raw = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      const k = Math.abs(kappaSmooth[i]);
+      // Tight corners (radius under about 160 m) get the most; straights get nothing.
+      raw[i] = clamp((k - 0.0062) / 0.011, 0, 1);
+      const s = i * this.ds;
+      // Keep the pit lane and the start grid at the base width.
+      if (s > L - entryLen - 90 || s < exitLen + 90) raw[i] = 0;
+    }
+    // Smooth the extra width over about 40 m each way so the road edges flow.
+    const r = 13;
+    let src = raw;
+    for (let pass = 0; pass < 3; pass++) {
+      const dst = new Float64Array(N);
+      let sum = 0;
+      for (let k = -r; k <= r; k++) sum += src[(k + N) % N];
+      for (let i = 0; i < N; i++) {
+        dst[i] = sum / (r * 2 + 1);
+        sum += src[(i + r + 1) % N] - src[(i - r + N) % N];
+      }
+      src = dst;
+    }
+    // Leave room for the kerb (0.95 m) and the barrier inside the run-off.
+    const room = this.limit - 1.6 - halfWidth;
+    const maxExtra = clamp(Math.min(halfWidth * 0.14, room), 0.15, 1.15);
+    for (let i = 0; i < N; i++) this.halfW[i] = halfWidth + maxExtra * clamp(src[i] * 1.3, 0, 1);
+  }
+
+  /** Half width of the road at distance s along the lap. */
+  halfWidthAt(s: number): number {
+    const i = Math.floor(mod(s, this.L) / this.ds) % this.N;
+    return this.halfW[i];
+  }
+
   private computeRacingLine(): void {
-    const { N, kappaSmooth, halfWidth } = this;
+    const { N, kappaSmooth } = this;
     let off = new Float64Array(N);
     for (let i = 0; i < N; i++) {
       // Inside of a right-hand corner is a positive offset.
       const t = clamp(kappaSmooth[i] * 34, -0.64, 0.64);
-      off[i] = t * halfWidth;
+      off[i] = t * this.halfW[i];
     }
     const radius = 26;
     for (let pass = 0; pass < 5; pass++) {
@@ -292,8 +343,10 @@ export class Track {
       }
       off = dst;
     }
-    const maxOff = halfWidth * 0.68;
-    for (let i = 0; i < N; i++) this.racingD[i] = clamp(off[i], -maxOff, maxOff);
+    for (let i = 0; i < N; i++) {
+      const maxOff = this.halfW[i] * 0.68;
+      this.racingD[i] = clamp(off[i], -maxOff, maxOff);
+    }
   }
 
   private computeZones(): void {
@@ -533,10 +586,12 @@ export class Track {
     };
   }
 
-  private makeCenterLine(offset: number): [number, number][] {
+  private makeCenterLine(offset: number | ((i: number) => number)): [number, number][] {
+    const at = typeof offset === 'function' ? offset : () => offset;
     const line: [number, number][] = [];
     for (let i = 0; i < this.N; i += 2) {
-      line.push([this.x[i] + this.nx[i] * offset, this.y[i] + this.ny[i] * offset]);
+      const o = at(i);
+      line.push([this.x[i] + this.nx[i] * o, this.y[i] + this.ny[i] * o]);
     }
     line.push(line[0]);
     return line;
@@ -563,19 +618,20 @@ export class Track {
       if (!corner[i]) continue;
       for (let k = -5; k <= 5; k++) zone[(i + k + N) % N] = 1;
     }
-    const inner = this.halfWidth + 0.08;
-    const outer = this.halfWidth + 0.95;
     const quadFor = (i: number, side: -1 | 1): CurbQuad => {
       const j = (i + 1) % N;
-      const oi = inner * side;
-      const oo = outer * side;
+      // Kerbs follow the local road width, so they stay on the edge of wide corners.
+      const oiI = (this.halfW[i] + 0.08) * side;
+      const oiJ = (this.halfW[j] + 0.08) * side;
+      const ooI = (this.halfW[i] + 0.95) * side;
+      const ooJ = (this.halfW[j] + 0.95) * side;
       void ds;
       return {
         pts: [
-          this.x[i] + this.nx[i] * oi, this.y[i] + this.ny[i] * oi,
-          this.x[j] + this.nx[j] * oi, this.y[j] + this.ny[j] * oi,
-          this.x[j] + this.nx[j] * oo, this.y[j] + this.ny[j] * oo,
-          this.x[i] + this.nx[i] * oo, this.y[i] + this.ny[i] * oo,
+          this.x[i] + this.nx[i] * oiI, this.y[i] + this.ny[i] * oiI,
+          this.x[j] + this.nx[j] * oiJ, this.y[j] + this.ny[j] * oiJ,
+          this.x[j] + this.nx[j] * ooJ, this.y[j] + this.ny[j] * ooJ,
+          this.x[i] + this.nx[i] * ooI, this.y[i] + this.ny[i] * ooI,
         ],
         color: Math.floor(i / 2) % 2 === 0 ? 'a' : 'b',
       };
@@ -585,6 +641,19 @@ export class Track {
       if (!zone[i] && zone[(i + 1) % N]) continue;
       this.curbs.push(quadFor(i, 1), quadFor(i, -1));
     }
+    // Track limits are judged from corner entry to the exit kerb (like real life), not on straights.
+    const limit = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      if (!corner[i]) continue;
+      for (let k = -8; k <= 22; k++) limit[(i + k + N) % N] = 1;
+    }
+    this.limitZone.set(limit);
+  }
+
+  /** True when track limits are judged at this point of the lap (corner entry and exit kerb). */
+  isLimitZone(s: number): boolean {
+    const i = Math.floor(mod(s, this.L) / this.ds) % this.N;
+    return this.limitZone[i] === 1;
   }
 
   private buildGrid(): void {

@@ -216,6 +216,7 @@ export class Leaderboard {
       let note = '';
       let noteCls = 'lb-note';
       if (car.status === 'dsq') { note = 'DSQ'; noteCls += ' is-dsq'; }
+      else if (car.status === 'retired') { note = 'OUT'; noteCls += ' is-dsq'; }
       else if (snap.mode === 'race') {
         if (car.inPit) { note = 'PIT'; noteCls += ' is-pit'; }
         else if (car.penaltySeconds > 0) { note = `+${car.penaltySeconds}s`; noteCls += ' is-pen'; }

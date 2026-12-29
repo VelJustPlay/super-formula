@@ -124,6 +124,18 @@ export interface CarState {
   ghostFactor: number;
   topSpeed: number;
   damage: number;
+  /** Retired from the race (accident or mechanical failure). */
+  retired: boolean;
+  retireReason: string | null;
+  /** Time left where a push from another car protects the driver from a track-limits strike. */
+  pushedTime: number;
+  /** End time of a mistake (spin or off-track moment); 0 means the car is in control. */
+  spinUntil: number;
+  spinCrash: boolean;
+  spinSide: 1 | -1;
+  /** Race distance (m) where a mechanical problem starts; Infinity means none. */
+  mechAt: number;
+  engineTrouble: boolean;
 }
 
 const STEP = 1 / 120;
@@ -196,6 +208,15 @@ export class RaceEngine {
   private lastPitCallLap = -1;
   private lastTyreWarnLap = -1;
   private pitSeq = 0;
+  /** Stewards' pending decisions: each one runs when its review time is reached. */
+  private reviews: { at: number; run: () => void }[] = [];
+  private lastNfaAt = -99;
+  private lastMistakeMsgAt = -99;
+  /** Yellow flag: the incident point, the sector and the time it ends. */
+  yellowS: number | null = null;
+  yellowUntil = 0;
+  yellowStart = -99;
+  private yellowSector = -1;
 
   constructor(canvas: HTMLCanvasElement, config: EngineConfig, callbacks: EngineCallbacks) {
     this.canvas = canvas;
@@ -249,6 +270,7 @@ export class RaceEngine {
       finished: false, finishTime: null, dsq: false, dsqReason: null,
       aiPaceFactor: pace, aiLineBias: 0, launchDelay: 0, nextPitLap: Infinity, passOffset: 0, passOffsetTarget: 0, passTimer: 0,
       ghostFactor: pace, topSpeed: 0, damage: 0,
+      retired: false, retireReason: null, pushedTime: 0, spinUntil: 0, spinCrash: false, spinSide: 1, mechAt: Infinity, engineTrouble: false,
     };
   }
 
@@ -305,6 +327,13 @@ export class RaceEngine {
       car.aiPaceFactor = teamPaceFactor(driver.teamId) * (1 - driver.delta * 0.011) * paceMul;
       car.aiLineBias = (idxSeed() - 0.5) * 1.3;
       car.launchDelay = car.isPlayer ? 0 : 0.10 + this.rng() * 0.32 + (96 - driver.rating) * 0.003;
+      if (!car.isPlayer) {
+        // Mechanical reliability: rare random problems (engine, gearbox). With 21 cars, most
+        // races have one or two, some races have none.
+        const hazard = 0.0026 / this.track.L; // chance per metre
+        const failDist = -Math.log(Math.max(1e-6, 1 - this.rng())) / hazard;
+        car.mechAt = failDist < this.totalLaps * this.track.L * 1.02 ? failDist : Infinity;
+      }
       // Race-start tyre allocation.
       let startTyre: Compound;
       if (this.wetness > 0.4) {
@@ -550,6 +579,14 @@ export class RaceEngine {
     if (this.phase !== 'racing') return;
 
     this.raceTime += dt;
+    // Yellow flag ends when race control says the track is clear.
+    if (this.yellowS != null && this.raceTime >= this.yellowUntil) {
+      this.yellowS = null;
+      this.yellowSector = -1;
+      this.addMessage('GREEN FLAG — TRACK IS CLEAR', 'flag', 'control');
+      this.callbacks.onFx?.('radio');
+    }
+    this.runReviews();
     if (this.mode === 'quali') {
       this.remainingTime = Math.max(0, this.remainingTime - dt);
       this.revealQualiAttempts();
@@ -573,6 +610,7 @@ export class RaceEngine {
     for (const car of this.cars) {
       if (car.contactCooldown > 0) car.contactCooldown -= dt;
       if (car.bumpCooldown > 0) car.bumpCooldown -= dt;
+      if (car.pushedTime > 0) car.pushedTime = Math.max(0, car.pushedTime - dt);
     }
     this.shake = Math.max(0, this.shake - dt * 5.5);
     this.updateBlueFlag(dt);
@@ -613,6 +651,10 @@ export class RaceEngine {
     this.lightsOut = true;
     this.raceTime = 0;
     this.phaseTime = 0;
+    this.yellowS = null;
+    this.yellowUntil = 0;
+    this.yellowSector = -1;
+    this.reviews.length = 0;
     for (const car of this.cars) {
       car.lapStartTime = 0;
       car.sectorStartTime = 0;
@@ -672,7 +714,7 @@ export class RaceEngine {
     const prevS = car.s;
     const prevDist = car.dist;
     const inZone = this.track.zoneAtS(car.s);
-    const offTrack = Math.abs(car.d) > this.track.halfWidth + 0.15;
+    const offTrack = Math.abs(car.d) > this.track.halfWidthAt(car.dist) + 0.15;
     const ctrl = this.smooth;
     let brake = ctrl.brake;
     let throttle = brake > 0.05 ? 0 : ctrl.throttle;
@@ -816,9 +858,22 @@ export class RaceEngine {
   private updateTrackLimits(car: CarState, offTrack: boolean, dt: number): void {
     // Full assists: the auto-driver is never given track-limit warnings or lap deletions.
     if (car.isPlayer && this.fullAssist) return;
-    if (offTrack) {
+    // Rival cars, retired cars and a car in a spin are not judged.
+    if (!car.isPlayer || car.retired || this.raceTime < car.spinUntil) return;
+    const T = this.track;
+    const s = mod(car.dist, T.L);
+    // Real-world rule: a wheel on the kerb is fine. It only counts when the whole car is
+    // clearly past the white line (more than about one metre), at a corner entry or exit
+    // where a driver could gain time, and for long enough to be a real cut (0.3 s).
+    const hw = T.halfWidthAt(s);
+    // The car is 2.0 m wide. When the car centre is more than 1.0 m past the white line,
+    // all four wheels are over the line. Two wheels over the line is legal, like in real
+    // racing. The 0.02 m margin covers the bodywork.
+    const clearOver = Math.abs(car.d) > hw + 1.02;
+    const judged = clearOver && T.isLimitZone(s) && car.pushedTime <= 0 && car.contactCooldown <= 0.1 && !car.inPit;
+    if (judged) {
       car.offtrackTime += dt;
-      if (car.offtrackTime > 0.17 && !car.offtrackExcursion) {
+      if (car.offtrackTime > 0.3 && !car.offtrackExcursion) {
         car.offtrackExcursion = true;
         if (this.mode === 'quali') {
           car.lapCuts++;
@@ -827,10 +882,11 @@ export class RaceEngine {
           this.applyTrackLimitRuling(car);
         }
       }
-    } else if (Math.abs(car.d) < this.track.halfWidth - 0.25) {
+    } else if (!clearOver || Math.abs(car.d) < hw + 0.5) {
       car.offtrackTime = 0;
       car.offtrackExcursion = false;
     }
+    void offTrack;
   }
 
   private applyTrackLimitRuling(car: CarState): void {
@@ -838,11 +894,65 @@ export class RaceEngine {
     const limit = this.rules.trackWarnLimit;
     if (n <= limit) {
       this.addMessage(`TRACK LIMITS: ${n}/${limit} — WARNING`, 'warn', 'control');
-    } else if (this.rules.trackPenalty > 0) {
-      this.addPenalty(car, this.rules.trackPenalty, 'Track limits');
-      this.callbacks.onFx?.('penalty');
+      return;
+    }
+    if (this.rules.trackPenalty > 0) {
+      if (this.rules.trackWarnLimit === 0) {
+        // Zero tolerance: first cut, no warning.
+        this.addMessage('TRACK LIMITS — NOTED. STEWARDS ARE REVIEWING IT.', 'warn', 'control');
+        this.review(2.2, () => {
+          if (this.mode !== 'race' || this.phase !== 'racing') return;
+          this.addPenalty(car, this.rules.trackPenalty, 'Track limits');
+          this.callbacks.onFx?.('penalty');
+        });
+      } else {
+        // Smart stewards: look at the cut first, then decide.
+        this.addMessage('TRACK LIMITS — NOTED. STEWARDS ARE REVIEWING IT.', 'warn', 'control');
+        this.review(2.4, () => {
+          if (this.mode !== 'race' || this.phase !== 'racing') return;
+          this.addPenalty(car, this.rules.trackPenalty, 'Track limits');
+          this.callbacks.onFx?.('penalty');
+        });
+      }
     } else {
       this.addMessage('TRACK LIMITS — RACE DIRECTOR ISSUES FINAL WARNING', 'warn', 'control');
+    }
+  }
+
+  /** Stewards take a moment to look at an incident before they decide. */
+  private review(delay: number, run: () => void): void {
+    this.reviews.push({ at: this.raceTime + delay, run });
+  }
+
+  private runReviews(): void {
+    if (!this.reviews.length) return;
+    for (let i = 0; i < this.reviews.length; ) {
+      if (this.reviews[i].at <= this.raceTime) {
+        const r = this.reviews.splice(i, 1)[0];
+        r.run();
+      } else {
+        i++;
+      }
+    }
+  }
+
+  /** Yellow flag active in the current sector (race only). */
+  get yellowActive(): boolean {
+    return this.mode === 'race' && this.phase === 'racing' && this.yellowS != null && this.raceTime < this.yellowUntil;
+  }
+
+  private triggerYellow(s: number, seconds: number): void {
+    if (this.mode !== 'race' || this.phase !== 'racing') return;
+    const L = this.track.L;
+    const sector = Math.floor(mod(s, L) / (L / 3));
+    const isNew = !this.yellowActive;
+    this.yellowUntil = Math.max(this.yellowUntil, this.raceTime + seconds);
+    this.yellowS = mod(s, L);
+    this.yellowSector = sector;
+    if (isNew) {
+      this.yellowStart = this.raceTime;
+      this.addMessage(`YELLOW FLAG — SECTOR ${sector + 1}. SLOW DOWN, NO OVERTAKING.`, 'flag', 'control');
+      this.callbacks.onFx?.('radio');
     }
   }
 
@@ -865,8 +975,27 @@ export class RaceEngine {
 
   private stepAI(car: CarState, dt: number): void {
     const now = this.raceTime;
+    if (car.retired) return;
     if (car.finished) {
       this.stepCoolDown(car, dt);
+      return;
+    }
+
+    // Mechanical problem: the car loses power (engine trouble, smoke) or stops for good.
+    if (!car.inPit && car.mechAt !== Infinity && car.dist >= car.mechAt) {
+      car.mechAt = Infinity;
+      if (this.rng() < 0.45) {
+        this.retireCar(car, 'Engine');
+        return;
+      }
+      car.engineTrouble = true;
+      car.aiPaceFactor *= 0.86;
+      this.addMessage(`${car.driver.code.toUpperCase()} HAS ENGINE TROUBLE — SMOKE FROM THE BACK OF THE CAR`, 'flag', 'control');
+    }
+
+    // A mistake in progress: spin, off-track moment or crash.
+    if (this.raceTime < car.spinUntil && !car.inPit) {
+      this.stepSpin(car, dt);
       return;
     }
     if (this.mode === 'race' && now < car.launchDelay) return;
@@ -902,9 +1031,12 @@ export class RaceEngine {
     const tyreMult = this.mode === 'race' ? tyrePaceMultiplier(car.tyre, car.tyreWear, this.wetness) : tyrePaceMultiplier(car.tyre, 0, this.wetness);
     let target = T.speedAt(s) * car.aiPaceFactor * fuelMult * tyreMult;
     if (active) target *= 1.032;
+    // Yellow flag in this sector: slow down and hold position. No overtaking.
+    const yellowHere = this.yellowActive && this.yellowSector === Math.floor(s / (L / 3));
+    if (yellowHere) target *= 0.72;
 
     // Start: hold the grid lane for a few seconds, then drift gently onto the racing line.
-    const maxD = T.halfWidth * 0.72;
+    const maxD = T.halfWidthAt(s) * 0.72;
     const launchAge = this.mode === 'race' ? clamp((now - 4.6) / 5.4, 0, 1) : 1;
     const inGridPhase = launchAge < 1 && car.dist < 900;
     let lane = clamp(baseLine + car.aiLineBias, -maxD, maxD);
@@ -931,11 +1063,16 @@ export class RaceEngine {
       car.passTimer -= dt;
       if (car.passTimer <= 0) car.passOffsetTarget = 0;
     }
+    if (yellowHere && car.passTimer > 0) {
+      // Yellow flag: stop the move at once and drop back in line.
+      car.passTimer = 0;
+      car.passOffsetTarget = 0;
+    }
     if (ahead) {
       const gapWant = 6.5 + car.v * 0.1;
       const faster = car.v > ahead.v + 0.2;
       // Move over to pass a slower car, but only if one side has room.
-      if (car.passTimer <= 0 && faster && aheadGap < 30 && car.v > 18 && !inGridPhase) {
+      if (car.passTimer <= 0 && faster && aheadGap < 30 && car.v > 18 && !inGridPhase && !yellowHere) {
         const options = [ahead.d - 3.1, ahead.d + 3.1].filter((d) => Math.abs(d) <= maxD);
         let bestD = 0;
         let bestRoom = -1;
@@ -968,6 +1105,18 @@ export class RaceEngine {
       if (Math.abs(gap) < 7.5 && Math.abs(other.d - desiredD) < 3.0) {
         const free = other.d >= desiredD ? other.d - 3.15 : other.d + 3.15;
         if (Math.abs(free) <= maxD + 0.25) desiredD = clamp(free, -maxD, maxD);
+      }
+    }
+    // Drivers can make mistakes: an off-track moment, a spin or a crash. Not every lap,
+    // not never. The chance is per lap, higher in the wet and on worn tyres.
+    if (this.mode === 'race' && !inGridPhase && now > 8 && !yellowHere && car.spinUntil <= 0 && aheadGap > 1.5) {
+      let rate = 0.013 / L;
+      if (this.wetness > 0.4) rate *= 1.7;
+      if (car.tyreWear > 65) rate *= 1.5;
+      if (ahead && aheadGap < 16) rate *= 1.35;
+      if (this.rng() < rate * car.v * dt) {
+        this.startMistake(car, s);
+        return;
       }
     }
     // Move sideways smoothly: the car can never snap to a new lane.
@@ -1015,6 +1164,98 @@ export class RaceEngine {
     }
     this.updateTiming(car, prevBefore, car.dist, now);
     if (!car.finished) this.checkOvertakeDetection(car, prevS, newS);
+  }
+
+  /** Start an AI mistake. Most are off-track moments; some end in the barrier. */
+  private startMistake(car: CarState, s: number): void {
+    const T = this.track;
+    const L = T.L;
+    const crash = this.rng() < 0.13;
+    car.spinCrash = crash;
+    const laneD = T.racingOffsetAt(s);
+    if (Math.abs(car.d - laneD) < 0.25) car.spinSide = this.rng() < 0.5 ? 1 : -1;
+    else car.spinSide = car.d > laneD ? 1 : -1;
+    car.passTimer = 0;
+    car.spinUntil = this.raceTime + (crash ? 2.8 : 2.0 + this.rng() * 1.8);
+    if (!crash && this.raceTime - this.lastMistakeMsgAt > 7 && Math.abs(car.dist - this.player.dist) < 420) {
+      this.lastMistakeMsgAt = this.raceTime;
+      this.addMessage(`${car.driver.code.toUpperCase()} RUNS WIDE AT SECTOR ${Math.floor(s / (L / 3)) + 1}`, 'flag', 'control');
+    }
+  }
+
+  /** A car out of control: slides to the run-off, slows, then rejoins or retires. */
+  private stepSpin(car: CarState, dt: number): void {
+    const T = this.track;
+    const L = T.L;
+    const now = this.raceTime;
+    const prev = car.dist;
+    const remain = Math.max(0, car.spinUntil - now);
+    const maxD = T.halfWidthAt(car.dist) * 0.72;
+    const laneD = clamp(T.racingOffsetAt(mod(car.dist + 6, L)), -maxD, maxD);
+    const rejoining = !car.spinCrash && remain < 1.4;
+    const targetD = rejoining ? laneD : car.spinSide * Math.min(T.limit - 1.5, T.halfWidthAt(car.dist) + 2.0);
+    const targetV = car.spinCrash ? 6 + remain * 9 : 32;
+    car.v = approach(car.v, targetV, dt * (car.spinCrash ? 30 : 20));
+    car.d = approach(car.d, targetD, dt * (rejoining ? 4.2 : car.spinCrash ? 7.5 : 5.5));
+    car.passOffset = car.d;
+    car.dist += car.v * dt;
+    const ns = mod(car.dist, L);
+    car.s = ns;
+    const pos = T.posAt(ns, clamp(car.d, -T.limit + 1.3, T.limit - 1.3));
+    car.x = pos.x;
+    car.y = pos.y;
+    const wobble = Math.sin(now * 12 + car.gridPosition * 1.7) * (0.35 + 0.5 * Math.min(1, remain / 1.6));
+    car.angle = pos.angle + car.spinSide * wobble;
+    car.straightMode = false;
+    car.overtakeActive = false;
+    car.overtakeEligible = false;
+    this.updateTiming(car, prev, car.dist, now);
+    if (car.spinCrash) this.fxQueue.push({ type: 'smoke', x: car.x, y: car.y, strength: 0.8 });
+    if (now >= car.spinUntil) {
+      if (car.spinCrash) {
+        this.retireCar(car, 'Accident');
+      } else if (Math.abs(car.d) > Math.abs(laneD) + 0.2 || car.v < 30) {
+        // Not back on the road yet: keep recovering.
+        car.spinUntil = now + 0.1;
+      } else {
+        car.spinUntil = 0;
+      }
+    }
+  }
+
+  /** The car stops for good: parked off the racing line, yellow flag, DNF. */
+  private retireCar(car: CarState, reason: string): void {
+    if (car.retired) return;
+    const T = this.track;
+    const s = mod(car.dist, T.L);
+    car.retired = true;
+    car.retireReason = reason;
+    car.spinUntil = 0;
+    car.v = 0;
+    car.inPit = false;
+    car.pitState = 'none';
+    car.boxRequested = false;
+    car.straightMode = false;
+    car.overtakeActive = false;
+    car.overtakeEligible = false;
+    car.s = s;
+    // Park off the racing line, beside the track and inside the barrier.
+    const side: 1 | -1 = car.spinCrash ? car.spinSide : car.d >= 0 ? 1 : -1;
+    car.d = side * Math.min(T.limit - 1.5, T.halfWidthAt(s) + 2.3);
+    car.passOffset = car.d;
+    const pos = T.posAt(s, car.d);
+    car.x = pos.x;
+    car.y = pos.y;
+    car.angle = pos.angle + side * 0.45;
+    car.intervalText = 'DNF';
+    car.gapAheadText = 'DNF';
+    car.interval = null;
+    if (this.mode === 'race') {
+      this.addMessage(`${car.driver.code.toUpperCase()} IS OUT — ${reason.toUpperCase()}`, 'flag', 'control');
+      this.fxQueue.push({ type: 'smoke', x: car.x, y: car.y, strength: 1 });
+      this.callbacks.onFx?.('radio');
+      this.triggerYellow(s, 14);
+    }
   }
 
   private stepCoolDown(car: CarState, dt: number): void {
@@ -1173,7 +1414,7 @@ export class RaceEngine {
     // Released into the path of a car approaching the pit-exit merge.
     let unsafe = false;
     for (const other of this.cars) {
-      if (other === car || other.ghost || other.inPit || other.finished) continue;
+      if (other === car || other.ghost || other.inPit || other.finished || other.retired) continue;
       const toExit = mod(this.track.pitExitS - other.s, this.track.L);
       if (toExit > 0.5 && toExit < 4.0 && other.v > 14 && Math.abs(other.d) < 3.2) {
         unsafe = true;
@@ -1304,7 +1545,7 @@ export class RaceEngine {
     }
     let active = false;
     for (const other of this.cars) {
-      if (other === p || other.ghost || other.inPit || other.finished) continue;
+      if (other === p || other.ghost || other.inPit || other.finished || other.retired) continue;
       const diff = other.dist - p.dist;
       if (diff < this.track.L - 170) continue;
       const r = mod(diff, this.track.L);
@@ -1479,6 +1720,8 @@ export class RaceEngine {
       });
     } else {
       cars.sort((a, b) => {
+        if (a.retired !== b.retired) return a.retired ? 1 : -1;
+        if (a.retired) return b.dist - a.dist;
         if (a.finished && b.finished) return (a.finishTime ?? 0) - (b.finishTime ?? 0);
         if (a.finished) return -1;
         if (b.finished) return 1;
@@ -1528,6 +1771,13 @@ export class RaceEngine {
       return;
     }
     order.forEach((car, i) => {
+      if (car.retired) {
+        car.intervalText = 'DNF';
+        car.interval = null;
+        car.intervalLaps = 0;
+        car.gapAheadText = 'DNF';
+        return;
+      }
       if (i === 0) {
         car.intervalText = 'LEADER';
         car.interval = 0;
@@ -1563,6 +1813,10 @@ export class RaceEngine {
     const pi = this.player.position - 1;
     if (pi >= 0 && pi < order.length - 1) {
       const behind = order[pi + 1];
+      if (behind.retired) {
+        this.player.gapBehindText = '—';
+        return;
+      }
       const gapMeters = Math.max(0, this.player.dist - behind.dist);
       if (gapMeters >= L * 0.98) {
         const laps = Math.max(1, Math.floor(gapMeters / L + 0.02));
@@ -1585,7 +1839,7 @@ export class RaceEngine {
   // ─────────────────────────────── Collisions ───────────────────────────────
 
   private resolveCollisions(dt: number): void {
-    const cars = this.cars.filter((c) => !c.ghost && !c.inPit);
+    const cars = this.cars.filter((c) => !c.ghost && !c.inPit && !c.retired);
     const R = 1.16;
     const OFFSET = 1.42;
     const MIN_D = R * 2;
@@ -1623,6 +1877,10 @@ export class RaceEngine {
         this.pushCar(a, -hit.nx * push, -hit.ny * push);
         this.pushCar(b, hit.nx * push, hit.ny * push);
         if (approachSpeed > 2.5) {
+          // Both cars are marked as pushed for a moment: the stewards do not blame a driver
+          // for running wide right after contact.
+          a.pushedTime = 2.5;
+          b.pushedTime = 2.5;
           let fresh = false;
           if (a.bumpCooldown <= 0) {
             a.bumpCooldown = 0.28;
@@ -1653,7 +1911,8 @@ export class RaceEngine {
             const vOther = { x: Math.cos(other.angle) * other.v, y: Math.sin(other.angle) * other.v };
             const closingPlayer = vPlayer.x * nPlayerToOther.x + vPlayer.y * nPlayerToOther.y;
             const closingOther = -(vOther.x * nPlayerToOther.x + vOther.y * nPlayerToOther.y);
-            const fault = closingPlayer > closingOther + 0.4;
+            // Only clearly at fault when the player was much faster into the contact.
+            const fault = closingPlayer > closingOther * 1.3 + 0.8;
             this.registerContact(playerCar, other, approachSpeed, fault);
           }
         }
@@ -1690,32 +1949,41 @@ export class RaceEngine {
   }
 
   private registerContact(player: CarState, other: CarState, impact: number, fault: boolean): void {
-    if (!fault) return;
     if (impact < this.rules.contactThreshold) {
+      // Light rubbing: the stewards have a look and let it go.
       return;
     }
     if (player.contactCooldown > 0 || other.contactCooldown > 0) return;
     player.contactCooldown = 2.2;
     other.contactCooldown = 2.2;
-    void other;
-    if (this.mode === 'quali') {
-      return;
-    }
+    if (this.mode === 'quali') return;
     const rules = this.rules;
     const heavy = impact > rules.contactThreshold * 1.8;
-    if (rules.collisionFirstWarning && !this.contactWarned) {
-      this.contactWarned = true;
-      this.addMessage('INCIDENT NOTED — BLACK AND WHITE FLAG WARNING', 'warn', 'control');
-      this.callbacks.onFx?.('penalty');
+    if (!fault) {
+      // Smart stewards: no clear fault (or a light touch) is a racing incident.
+      if (!heavy && this.raceTime - this.lastNfaAt > 14) {
+        this.lastNfaAt = this.raceTime;
+        this.addMessage('STEWARDS: CONTACT REVIEWED — NO FURTHER ACTION, RACING INCIDENT', 'info', 'control');
+      }
       return;
     }
-    const pen = heavy ? rules.heavyCollisionPenalty : rules.collisionPenalty;
-    if (pen > 0) {
-      this.addPenalty(player, pen, heavy ? 'Causing a heavy collision' : 'Causing a collision');
-      this.callbacks.onFx?.('penalty');
-    } else {
-      this.addMessage('CONTACT — RACE DIRECTOR ISSUES A WARNING', 'warn', 'control');
-    }
+    this.addMessage('INCIDENT NOTED — STEWARDS ARE INVESTIGATING', 'warn', 'control');
+    this.review(2.6, () => {
+      if (this.mode !== 'race' || this.phase !== 'racing' || player.finished) return;
+      if (rules.collisionFirstWarning && !this.contactWarned) {
+        this.contactWarned = true;
+        this.addMessage('STEWARDS: WARNING ONLY — BLACK AND WHITE FLAG FOR THE CAR THAT CAUSED CONTACT', 'warn', 'control');
+        this.callbacks.onFx?.('penalty');
+        return;
+      }
+      const pen = heavy ? rules.heavyCollisionPenalty : rules.collisionPenalty;
+      if (pen > 0) {
+        this.addPenalty(player, pen, heavy ? 'Causing a heavy collision' : 'Causing a collision');
+        this.callbacks.onFx?.('penalty');
+      } else {
+        this.addMessage('STEWARDS: CONTACT — WARNING ONLY, NO FURTHER ACTION', 'warn', 'control');
+      }
+    });
   }
 
   private contactWarned = false;
@@ -1738,6 +2006,7 @@ export class RaceEngine {
     this.phase = 'finished';
     const L = this.track.L;
     const entries = this.cars.filter((c) => !c.ghost).map((car) => {
+      if (car.retired) return { car, total: Infinity };
       let ft = car.finishTime;
       if (ft == null) {
         const remaining = Math.max(0, this.totalLaps * L - car.dist);
@@ -1754,9 +2023,10 @@ export class RaceEngine {
     });
     entries.sort((a, b) => {
       if (a.car.dsq !== b.car.dsq) return a.car.dsq ? 1 : -1;
+      if (a.car.retired !== b.car.retired) return a.car.retired ? 1 : -1;
       return a.total - b.total;
     });
-    const winnerTotal = entries.find((e) => !e.car.dsq)?.total ?? entries[0].total;
+    const winnerTotal = entries.find((e) => !e.car.dsq && !e.car.retired)?.total ?? entries[0].total;
     const avgLap = Math.max(30, winnerTotal / Math.max(1, this.totalLaps));
     const scoring = this.config.scoring ?? 'points';
     const rows: SessionClassificationRow[] = entries.map((e, idx) => {
@@ -1767,6 +2037,9 @@ export class RaceEngine {
       if (car.dsq) {
         gap = 'DSQ';
         time = null;
+      } else if (car.retired) {
+        gap = 'DNF';
+        time = null;
       } else if (idx === 0) {
         gap = 'WINNER';
         time = e.total;
@@ -1776,7 +2049,7 @@ export class RaceEngine {
         gap = lapsDown >= 1 ? `+${lapsDown} LAP${lapsDown > 1 ? 'S' : ''}` : `+${diff.toFixed(3)}`;
         time = e.total;
       }
-      const points = car.dsq || scoring === 'none' ? 0 : pointsForPosition(position, !!this.config.isSprintRace);
+      const points = car.dsq || car.retired || scoring === 'none' ? 0 : pointsForPosition(position, !!this.config.isSprintRace);
       return {
         driverId: car.driver.id,
         teamId: car.team.id,
@@ -1785,11 +2058,11 @@ export class RaceEngine {
         time,
         gap,
         bestLap: car.bestLap,
-        laps: this.totalLaps,
+        laps: car.retired ? car.lapsCompleted : this.totalLaps,
         stops: car.stops,
         penalties: car.penaltySeconds,
-        status: car.dsq ? 'dsq' : 'finished',
-        note: car.dsqReason ?? (car.penaltySeconds > 0 ? car.penaltyLog.join(', ') : undefined),
+        status: car.dsq ? 'dsq' : car.retired ? 'dnf' : 'finished',
+        note: car.dsqReason ?? car.retireReason ?? (car.penaltySeconds > 0 ? car.penaltyLog.join(', ') : undefined),
       };
     });
     const playerRow = rows.find((r) => r.driverId === this.config.playerDriverId);
@@ -2029,7 +2302,7 @@ export class RaceEngine {
       inPit: car.inPit,
       sectors: [...car.sectors],
       fastest: fastestId === car.driver.id,
-      status: car.dsq ? 'dsq' : car.finished ? 'finished' : 'running',
+      status: car.dsq ? 'dsq' : car.retired ? 'retired' : car.finished ? 'finished' : 'running',
       x: car.x,
       y: car.y,
       angle: car.angle,
@@ -2082,7 +2355,7 @@ export class RaceEngine {
       trackLimitCuts: p.trackLimitStrikes,
       trackLimitWarnLimit: this.rules.trackWarnLimit,
       blueFlag: p.blueFlagActive,
-      offTrack: !p.inPit && Math.abs(p.d) > this.track.halfWidth + 0.15,
+      offTrack: !p.inPit && Math.abs(p.d) > this.track.halfWidthAt(p.dist) + 0.15,
       damage: p.damage,
       lapsTotal: this.totalLaps,
     };
@@ -2101,7 +2374,7 @@ export class RaceEngine {
       : this.fastestLap;
     const sessionBest = this.mode === 'quali' ? (order[0]?.bestLap ?? null) : (this.fastestLap?.time ?? null);
     let flag: SessionSnapshot['flag'] = 'none';
-    if (this.phase === 'racing') flag = playerSnap.blueFlag ? 'blue' : 'green';
+    if (this.phase === 'racing') flag = this.yellowActive ? 'yellow' : playerSnap.blueFlag ? 'blue' : 'green';
     else if (this.phase === 'finished') flag = 'chequered';
     const snapshot: SessionSnapshot = {
       mode: this.mode,

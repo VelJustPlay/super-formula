@@ -73,6 +73,7 @@ export class Renderer {
   private lastGear: { aero: Path2D; barrierL: Path2D; barrierR: Path2D; pit: Path2D; pitEdgeL: Path2D; pitEdgeR: Path2D; zones: { left: Path2D; right: Path2D }[] };
   private pitBoxes: PitBox[] = [];
   private grassPattern: CanvasPattern | null = null;
+  private roadPaths: { full: Path2D; band: Path2D } | null = null;
 
   constructor(canvas: HTMLCanvasElement, track: Track, engine: RaceEngine) {
     this.canvas = canvas;
@@ -116,8 +117,8 @@ export class Renderer {
       let i = z.startIdx;
       let guard = 0;
       while (guard++ < T.N + 2) {
-        left.push([T.x[i] + T.nx[i] * (T.halfWidth - 0.62), T.y[i] + T.ny[i] * (T.halfWidth - 0.62)]);
-        right.push([T.x[i] - T.nx[i] * (T.halfWidth - 0.62), T.y[i] - T.ny[i] * (T.halfWidth - 0.62)]);
+        left.push([T.x[i] + T.nx[i] * (T.halfW[i] - 0.62), T.y[i] + T.ny[i] * (T.halfW[i] - 0.62)]);
+        right.push([T.x[i] - T.nx[i] * (T.halfW[i] - 0.62), T.y[i] - T.ny[i] * (T.halfW[i] - 0.62)]);
         if (i === z.endIdx) break;
         i = (i + 1) % T.N;
       }
@@ -242,6 +243,7 @@ export class Renderer {
     this.drawDecorLayer(viewR);
     this.drawTrack(pal, wet);
     this.drawPitBoxes(viewR);
+    this.drawYellowFlags(viewR);
     this.drawCars(viewR, pal.night, wet);
     this.drawGantry();
     this.drawParticles();
@@ -972,15 +974,35 @@ export class Renderer {
     }
     ctx.globalAlpha = 1;
 
-    // Asphalt.
-    ctx.strokeStyle = wet ? pal.asphaltWet : pal.asphalt;
-    ctx.lineWidth = 2 * T.halfWidth;
-    ctx.stroke(center);
+    // Asphalt. The road is a ribbon, so wide corners can be wider than the straights.
+    if (!this.roadPaths) {
+      const ribbon = (scale: number): Path2D => {
+        const p = new Path2D();
+        const idxs: number[] = [];
+        for (let i = 0; i < T.N; i += 2) idxs.push(i);
+        idxs.forEach((i, k) => {
+          const o = T.halfW[i] * scale;
+          const px = T.x[i] + T.nx[i] * o;
+          const py = T.y[i] + T.ny[i] * o;
+          if (k === 0) p.moveTo(px, py);
+          else p.lineTo(px, py);
+        });
+        for (let k = idxs.length - 1; k >= 0; k--) {
+          const i = idxs[k];
+          const o = -T.halfW[i] * scale;
+          p.lineTo(T.x[i] + T.nx[i] * o, T.y[i] + T.ny[i] * o);
+        }
+        p.closePath();
+        return p;
+      };
+      this.roadPaths = { full: ribbon(1), band: ribbon(0.52) };
+    }
+    ctx.fillStyle = wet ? pal.asphaltWet : pal.asphalt;
+    ctx.fill(this.roadPaths.full);
     // Rubbered-in racing surface band.
-    ctx.strokeStyle = wet ? 'rgba(255,255,255,0.035)' : pal.asphaltLight;
+    ctx.fillStyle = wet ? 'rgba(255,255,255,0.035)' : pal.asphaltLight;
     ctx.globalAlpha = 0.36;
-    ctx.lineWidth = 2 * T.halfWidth * 0.52;
-    ctx.stroke(center);
+    ctx.fill(this.roadPaths.band);
     ctx.globalAlpha = 1;
     // Subtle edge shadow inside the track.
     ctx.strokeStyle = 'rgba(0,0,0,0.22)';
@@ -1061,8 +1083,8 @@ export class Renderer {
       ctx.lineWidth = 0.22;
       ctx.setLineDash([1.3, 1.2]);
       ctx.beginPath();
-      ctx.moveTo(0, -T.halfWidth + 0.4);
-      ctx.lineTo(0, T.halfWidth - 0.4);
+      ctx.moveTo(0, -T.halfWidthAt(z.detectS) + 0.4);
+      ctx.lineTo(0, T.halfWidthAt(z.detectS) - 0.4);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
@@ -1070,15 +1092,16 @@ export class Renderer {
 
     // Start/finish chequered strip.
     {
+      const startHW = T.halfW[0];
       const cols = 12;
       const rows = 2;
-      const cellW = (2 * T.halfWidth) / cols;
+      const cellW = (2 * startHW) / cols;
       const cellL = 0.72;
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
           const s0 = -rows * cellL + r * cellL;
           const s1 = s0 + cellL;
-          const d0 = -T.halfWidth + c * cellW;
+          const d0 = -startHW + c * cellW;
           const d1 = d0 + cellW;
           const p0 = T.posAt(s0, d0);
           const p1 = T.posAt(s0, d1);
@@ -1095,8 +1118,8 @@ export class Renderer {
         }
       }
       // Solid timing line.
-      const a = T.posAt(0, -T.halfWidth);
-      const b = T.posAt(0, T.halfWidth);
+      const a = T.posAt(0, -startHW);
+      const b = T.posAt(0, startHW);
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 0.36;
       ctx.beginPath();
@@ -1127,15 +1150,16 @@ export class Renderer {
 
     // Sector timing lines.
     T.sectorS.forEach((s, idx) => {
-      const a = T.posAt(s, -T.halfWidth + 0.2);
-      const b = T.posAt(s, T.halfWidth - 0.2);
+      const hwS = T.halfWidthAt(s);
+      const a = T.posAt(s, -hwS + 0.2);
+      const b = T.posAt(s, hwS - 0.2);
       ctx.strokeStyle = 'rgba(255,214,80,0.82)';
       ctx.lineWidth = 0.26;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
-      const label = T.posAt(s, T.halfWidth + 1.4);
+      const label = T.posAt(s, hwS + 1.4);
       ctx.save();
       ctx.translate(label.x, label.y);
       ctx.rotate(label.angle + Math.PI / 2);
@@ -1187,6 +1211,48 @@ export class Renderer {
       ctx.restore();
     }
     ctx.restore();
+  }
+
+  /** Yellow flag marshal posts near the incident, waving. */
+  private drawYellowFlags(viewR: number): void {
+    const eng = this.eng;
+    if (!eng.yellowActive || eng.yellowS == null) return;
+    const T = this.track;
+    const ctx = this.ctx;
+    const L = T.L;
+    const postS = [(((eng.yellowS - 120) % L) + L) % L, (eng.yellowS + 120) % L];
+    const flap = Math.sin(this.time * 7.5) * 0.36;
+    for (const s of postS) {
+      const idx = Math.floor(s / T.ds) % T.N;
+      for (const side of [-1, 1] as const) {
+        const off = side * Math.min(T.halfW[idx] + 1.9, T.limit - 0.4);
+        const x = T.x[idx] + T.nx[idx] * off;
+        const y = T.y[idx] + T.ny[idx] * off;
+        if (Math.hypot(x - this.cam.x, y - this.cam.y) > viewR + 10) continue;
+        ctx.save();
+        ctx.translate(x, y);
+        // Pole.
+        ctx.strokeStyle = '#e8ecf2';
+        ctx.lineWidth = 0.24;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -4.6);
+        ctx.stroke();
+        // Waving yellow flag.
+        ctx.fillStyle = '#ffd21e';
+        ctx.beginPath();
+        ctx.moveTo(0, -4.6);
+        ctx.lineTo(3.0, -4.2 + flap);
+        ctx.lineTo(2.7, -2.5 + flap * 0.6);
+        ctx.lineTo(0, -2.7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+        ctx.lineWidth = 0.09;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
   }
 
   private drawGantry(): void {
@@ -1507,7 +1573,7 @@ export class Renderer {
     const sin = Math.sin(p.angle);
 
     // Player off-track dust.
-    if (!p.inPit && Math.abs(p.d) > this.track.halfWidth + 0.3 && p.v > 7 && Math.random() < dt * 34) {
+    if (!p.inPit && Math.abs(p.d) > this.track.halfWidthAt(p.dist) + 0.3 && p.v > 7 && Math.random() < dt * 34) {
       for (const side of [-0.85, 0.85]) {
         const bx = p.x - cos * 1.7 - sin * side;
         const by = p.y - sin * 1.7 + cos * side;
@@ -1515,7 +1581,7 @@ export class Renderer {
       }
     }
     // Lock-up smoke.
-    if (!p.inPit && eng.smooth.brake > 0.72 && p.v > 25 && p.v < 95 && Math.abs(p.d) < this.track.halfWidth - 0.4) {
+    if (!p.inPit && eng.smooth.brake > 0.72 && p.v > 25 && p.v < 95 && Math.abs(p.d) < this.track.halfWidthAt(p.dist) - 0.4) {
       if (Math.random() < dt * 20) {
         for (const side of [-0.95, 0.95]) {
           const bx = p.x + cos * 1.45 - sin * side;
@@ -1535,6 +1601,23 @@ export class Renderer {
           life: 0.22 + Math.random() * 0.16, maxLife: 0.38, size: 0.1 + Math.random() * 0.1, grow: 0,
           color: Math.random() < 0.5 ? '#62dcff' : '#d6f6ff', alpha: 0.85, kind: 'boost', drag: 1.5,
         });
+      }
+    }
+    // Smoke from wounded cars: engine trouble and cars that are spinning or crashing.
+    {
+      const viewR = this.viewRadius();
+      const now = eng.raceTime;
+      for (const car of eng.cars) {
+        if (car.ghost || car.inPit) continue;
+        const spinning = car.spinUntil > now;
+        if (!car.engineTrouble && !spinning) continue;
+        if (Math.hypot(car.x - this.cam.x, car.y - this.cam.y) > viewR) continue;
+        if (Math.random() > dt * (spinning ? 30 : 11)) continue;
+        const c = Math.cos(car.angle);
+        const s = Math.sin(car.angle);
+        const bx = car.x - c * 2.2 + (Math.random() - 0.5) * 0.5;
+        const by = car.y - s * 2.2 + (Math.random() - 0.5) * 0.5;
+        this.spawnPuff(bx, by, spinning ? 1.3 : 1.0, spinning ? 0.75 : 1.5, spinning ? '#d9dade' : '#565a61', spinning ? 0.42 : 0.34, spinning ? 2.6 : 2.2);
       }
     }
     // Wet spray for nearby cars.

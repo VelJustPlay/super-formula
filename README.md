@@ -20,7 +20,10 @@ Super Formula is a single-player, top-down 2D racing game for PC, phone and tabl
   - Five red lights. Hold still until lights out.
   - If you start too early, you get a jump-start penalty under every rule set: **+5 s** (Relaxed, Standard) or **+10 s** (Strict, Zero tolerance).
   - Dry-tyre two-compound rule, mandatory pit stop in longer dry races, and tyre choice (Soft, Medium, Hard, Intermediate, Wet).
-  - Track limits with warnings and time penalties, race control flags, blue flags, contact damage, penalties and disqualification.
+  - Track limits judged like real racing: a wheel on the kerb is legal, two wheels over the white line is legal, and only a clear cut at a corner counts.
+  - Smart stewards: incidents and cuts are reviewed before a decision, with warnings, time penalties or no further action.
+  - Yellow flags, driver mistakes (off-track moments, spins, crashes), engine trouble and retirements (DNF).
+  - Blue flags, contact damage, penalties and disqualification.
   - Selectable FIA strictness: Relaxed, Standard, Strict or Zero tolerance.
 - **2026-style aero:** automatic Straight Mode / Corner Mode plus electrical Overtake Mode inside the detection zones.
 - **Two separate settings: driver pace and driving assists.** You can change both at any time, even during a race.

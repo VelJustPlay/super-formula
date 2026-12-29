@@ -40,6 +40,18 @@ describe('24 circuit maps', () => {
       expect(track.grid.length, def.id).toBeGreaterThanOrEqual(20);
       expect(track.halfWidth, def.id).toBeGreaterThan(4);
       expect(track.pitLength, def.id).toBeGreaterThan(100);
+      // Some corners are wider than the straights, and the road always stays inside the barrier.
+      let wide = 0;
+      let inZone = 0;
+      for (let i = 0; i < track.N; i++) {
+        expect(track.halfW[i], def.id).toBeGreaterThanOrEqual(track.halfWidth - 1e-6);
+        expect(track.halfW[i], def.id).toBeLessThanOrEqual(track.limit - 1.5);
+        if (track.halfW[i] > track.halfWidth + 0.1) wide++;
+        if (track.limitZone[i]) inZone++;
+      }
+      expect(wide, def.id).toBeGreaterThan(5);
+      expect(inZone, def.id).toBeGreaterThan(5);
+      expect(inZone, def.id).toBeLessThan(track.N);
       for (let k = 0; k < 40; k++) {
         const s = (k / 40) * track.L;
         const p = track.posAt(s, 0);

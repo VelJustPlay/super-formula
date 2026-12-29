@@ -22,6 +22,91 @@ export class GameAudio {
   private voiceOn = true;
   private unlocked = false;
   private lastLights = 0;
+  private voice: SpeechSynthesisVoice | null = null;
+
+  constructor() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const synth = window.speechSynthesis;
+    const reload = () => { this.voice = null; };
+    try {
+      if (typeof synth.addEventListener === 'function') synth.addEventListener('voiceschanged', reload);
+      else synth.onvoiceschanged = reload;
+    } catch {
+      // Speech is optional.
+    }
+  }
+
+  /**
+   * Pick the most natural English voice for the pit wall: neural / natural / enhanced
+   * voices first, with a British, Australian or American accent, like a real team radio.
+   */
+  private pickVoice(): SpeechSynthesisVoice | null {
+    let voices: SpeechSynthesisVoice[] = [];
+    try {
+      voices = window.speechSynthesis.getVoices();
+    } catch {
+      return null;
+    }
+    if (!voices.length) return null;
+    const good = ['natural', 'neural', 'premium', 'enhanced', 'siri', 'google', 'libby', 'sonia', 'serena', 'kate', 'samantha', 'aria', 'jenny', 'michelle', 'ryan', 'daniel', 'oliver', 'female'];
+    let best: SpeechSynthesisVoice | null = null;
+    let bestScore = -1;
+    for (const v of voices) {
+      if (!/^en[-_]/i.test(v.lang)) continue;
+      let score = 10;
+      const name = v.name.toLowerCase();
+      const hit = good.findIndex((w) => name.includes(w));
+      if (hit >= 0) score += 24 - hit;
+      if (/^en[-_](GB|AU|IE|NZ)/i.test(v.lang)) score += 9;
+      else if (/^en[-_](US|CA)/i.test(v.lang)) score += 6;
+      if (v.localService) score += 2;
+      if (v.default) score += 1;
+      if (score > bestScore) {
+        bestScore = score;
+        best = v;
+      }
+    }
+    return best;
+  }
+
+  /** Say the text as a clear, natural radio call. */
+  private speakNow(text: string): void {
+    try {
+      if (!this.enabled || !this.voiceOn) return;
+      if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
+      const synth = window.speechSynthesis;
+      const clean = text
+        .replace(/(\d)\s*s\b/g, '$1 seconds')
+        .replace(/(\d)\s*km\/h/gi, '$1 kilometres per hour')
+        .replace(/\bP(\d+)\b/g, 'P $1')
+        .replace(/\bQ(\d)\b/g, 'Q $1')
+        .replace(/\bERS\b/g, 'E R S')
+        .replace(/\bDRS\b/g, 'D R S')
+        .replace(/\bFIA\b/g, 'F I A')
+        .replace(/\bVSC\b/g, 'V S C')
+        .replace(/\bDNF\b/g, 'D N F')
+        .replace(/\bDSQ\b/g, 'disqualified')
+        .replace(/%/g, ' percent')
+        .replace(/\+/g, 'plus ')
+        .replace(/—/g, '. ')
+        .replace(/·/g, ', ')
+        .replace(/→/g, ' to ');
+      const u = new SpeechSynthesisUtterance(clean);
+      const voice = this.voice ?? (this.voice = this.pickVoice());
+      if (voice) {
+        u.voice = voice;
+        u.lang = voice.lang;
+      } else {
+        u.lang = 'en-GB';
+      }
+      u.rate = 1.02;
+      u.pitch = 1.02;
+      u.volume = 0.92;
+      synth.speak(u);
+    } catch {
+      // Speech is optional. Ignore unsupported environments.
+    }
+  }
 
   setEnabled(on: boolean): void {
     this.enabled = on;
@@ -56,23 +141,11 @@ export class GameAudio {
       const synth = window.speechSynthesis;
       // Do not let a backlog of calls build up: say only the newest message.
       synth.cancel();
-      const clean = text
-        .replace(/\bP(\d+)\b/g, 'P $1')
-        .replace(/\bERS\b/g, 'E R S')
-        .replace(/\bFIA\b/g, 'F I A')
-        .replace(/\+/g, 'plus ')
-        .replace(/—/g, '. ')
-        .replace(/·/g, ', ');
-      const u = new SpeechSynthesisUtterance(clean);
-      u.lang = 'en-GB';
-      u.rate = 1.08;
-      u.pitch = 1;
-      u.volume = Math.min(1, Math.max(0.2, 0.85));
-      const voices = synth.getVoices();
-      const preferred = voices.find((v) => /^en[-_](GB|US|AU)/i.test(v.lang) && /google|daniel|kate|serena|samantha|natural/i.test(v.name))
-        ?? voices.find((v) => /^en[-_](GB|US|AU)/i.test(v.lang));
-      if (preferred) u.voice = preferred;
-      synth.speak(u);
+      // Radio bleep, then the call. The short gap also keeps some browsers from
+      // cutting off the start of the sentence after cancel().
+      const hasAudio = !!this.ctx && !!this.master;
+      if (hasAudio) this.tone(1180, 0.055, 'square', 0.028);
+      window.setTimeout(() => this.speakNow(text), hasAudio ? 120 : 40);
     } catch {
       // Speech is optional. Ignore unsupported environments.
     }

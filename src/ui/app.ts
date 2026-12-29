@@ -530,7 +530,8 @@ export class App {
         for (const m of snap.messages) {
           if (m.id > this.lastSpokenId) {
             this.lastSpokenId = m.id;
-            if (!snap.paused && m.speaker === 'mechanic') this.audio.speak(m.text);
+            const key = m.speaker === 'control' && (m.tone === 'flag' || m.tone === 'penalty');
+            if (!snap.paused && (m.speaker === 'mechanic' || key)) this.audio.speak(m.text);
           }
         }
       },

@@ -346,10 +346,10 @@ export function raceResultsMarkup(a: ResultsArgs): string {
     const t = TEAM_MAP[d.teamId];
     const isPlayer = c.driverId === r.playerDriverId;
     const fastest = r.fastestLap?.driverId === c.driverId;
-    const gap = c.status === 'dsq' ? 'DSQ' : c.gap === 'WINNER' ? 'WINNER' : c.gap;
+    const gap = c.status === 'dsq' ? 'DSQ' : c.status === 'dnf' ? 'DNF' : c.gap === 'WINNER' ? 'WINNER' : c.gap;
     const pen = c.penalties > 0 ? `+${c.penalties}s` : '—';
     return `
-      <div class="res-row${isPlayer ? ' is-player' : ''}${c.status === 'dsq' ? ' is-dsq' : ''}" style="--team:${t.color}" title="${escapeHtml(c.note ?? `${d.name} — ${t.name}`)}">
+      <div class="res-row${isPlayer ? ' is-player' : ''}${c.status === 'dsq' ? ' is-dsq' : ''}${c.status === 'dnf' ? ' is-dnf' : ''}" style="--team:${t.color}" title="${escapeHtml(c.note ?? `${d.name} — ${t.name}`)}">
         <span class="res-pos">${c.position}</span>
         <i class="res-bar"></i>
         <span class="res-driver"><b>${escapeHtml(d.name)}${isPlayer ? '<em>YOU</em>' : ''}</b><small>${escapeHtml(t.shortName)} · #${d.number}</small></span>

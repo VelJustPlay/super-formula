@@ -36,19 +36,19 @@ export const RULES: Record<Strictness, RuleSet> = {
   },
   standard: {
     id: 'standard', label: 'Standard FIA', tag: 'Real-world race control', bars: 2,
-    summary: 'Real-race practice: lap deleted for track limits in qualifying; 3 warnings then +5s in the race. Contact and jump starts investigated.',
+    summary: 'Real-race practice: a wheel on the kerb is fine, only all four wheels clearly over the white line at a corner count. Lap deleted in qualifying; 3 warnings then +5s in the race. Stewards review contact and jump starts.',
     trackWarnLimit: 3, trackPenalty: 5, qualiCuts: 1, collisionFirstWarning: true, collisionPenalty: 5, heavyCollisionPenalty: 5,
     contactThreshold: 7, falseStartPenalty: 5, blueFlagGrace: 6, blueFlagPenalty: 5, unsafeReleasePenalty: 5,
   },
   strict: {
     id: 'strict', label: 'Strict', tag: 'No excuses', bars: 3,
-    summary: 'One track-limits warning, then +5s. Contact is penalised immediately, heavy contact +10s, jump start +10s.',
+    summary: 'One track-limits warning, then +5s. Contact is reviewed and penalised, heavy contact +10s, jump start +10s.',
     trackWarnLimit: 1, trackPenalty: 5, qualiCuts: 1, collisionFirstWarning: false, collisionPenalty: 5, heavyCollisionPenalty: 10,
     contactThreshold: 5, falseStartPenalty: 10, blueFlagGrace: 4, blueFlagPenalty: 5, unsafeReleasePenalty: 5,
   },
   zero: {
     id: 'zero', label: 'Zero Tolerance', tag: 'Max Verstappen steward mode', bars: 4,
-    summary: 'First cut costs +5s. Any contact costs +10s. Jump start +10s. Blue flags and pit releases are policed to the letter.',
+    summary: 'First clear cut costs +5s. Any contact costs +10s. Jump start +10s. Blue flags and pit releases are policed to the letter.',
     trackWarnLimit: 0, trackPenalty: 5, qualiCuts: 1, collisionFirstWarning: false, collisionPenalty: 10, heavyCollisionPenalty: 10,
     contactThreshold: 3.5, falseStartPenalty: 10, blueFlagGrace: 3, blueFlagPenalty: 5, unsafeReleasePenalty: 10,
   },

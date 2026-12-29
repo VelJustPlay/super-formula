@@ -96,7 +96,7 @@ export interface CarSnapshot {
   inPit: boolean;
   sectors: number[];
   fastest: boolean;
-  status: 'running' | 'finished' | 'dsq';
+  status: 'running' | 'finished' | 'dsq' | 'retired';
   x: number;
   y: number;
   angle: number;

@@ -42,6 +42,7 @@
 .res-row:nth-child(odd) { background: rgba(255, 255, 255, 0.022); }
 .res-row.is-player { background: color-mix(in srgb, var(--team) 20%, #101722); box-shadow: inset 0 0 0 1px var(--team); }
 .res-row.is-dsq { opacity: 0.58; }
+.res-row.is-dnf { opacity: 0.58; }
 .res-pos { font-family: var(--mono); font-weight: 700; color: var(--muted); text-align: center; font-size: 0.66rem; }
 .res-bar { width: 4px; height: 17px; border-radius: 2px; background: var(--team); }
 .res-driver { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
