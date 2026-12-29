@@ -6,6 +6,7 @@ import { trackSvg } from './trackSvg';
 import { icon } from './icons';
 import { escapeHtml, flagBadge } from '../core/format';
 import { LEGAL_SHORT } from './legal';
+import { logoSvg } from './logo';
 
 export function menuMarkup(save: SaveData, account: { username: string | null; configured: boolean } = { username: null, configured: false }): string {
   const driver = DRIVER_MAP[save.favouriteDriverId] ?? DRIVER_MAP.antonelli;
@@ -23,7 +24,7 @@ export function menuMarkup(save: SaveData, account: { username: string | null; c
   <section class="page page-menu" aria-label="Main menu">
     <header class="menu-top">
       <div class="brand">
-        <span class="brand-mark"><i>SF</i></span>
+        <span class="brand-mark">${logoSvg('brand-logo', 'sfm')}</span>
         <div class="brand-text"><strong>SUPER <b>FORMULA</b></strong><small>TOP-DOWN RACING · 2026 SEASON</small></div>
       </div>
       <div class="menu-utils">
