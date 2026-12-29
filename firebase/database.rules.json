@@ -65,7 +65,7 @@
             ".validate": "newData.val() === 'track_time'"
           },
           "achievedAt": {
-            ".validate": "newData.isNumber()"
+            ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= now + 60000"
           },
           "$other": {
             ".validate": false
@@ -78,7 +78,7 @@
       "$code": {
         ".write": "auth != null && auth.token.email_verified === true && (!data.exists() || !data.child('players').exists() || !data.child('players').hasChildren())",
         "meta": {
-          ".write": "auth != null && auth.token.email_verified === true",
+          ".write": "auth != null && auth.token.email_verified === true && (auth.uid === data.child('hostId').val() || !data.child('hostId').exists() || !data.parent().child('players').hasChild(data.child('hostId').val()))",
           "trackId": {
             ".validate": "newData.isString() && newData.val().length <= 64"
           },
@@ -116,7 +116,7 @@
           }
         },
         "start": {
-          ".write": "auth != null && auth.token.email_verified === true",
+          ".write": "auth != null && auth.token.email_verified === true && auth.uid === newData.parent().child('meta/hostId').val() && newData.child('by').val() === auth.uid",
           "startAt": {
             ".validate": "newData.isNumber()"
           },
@@ -135,12 +135,12 @@
         },
         "states": {
           "$uid": {
-            ".write": "auth != null && auth.uid === $uid && auth.token.email_verified === true"
+            ".write": "auth != null && auth.uid === $uid && auth.token.email_verified === true && data.parent().parent().child('players').hasChild(auth.uid)"
           }
         },
         "finishes": {
           "$uid": {
-            ".write": "auth != null && auth.uid === $uid && auth.token.email_verified === true"
+            ".write": "auth != null && auth.uid === $uid && auth.token.email_verified === true && data.parent().parent().child('players').hasChild(auth.uid)"
           }
         }
       }

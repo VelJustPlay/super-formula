@@ -389,8 +389,10 @@ export class OnlineRoom {
     if (!db) return;
     const pRef = this.playerRef ?? ref(db, `rooms/${this.code}/players/${this.me.userId}`);
     try { await onDisconnect(pRef).cancel(); } catch { /* ignore */ }
-    try { await remove(pRef); } catch { /* ignore */ }
+    // Remove the live position first: the database rules only let a player remove
+    // their state while they are listed as a player in the room.
     try { await remove(ref(db, `rooms/${this.code}/states/${this.me.userId}`)); } catch { /* ignore */ }
+    try { await remove(pRef); } catch { /* ignore */ }
     try {
       const players = await get(ref(db, `rooms/${this.code}/players`));
       let count = 0;

@@ -12,6 +12,7 @@ import {
 } from 'firebase/auth';
 import { get, ref, runTransaction, update } from 'firebase/database';
 import { firebaseAuth, firebaseDb, firebaseReady, firebaseInitError, siteRedirectUrl } from './firebase';
+import { clearLoginFailures, loginLockSeconds, passwordIssue, recordLoginFailure, resendWaitSeconds } from './security';
 
 /**
  * The game lets a player log in only inside a 10-minute window after the latest
@@ -83,6 +84,17 @@ export function clearPendingVerification(): void {
 
 export function verificationSecondsLeft(pending: PendingVerification): number {
   return Math.max(0, VERIFY_MINUTES * 60 - Math.floor((Date.now() - pending.sentAt) / 1000));
+}
+
+/** Firebase codes that mean the email or password was wrong (not a network or setup fault). */
+function isWrongCredential(error: unknown): boolean {
+  const code = typeof error === 'object' && error && 'code' in error
+    ? String((error as { code: unknown }).code).toLowerCase()
+    : '';
+  return code === 'auth/wrong-password'
+    || code === 'auth/user-not-found'
+    || code === 'auth/invalid-credential'
+    || code === 'auth/invalid-login-credentials';
 }
 
 function friendlyError(error: unknown): string {
@@ -310,7 +322,8 @@ export class AuthManager {
     const email = emailInput.trim().toLowerCase();
     if (!USERNAME_RE.test(username)) return { ok: false, message: 'Username must be 3 to 16 letters, numbers or underscores.' };
     if (!/^\S+@\S+\.\S+$/.test(email)) return { ok: false, message: 'Enter a valid email address.' };
-    if (password.length < 6) return { ok: false, message: 'Password must have at least 6 characters.' };
+    const issue = passwordIssue(password);
+    if (issue) return { ok: false, message: issue };
     const lower = username.toLowerCase();
     const db = firebaseDb;
     const auth = firebaseAuth;
@@ -399,9 +412,13 @@ export class AuthManager {
     if (!email) return { ok: false, message: 'Enter your email address.' };
     if (!email.includes('@')) return { ok: false, message: 'Log in with your email address. Your username is shown to other players.' };
     if (!/^\S+@\S+\.\S+$/.test(email)) return { ok: false, message: 'Enter a valid email address.' };
+    // Limit password guessing: after several wrong passwords, wait before trying again.
+    const wait = loginLockSeconds(email);
+    if (wait > 0) return { ok: false, message: `Too many wrong passwords. Wait ${wait} seconds before you try again.` };
     if (!password) return { ok: false, message: 'Enter your password.' };
     try {
       const cred = await signInWithEmailAndPassword(firebaseAuth, email, password);
+      clearLoginFailures(email);
       this.fbUser = cred.user;
       const result = await this.evaluateVerification(cred.user);
       if (result === 'verified') return { ok: true, message: 'Logged in.' };
@@ -410,6 +427,10 @@ export class AuthManager {
       }
       return { ok: false, pending: true, message: 'Verify your email first. Open the link in your inbox (it expires after 10 minutes), or send a new link.' };
     } catch (error) {
+      if (isWrongCredential(error)) {
+        const lock = recordLoginFailure(email);
+        if (lock > 0) return { ok: false, message: `Too many wrong passwords. Wait ${lock} seconds before you try again.` };
+      }
       return { ok: false, message: friendlyError(error) };
     }
   }
@@ -418,6 +439,10 @@ export class AuthManager {
     if (!firebaseAuth || !firebaseDb) return { ok: false, message: 'Online accounts are not set up yet.' };
     const user = firebaseAuth.currentUser ?? this.fbUser;
     if (!user) return { ok: false, message: 'Log in or sign up again to get a new verification link.' };
+    // One email per minute, also when the button is pressed through another path.
+    const pending = this.state.verification ?? loadPendingVerification();
+    const resendWait = resendWaitSeconds(pending?.sentAt);
+    if (resendWait > 0) return { ok: false, message: `Wait ${resendWait} seconds before you send another link.` };
     this.fbUser = user;
     try {
       await reload(user);

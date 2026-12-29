@@ -1,5 +1,6 @@
 import type { AuthManager, AuthState, PendingVerification } from '../net/auth';
 import { VERIFY_MINUTES, verificationSecondsLeft } from '../net/auth';
+import { PASSWORD_MAX, PASSWORD_MIN, loginLockSeconds, passwordIssue } from '../net/security';
 import { escapeHtml } from '../core/format';
 import { icon } from './icons';
 
@@ -45,7 +46,11 @@ export class AccountPage {
       }
       this.render();
     });
-    this.timer = window.setInterval(() => this.updateCountdown(), 1000);
+    this.timer = window.setInterval(() => {
+      if (!this.page?.isConnected) return;
+      this.updateCountdown();
+      this.updateLoginLock();
+    }, 1000);
   }
 
   destroy(): void {
@@ -67,6 +72,7 @@ export class AccountPage {
     const form = this.page.querySelector<HTMLFormElement>('#account-form');
     form?.addEventListener('submit', this.onSubmit);
     this.updateCountdown();
+    this.updateLoginLock();
   }
 
   private messageHtml(): string {
@@ -104,7 +110,7 @@ export class AccountPage {
         </div>
         <h2>${isSignup ? 'MAKE YOUR ACCOUNT' : 'WELCOME BACK'}</h2>
         <p class="account-copy">${isSignup
-          ? 'Use a username, an email address and a password. We send a verification link to your email. The link expires after 10 minutes.'
+          ? `Use a username, an email address and a password with at least ${PASSWORD_MIN} characters, including a letter and a number. We send a verification link to your email. The link expires after 10 minutes.`
           : 'Log in with your email address and your password.'}</p>
         <form id="account-form" class="account-form" autocomplete="on" novalidate>
           ${isSignup ? `
@@ -123,12 +129,12 @@ export class AccountPage {
           </label>`}
           <label class="field">
             <span>Password</span>
-            <input class="field-input" id="acc-password" name="password" type="password" autocomplete="${isSignup ? 'new-password' : 'current-password'}" placeholder="At least 6 characters" required />
+            <input class="field-input" id="acc-password" name="password" type="password" maxlength="${PASSWORD_MAX}" minlength="${isSignup ? PASSWORD_MIN : undefined}" autocomplete="${isSignup ? 'new-password' : 'current-password'}" placeholder="${isSignup ? `${PASSWORD_MIN}+ characters, letters and numbers` : 'Your password'}" required />
           </label>
           ${isSignup ? `
           <label class="field">
             <span>Repeat password</span>
-            <input class="field-input" id="acc-password2" name="password2" type="password" autocomplete="new-password" placeholder="Type the password again" required />
+            <input class="field-input" id="acc-password2" name="password2" type="password" maxlength="${PASSWORD_MAX}" autocomplete="new-password" placeholder="Type the password again" required />
           </label>` : ''}
           ${this.messageHtml()}
           <button class="btn btn-primary btn-lg btn-block" type="submit" id="account-submit"${this.busy ? ' disabled' : ''}>${icon(isSignup ? 'check' : 'play')}${this.busy ? 'PLEASE WAIT…' : isSignup ? 'CREATE ACCOUNT' : 'LOG IN'}</button>
@@ -223,6 +229,18 @@ export class AccountPage {
     }
   }
 
+  /** Show the wait time on the login button after repeated wrong passwords. */
+  private updateLoginLock(): void {
+    if (this.mode !== 'login' || this.busy) return;
+    const submit = this.page?.querySelector<HTMLButtonElement>('#account-submit');
+    const email = this.page?.querySelector<HTMLInputElement>('#acc-identifier')?.value ?? '';
+    const pending = this.state().verification;
+    if (!submit || pending) return;
+    const wait = loginLockSeconds(email);
+    submit.disabled = wait > 0;
+    submit.innerHTML = wait > 0 ? `${icon('lock')}WAIT ${wait}s` : `${icon('play')}LOG IN`;
+  }
+
   private setMessage(text: string, kind: 'error' | 'ok'): void {
     this.message = text;
     this.messageKind = kind;
@@ -305,8 +323,9 @@ export class AccountPage {
         this.render();
         return;
       }
-      if (password.length < 6) {
-        this.setMessage('Password must have at least 6 characters.', 'error');
+      const issue = passwordIssue(password);
+      if (issue) {
+        this.setMessage(issue, 'error');
         this.render();
         return;
       }
