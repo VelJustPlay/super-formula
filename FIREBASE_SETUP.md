@@ -3,14 +3,14 @@
 This guide sets up the online part of the game with **Firebase**:
 
 - Accounts with **username, email and password**.
-- **Email verification** before the first login. The game gives the link a **10-minute** window.
+- **Email verification** before the first login. The game shows a **10-minute** countdown after it sends the link.
 - **Track Time leaderboard** (best lap per player, per circuit). It is used only in Track Time.
 - **Online races** in private rooms. Every player drives a 3-lap or 5-lap race on the same circuit and sees the other players' usernames.
 
 The game works without Firebase. The online buttons show **“Not available right now”** until the values below are in the build.
 
 > **Two things to know about Firebase.**
-> 1. **Email link time.** Firebase’s own verification link lasts **1 hour** by default, and Firebase has **no setting** to make it 10 minutes. The game enforces your **10-minute window** itself: it saves the send time in the database, blocks login after 10 minutes, and asks the player to send a new link. If the player clicks the link after 10 minutes, the game still refuses the login until a new link is sent.
+> 1. **Email link time.** Firebase’s own verification link lasts **1 hour** by default, and Firebase has **no setting** to change it. The game shows a **10-minute countdown** on the “Check your email” screen, saved in the database (`verifications/<uid>`). The email link opens the game directly, so the game verifies the email with Firebase and logs the player in. A verified email can always log in, even after the countdown ends; if the link is dead, ask for a new one. Make sure the game address (for example `veljustplay.github.io` and `super-formula-o421x6-preview.freebuff.site`) is in Firebase **Authentication → Settings → Authorized domains**.
 > 2. **Login name.** Login uses your **email address** and password. Your **username** is still required at sign-up and is what other players see in races and on the leaderboard. Firebase cannot safely look up an email from a username without a paid server function, so the game does not offer username login.
 
 ---
@@ -123,7 +123,7 @@ Use two browsers, or one normal window and one private window, with two differen
 1. **Sign up:** Menu → **Log in** → **Create account**. Enter a username, email and password. You should see “We sent a verification link… Open it within 10 minutes.”
 2. **Check the countdown:** The screen shows a 10:00 countdown.
 3. **Verify:** Open the email and click the link. Firebase shows a page that says your email is verified. Click **Continue** to return to the game. The game should log you in and show your username on the menu button.
-4. **Expired link test:** Wait more than 10 minutes before clicking the link. The game should keep you on the “Check your email” screen, say the link expired, and offer **Send a new link**.
+4. **Link test:** Click the link in the email. The game should open, verify the email, and log you in. If the link is old or already used, the game shows a short message and you can press **Send a new link**.
 5. **Login:** Log out, then log in with your email and password.
 6. **Track Time leaderboard:** Menu → **Track Time**. The leaderboard is on the right. Start driving. Soft tyres are fixed; there is no lap limit, no tyre wear, no rain and no engineer radio. Open the pause menu and press **End run & save lap**. Your best clean lap is posted to the leaderboard. Each circuit has its own board.
 7. **Online race:** Menu → **Online Race**. On account 1 click **Create room**, pick a circuit, and share the 5-letter code. On account 2 click **Join room** and enter the code. When both players are listed, the host clicks **Start race**. Both cars start at the same moment; the other player's username is shown above their car and in the race order panel.
@@ -147,7 +147,7 @@ Use two browsers, or one normal window and one private window, with two differen
 ## What is stored
 
 - **Account:** email and password hash (Firebase Authentication), username (public profile), account id.
-- **Verification window:** email and send time in `verifications/<uid>`. The game uses it for the 10-minute rule.
+- **Verification window:** email and send time in `verifications/<uid>`. The game uses it for the 10-minute countdown.
 - **Track Time:** your user id, circuit, fastest lap time, chosen driver, assists setting and date. Your username is shown on the public board.
 - **Online races:** usernames, chosen drivers, live car positions, race start time and finish results are stored under `rooms/<CODE>` while you are in a room. The room is removed when the last player leaves. A room can stay in the database if every player disconnects without leaving; delete `rooms/<CODE>` in the Firebase console if that happens. Race results are not added to the Track Time leaderboard.
 - **On your device:** settings, best laps and championship progress stay in your browser's local storage under `superformula.save.v1`. The verification countdown uses `superformula.verify.v1`. Firebase keeps the login session in local storage.

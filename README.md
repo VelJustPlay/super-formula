@@ -13,7 +13,7 @@ Super Formula is a top-down 2D racing game for PC, phone and tablet. You sit abo
   - **Grand Prix Weekend** – live Q1 → Q2 → Q3 qualifying (16 → 10 → pole shootout), then the race from your grid slot.
 - **Track Time:** solo **free driving** on any circuit with no lap limit. Soft tyres only, with no tyre wear, no rain and no engineer radio. A clean lap is a lap without a track-limits cut; two cuts delete that lap. Open the pause menu and press **End run & save lap** to post your fastest clean lap to the circuit **leaderboard**, which is shown only in Track Time.
 - **Online races:** create or join a private room with a 5-letter code, pick a circuit and race 3 or 5 laps against friends. Other players appear as semi-transparent cars with their **username** above the car, in the race order panel and on the results screen.
-- **Accounts (optional, Firebase):** sign up with a **username, email and password**. You must verify your email before the first login; the game gives the link a **10-minute** window. Log in with your email and password. Your username is shown to other players. Playing without an account stays possible.
+- **Accounts (optional, Firebase):** sign up with a **username, email and password**. You must verify your email before the first login; the game shows a **10-minute** countdown after it sends the link. Log in with your email and password. Your username is shown to other players. Playing without an account stays possible.
 - **Full season mode:** 24 rounds, driver and team standings, sprint weekends, and a season finale.
 - **Pit wall with Maya, your race mechanic:**
   - Live radio messages in the pit wall panel and with voice (browser speech) on every screen.
@@ -90,7 +90,7 @@ To turn on the online features, follow the full step-by-step guide in [FIREBASE_
 
 The Firebase values are read at **build time**. After you add them, run `npm run build` and publish again. Do not paste the values in chat or commit `.env`. The database rules are in [`firebase/database.rules.json`](firebase/database.rules.json).
 
-The Track Time leaderboard stores only each player's fastest clean lap per circuit. Online race results are not added to it. Firebase's own email verification link lasts 1 hour and has no expiry setting, so the game enforces the 10-minute window and refuses a late login.
+The Track Time leaderboard stores only each player's fastest clean lap per circuit. Online race results are not added to it. The email verification link opens the game directly, and the game verifies the email with Firebase. The “Check your email” screen shows a 10-minute countdown. A verified email can always log in.
 
 Saved data (settings, voice, driver pace, driving assists, personal best laps, championship) stays in your browser under the local storage key `superformula.save.v1`. Use **Settings → Reset saved data** to clear it. A pending email-verification timer uses `superformula.verify.v1`, and Firebase keeps the login session in local storage. No cookies or analytics are used.
 

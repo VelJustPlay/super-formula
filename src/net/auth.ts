@@ -1,4 +1,5 @@
 import {
+  applyActionCode,
   createUserWithEmailAndPassword,
   deleteUser,
   onAuthStateChanged,
@@ -15,10 +16,10 @@ import { firebaseAuth, firebaseDb, firebaseReady, firebaseInitError, siteRedirec
 import { clearLoginFailures, loginLockSeconds, passwordIssue, recordLoginFailure, resendWaitSeconds } from './security';
 
 /**
- * The game lets a player log in only inside a 10-minute window after the latest
+ * The "check your email" screen shows a 10-minute countdown after the latest
  * verification email. Firebase's own email link has a fixed 1-hour lifetime and
- * no setting to shorten it, so the window is checked in the app and saved in the
- * database (`verifications/<uid>/sentAt`).
+ * no setting to shorten it, so the countdown is kept in the app and saved in the
+ * database (`verifications/<uid>/sentAt`). A verified email can always log in.
  */
 export const VERIFY_MINUTES = 10;
 const VERIFY_WINDOW_MS = VERIFY_MINUTES * 60 * 1000;
@@ -125,6 +126,9 @@ function friendlyError(error: unknown): string {
   if (text.includes('auth/missing-continue-uri') || text.includes('auth/invalid-continue-uri')) {
     return 'Firebase needs a valid game address. Check the Authorized domains in Firebase Authentication.';
   }
+  if (text.includes('auth/expired-action-code') || text.includes('auth/invalid-action-code')) {
+    return 'This verification link is no longer valid. Send a new link or log in if your email is already verified.';
+  }
   if (text.includes('permission_denied') || text.includes('permission denied')) {
     return 'Firebase Database refused this action. Check that firebase/database.rules.json is published in Firebase.';
   }
@@ -135,7 +139,9 @@ function friendlyError(error: unknown): string {
 }
 
 function actionCodeSettings(): ActionCodeSettings {
-  return { url: siteRedirectUrl(), handleCodeInApp: false };
+  // The email link goes straight to the game with the action code, so the game
+  // can verify the email itself and log the player in at once.
+  return { url: siteRedirectUrl(), handleCodeInApp: true };
 }
 
 export class AuthManager {
@@ -173,6 +179,8 @@ export class AuthManager {
       return;
     }
     const auth = firebaseAuth;
+    // A verification link opens the game with mode=verifyEmail and an oobCode.
+    void this.handleEmailAction();
     onAuthStateChanged(auth, (user) => {
       this.fbUser = user;
       if (this.signingUp) return;
@@ -186,6 +194,52 @@ export class AuthManager {
     };
     window.addEventListener('focus', recheck);
     document.addEventListener('visibilitychange', recheck);
+  }
+
+  /**
+   * Apply an email verification link that lands on the game page
+   * (`?mode=verifyEmail&oobCode=...`). When it works, the player is logged in
+   * at once. When the link is bad, the player gets a short message.
+   */
+  private async handleEmailAction(): Promise<void> {
+    if (!firebaseAuth || !firebaseDb) return;
+    const params = new URLSearchParams(window.location.search);
+    const mode = params.get('mode');
+    const code = params.get('oobCode');
+    if (mode !== 'verifyEmail' || !code) return;
+    for (const key of ['mode', 'oobCode', 'apiKey', 'lang', 'tenantId']) params.delete(key);
+    const query = params.toString();
+    try {
+      window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
+    } catch {
+      // The URL stays as it is; the code is only used once below.
+    }
+    try {
+      await applyActionCode(firebaseAuth, code);
+    } catch (error) {
+      this.state.redirectError = friendlyError(error);
+      this.emit();
+      return;
+    }
+    const user = firebaseAuth.currentUser ?? this.fbUser;
+    if (!user) {
+      this.state.redirectError = 'Your email is verified. Log in now.';
+      this.emit();
+      return;
+    }
+    try {
+      await reload(user);
+      await user.getIdToken(true);
+    } catch {
+      // The state check below reads the current user again.
+    }
+    // A fresh verification starts a new 10-minute countdown for the login screen.
+    try {
+      await this.writeVerification(user.uid, user.email ?? '', Date.now());
+    } catch {
+      // Only a helper for the countdown; login does not depend on it.
+    }
+    await this.evaluateVerification(user);
   }
 
   private async readVerification(uid: string): Promise<PendingVerification | null> {
@@ -219,11 +273,11 @@ export class AuthManager {
   }
 
   /**
-   * Check a Firebase user against the 10-minute verification window.
+   * Check a Firebase user against email verification.
    * A verified email logs in (and loads the profile). Anything else stays on the
    * "check your email" screen, and the game login is never set.
    */
-  private async evaluateVerification(user: User): Promise<'verified' | 'pending' | 'expired'> {
+  private async evaluateVerification(user: User): Promise<'verified' | 'pending'> {
     if (!firebaseAuth || !firebaseDb) return 'pending';
     try {
       await reload(user);
@@ -237,22 +291,20 @@ export class AuthManager {
     const record = await this.readVerification(fresh.uid);
 
     if (fresh.emailVerified) {
-      // A link clicked after the 10-minute window does not log the player in.
-      if (record && Date.now() - record.sentAt > VERIFY_WINDOW_MS) {
-        const pending: PendingVerification = { email, sentAt: record.sentAt };
-        this.state.user = null;
-        this.state.verification = pending;
-        this.state.loading = false;
-        storePending(pending);
-        this.emit();
-        return 'expired';
-      }
       // Refresh the login token so the database rules see email_verified = true.
-      // Without this, the old token (sent at sign-up) can say false for up to an hour.
+      // Without this, the old token (sent at sign-up) can say false for an hour.
       try {
         await fresh.getIdToken(true);
       } catch {
         // Offline: the online screens show a connection error.
+      }
+      // Keep the countdown record current; a verified email is never blocked.
+      if (!record || Date.now() - record.sentAt > VERIFY_WINDOW_MS) {
+        try {
+          await this.writeVerification(fresh.uid, email, Date.now());
+        } catch {
+          // Not needed for login.
+        }
       }
       await this.applyLoggedIn(fresh);
       return 'verified';
@@ -429,10 +481,7 @@ export class AuthManager {
       this.fbUser = cred.user;
       const result = await this.evaluateVerification(cred.user);
       if (result === 'verified') return { ok: true, message: 'Logged in.' };
-      if (result === 'expired') {
-        return { ok: false, pending: true, message: 'Your verification link expired. Links last 10 minutes. Press SEND A NEW LINK to get a new one.' };
-      }
-      return { ok: false, pending: true, message: 'Verify your email first. Open the link in your inbox (it expires after 10 minutes), or send a new link.' };
+      return { ok: false, pending: true, message: 'Verify your email first. Open the link in your inbox, or press SEND A NEW LINK.' };
     } catch (error) {
       if (isWrongCredential(error)) {
         const lock = recordLoginFailure(email);
@@ -459,8 +508,8 @@ export class AuthManager {
     const email = user.email ?? '';
     const now = Date.now();
     if (user.emailVerified) {
-      // Recovery when the player clicked the link after the 10-minute window:
-      // no new email is needed, start a fresh 10-minute login window.
+      // Recovery when the link is already verified but the login screen stayed
+      // open: no new email is needed, start a fresh 10-minute countdown.
       try {
         await user.getIdToken(true);
       } catch {
@@ -504,9 +553,6 @@ export class AuthManager {
       const result = await this.evaluateVerification(user);
       if (result === 'verified') return { ok: true, message: 'Email verified.' };
       if (silent) return { ok: false, message: '' };
-      if (result === 'expired') {
-        return { ok: false, message: 'Your verification link expired. Links last 10 minutes. Press SEND A NEW LINK to get a new one.' };
-      }
       return { ok: false, message: 'Email is not verified yet. Open the link in your inbox first.' };
     } finally {
       this.rechecking = false;

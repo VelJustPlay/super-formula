@@ -110,7 +110,7 @@ export class AccountPage {
         </div>
         <h2>${isSignup ? 'MAKE YOUR ACCOUNT' : 'WELCOME BACK'}</h2>
         <p class="account-copy">${isSignup
-          ? `Use a username, an email address and a password with at least ${PASSWORD_MIN} characters, including a letter and a number. We send a verification link to your email. The link expires after 10 minutes.`
+          ? `Use a username, an email address and a password with at least ${PASSWORD_MIN} characters, including a letter and a number. We send a verification link to your email. Open the link to finish sign-up.`
           : 'Log in with your email address and your password.'}</p>
         <form id="account-form" class="account-form" autocomplete="on" novalidate>
           ${isSignup ? `
@@ -198,7 +198,7 @@ export class AccountPage {
             <ul class="account-perks">
               <li>${icon('grid')}<span><b>Online races.</b> Join a room with a code and race other players on the same circuit.</span></li>
               <li>${icon('trophy')}<span><b>Track Time leaderboard.</b> Post your best lap for every circuit.</span></li>
-              <li>${icon('lock')}<span><b>Email check.</b> New accounts must verify their email within 10 minutes before the first login.</span></li>
+              <li>${icon('lock')}<span><b>Email check.</b> New accounts must verify their email before the first login. The link is valid for 10 minutes.</span></li>
             </ul>
           </div>
           <div class="account-main">${body}</div>
@@ -217,7 +217,7 @@ export class AccountPage {
     countdown.textContent = formatCountdown(left);
     box.classList.toggle('is-expired', left <= 0);
     if (note) note.textContent = left <= 0
-      ? 'This link has expired. Send a new link to get a new 10-minute window.'
+      ? 'The 10 minutes are up. Send a new link if the old one does not work.'
       : `The link works once, within ${VERIFY_MINUTES} minutes of sending.`;
     if (resend) {
       const cooldown = Math.max(0, 60 - Math.floor((Date.now() - pending.sentAt) / 1000));
