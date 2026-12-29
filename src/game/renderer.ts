@@ -972,24 +972,6 @@ export class Renderer {
     }
     ctx.globalAlpha = 1;
 
-    // Pit lane.
-    ctx.strokeStyle = '#1b1e23';
-    ctx.lineWidth = 8.5;
-    ctx.stroke(this.lastGear.pit);
-    ctx.strokeStyle = wet ? '#383d45' : '#454a53';
-    ctx.lineWidth = 7.2;
-    ctx.stroke(this.lastGear.pit);
-    ctx.strokeStyle = 'rgba(244,246,249,0.82)';
-    ctx.lineWidth = 0.2;
-    ctx.stroke(this.lastGear.pitEdgeL);
-    ctx.stroke(this.lastGear.pitEdgeR);
-    // Pit lane speed limit text line (dashed centre).
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-    ctx.lineWidth = 0.16;
-    ctx.setLineDash([2.6, 3]);
-    ctx.stroke(this.lastGear.pit);
-    ctx.setLineDash([]);
-
     // Asphalt.
     ctx.strokeStyle = wet ? pal.asphaltWet : pal.asphalt;
     ctx.lineWidth = 2 * T.halfWidth;
@@ -1005,6 +987,26 @@ export class Renderer {
     ctx.lineWidth = 1.3;
     ctx.stroke(makePath(T.edgeLeft));
     ctx.stroke(makePath(T.edgeRight));
+
+    // Pit lane. Drawn after the track so it is never hidden by the run-off or the barrier.
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#15181d';
+    ctx.lineWidth = 7.6;
+    ctx.stroke(this.lastGear.pit);
+    ctx.strokeStyle = wet ? '#383d45' : '#4b515b';
+    ctx.lineWidth = 6.8;
+    ctx.stroke(this.lastGear.pit);
+    ctx.strokeStyle = 'rgba(244,246,249,0.78)';
+    ctx.lineWidth = 0.22;
+    ctx.stroke(this.lastGear.pitEdgeL);
+    ctx.stroke(this.lastGear.pitEdgeR);
+    // Dashed centre line of the pit lane.
+    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+    ctx.lineWidth = 0.16;
+    ctx.setLineDash([2.6, 3]);
+    ctx.stroke(this.lastGear.pit);
+    ctx.setLineDash([]);
+    ctx.lineCap = 'butt';
 
     // Kerbs.
     const camR = this.viewRadius();
@@ -1138,7 +1140,7 @@ export class Renderer {
       ctx.translate(label.x, label.y);
       ctx.rotate(label.angle + Math.PI / 2);
       ctx.fillStyle = 'rgba(255,222,110,0.86)';
-      ctx.font = '700 2.1px "Barlow Condensed", sans-serif';
+      ctx.font = '700 2px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(`S${idx + 1}`, 0, 0.7);
       ctx.restore();
@@ -1190,56 +1192,37 @@ export class Renderer {
   private drawGantry(): void {
     const ctx = this.ctx;
     const T = this.track;
+    const eng = this.eng;
     const pc = T.posAt(0.8, 0);
     if (Math.hypot(pc.x - this.cam.x, pc.y - this.cam.y) > this.viewRadius() + 26) return;
-    const half = T.halfWidth + 1.45;
-    for (const side of [-1, 1] as const) {
-      const p = T.posAt(0.8, side * half);
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(pc.angle);
-      ctx.fillStyle = 'rgba(0,0,0,0.35)';
-      ctx.fillRect(-0.9, -0.65, 2.1, 1.5);
-      ctx.fillStyle = '#d6dde6';
-      ctx.fillRect(-0.9, -0.65, 1.8, 1.3);
-      ctx.fillStyle = '#8f99a6';
-      ctx.fillRect(-0.55, -0.35, 1.1, 0.7);
-      ctx.restore();
-    }
+    const half = T.halfWidth + 1.3;
     ctx.save();
     ctx.translate(pc.x, pc.y);
     ctx.rotate(pc.angle);
-    // Soft shadow of the bridge.
-    ctx.fillStyle = 'rgba(0,0,0,0.14)';
-    ctx.fillRect(-0.8, -half, 2.2, half * 2);
-    // Truss rails with diagonal bracing.
-    ctx.strokeStyle = '#e9eff6';
-    ctx.lineWidth = 0.28;
-    ctx.strokeRect(-0.85, -half, 1.7, half * 2);
-    ctx.strokeStyle = 'rgba(233,239,246,0.8)';
-    ctx.lineWidth = 0.18;
-    ctx.beginPath();
-    for (let y = -half + 1.5; y < half - 0.4; y += 3) {
-      ctx.moveTo(-0.85, y);
-      ctx.lineTo(0.85, y + 1.5);
-      ctx.moveTo(0.85, y);
-      ctx.lineTo(-0.85, y + 1.5);
+    // Two posts at the track edge.
+    for (const side of [-1, 1] as const) {
+      ctx.fillStyle = '#c9d1db';
+      ctx.fillRect(-0.5, side * half - 0.55, 1.0, 1.1);
+      ctx.fillStyle = '#3a414b';
+      ctx.fillRect(-0.28, side * half - 0.28, 0.56, 0.56);
     }
-    ctx.stroke();
-    // Start-light pod hanging over the middle of the track.
-    ctx.fillStyle = '#0f1319';
-    ctx.beginPath();
-    ctx.roundRect(-0.62, -3.1, 1.24, 6.2, 0.4);
-    ctx.fill();
+    // Light beam across the track.
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    ctx.fillRect(-0.62, -half, 1.24, half * 2);
+    ctx.fillStyle = '#1b2129';
+    ctx.fillRect(-0.42, -half, 0.84, half * 2);
+    // Five start lights. They show the same sequence as the start lights panel.
+    const lightsOn = eng.phase === 'lights' ? eng.lightsOn : 0;
+    const lightsOut = eng.phase === 'racing' && eng.raceTime < 2.2;
     for (let k = 0; k < 5; k++) {
-      const ly = -2.4 + k * 1.2;
-      ctx.fillStyle = 'rgba(255,60,70,0.28)';
+      const ly = -half + 1.7 + k * ((half * 2 - 3.4) / 4);
+      ctx.fillStyle = '#0a0d11';
       ctx.beginPath();
-      ctx.arc(0, ly, 0.42, 0, Math.PI * 2);
+      ctx.arc(0, ly, 0.86, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#ff3542';
+      ctx.fillStyle = lightsOut ? '#2ee6a6' : k < lightsOn ? '#ff2d3a' : '#3a1a1e';
       ctx.beginPath();
-      ctx.arc(0, ly, 0.26, 0, Math.PI * 2);
+      ctx.arc(0, ly, 0.58, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();

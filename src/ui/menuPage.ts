@@ -37,7 +37,7 @@ export function menuMarkup(save: SaveData): string {
         <div class="menu-cta">
           <button class="btn btn-primary btn-hero" id="btn-race" type="button">
             ${icon('play')}
-            <span><b>RACE</b><small>Pick a circuit, a driver and a difficulty</small></span>
+            <span><b>Race</b><small>Pick a circuit, a driver and your pace</small></span>
           </button>
           <button class="btn btn-secondary btn-hero" id="btn-season" type="button">
             ${icon('trophy')}

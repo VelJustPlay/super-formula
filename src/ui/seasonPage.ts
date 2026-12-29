@@ -128,7 +128,7 @@ export class SeasonPage {
             </label>
           </div>
           <button class="btn btn-primary btn-lg btn-block" type="button" id="season-create-btn">${icon('flag')}START 2026 SEASON</button>
-          <p class="season-config-note">${icon('info')}You can change format, distance, weather and difficulty in each round's setup. Difficulty can be raised at any time.</p>
+          <p class="season-config-note">${icon('info')}You can change format, distance, weather, driver pace and driving assists in each round's setup.</p>
         </div>
       </div>`;
   }

@@ -1,6 +1,6 @@
 import type { Compound } from '../game/tyres';
 import type { Strictness } from '../game/rules';
-import type { Difficulty } from '../core/storage';
+import type { Assists, Pace } from '../core/storage';
 import type { TrackDef } from '../data/tracks';
 
 export type DistanceKey = 'blitz' | 'short' | 'quarter' | 'half' | 'full';
@@ -14,7 +14,8 @@ export interface SetupState {
   distanceKey: DistanceKey;
   weather: 'dry' | 'wet';
   strictness: Strictness;
-  difficulty: Difficulty;
+  pace: Pace;
+  assists: Assists;
   startTyre: Compound;
 }
 
@@ -27,11 +28,19 @@ export interface DistanceOption {
   sprint: boolean;
 }
 
-export const DIFFICULTY_META: { id: Difficulty; label: string; sub: string; desc: string }[] = [
-  { id: 'kids', label: 'Kids', sub: 'Auto drive · slow AI', desc: 'Easiest. The car steers, brakes and accelerates for you, and the AI is slower. Just steer and have fun.' },
-  { id: 'rookie', label: 'Rookie', sub: 'Light driving help', desc: 'Gentle steering and braking help, with a relaxed AI pace. Good for learning the circuits.' },
-  { id: 'pro', label: 'Pro', sub: 'Real pace · no help', desc: 'No driving aids. Close to real 2026 pace. Clean fights, sharp strategy.' },
-  { id: 'legend', label: 'Legend', sub: 'Maximum attack · no help', desc: 'The fastest AI and no driving aids. Every mistake costs you a place.' },
+/** Section 1: how fast the other drivers (AI) go. */
+export const PACE_META: { id: Pace; label: string; sub: string; desc: string }[] = [
+  { id: 'easy', label: 'Easy', sub: 'Slow rivals', desc: 'The other drivers go at about 86% pace. Good for learning a circuit.' },
+  { id: 'normal', label: 'Normal', sub: 'Fair fight', desc: 'The other drivers go at about 92% pace. You can win with clean laps.' },
+  { id: 'fast', label: 'Fast', sub: 'Quick rivals', desc: 'The other drivers go at about 96% pace. Small mistakes cost places.' },
+  { id: 'expert', label: 'Expert', sub: 'Top pace', desc: 'The other drivers go at 98.5% pace. The hardest challenge.' },
+];
+
+/** Section 2: how much the player's car helps. */
+export const ASSIST_META: { id: Assists; label: string; sub: string; desc: string }[] = [
+  { id: 'full', label: 'Full', sub: 'Car drives itself', desc: 'The car steers, brakes and accelerates for you. Move the wheel to help it.' },
+  { id: 'some', label: 'Some', sub: 'Steering and braking help', desc: 'The car helps with steering and brakes for corners. You control the throttle.' },
+  { id: 'off', label: 'Off', sub: 'No help', desc: 'You control everything. Best for players who want the full challenge.' },
 ];
 
 export function lapsForDistance(track: TrackDef, key: DistanceKey): number {

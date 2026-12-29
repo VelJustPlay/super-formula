@@ -1,6 +1,3 @@
-import '@fontsource/barlow-condensed/700.css';
-import '@fontsource/barlow-condensed/800.css';
-import '@fontsource-variable/inter';
 import './styles.css';
 import { App } from './ui/app';
 

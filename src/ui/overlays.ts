@@ -2,12 +2,12 @@ import type { TrackDef } from '../data/tracks';
 import { DRIVERS, DRIVER_MAP, TEAM_MAP } from '../data/teams';
 import { TYRES, type Compound } from '../game/tyres';
 import { RULES } from '../game/rules';
-import type { Difficulty, Settings, ChampionshipState } from '../core/storage';
+import type { Pace, Assists, Settings, ChampionshipState } from '../core/storage';
 import type { QualiRow, SessionResult } from '../game/types';
 import { computeDriverStandings } from '../game/championship';
 import { formatLapTime, escapeHtml, formatClock, flagBadge } from '../core/format';
 import { icon, type IconName } from './icons';
-import { DIFFICULTY_META, TYRE_OPTIONS as TYRE_PICKER } from './setupModel';
+import { PACE_META, ASSIST_META, TYRE_OPTIONS as TYRE_PICKER } from './setupModel';
 
 export interface PreRaceArgs {
   track: TrackDef;
@@ -21,7 +21,8 @@ export interface PreRaceArgs {
   mandatoryPit: boolean;
   startTyre: Compound;
   strictness: keyof typeof RULES;
-  difficulty: Difficulty;
+  pace: Pace;
+  assists: Assists;
   context: 'standalone' | 'championship';
   gridSource: 'simulated qualifying' | 'live qualifying';
 }
@@ -31,6 +32,8 @@ export function preRaceMarkup(a: PreRaceArgs): string {
   const driver = DRIVER_MAP[a.playerDriverId] ?? DRIVERS[0];
   const team = TEAM_MAP[driver.teamId];
   const rules = RULES[a.strictness];
+  const pace = PACE_META.find((d) => d.id === a.pace)?.label ?? '';
+  const assists = ASSIST_META.find((d) => d.id === a.assists)?.label ?? '';
   const pairs: string[] = [];
   for (let i = 0; i < a.grid.length; i += 2) {
     const cell = (idx: number): string => {
@@ -46,7 +49,7 @@ export function preRaceMarkup(a: PreRaceArgs): string {
           <span class="gs-pos">${idx + 1}</span>
           <i class="gs-bar"></i>
           <span class="gs-code">${d.code}</span>
-          <span class="gs-name">${escapeHtml(d.lastName)}${isPlayer ? '<em>YOU</em>' : ''}</span>
+          <span class="gs-name">${escapeHtml(d.lastName)}${isPlayer ? '<em>you</em>' : ''}</span>
           <span class="gs-meta">${escapeHtml(t.code)}</span>
           <span class="gs-time">${time != null ? formatLapTime(time) : ''}</span>
         </div>`;
@@ -56,58 +59,55 @@ export function preRaceMarkup(a: PreRaceArgs): string {
   const tyreBtns = TYRE_PICKER[a.weather].map((o) => {
     const info = TYRES[o.id];
     const sel = o.id === a.startTyre;
-    return `<button class="tyre-pick${sel ? ' is-selected' : ''}" type="button" data-action="pick-start-tyre" data-tyre="${o.id}" aria-pressed="${sel}" title="${info.name} — ${o.tag}">
+    return `<button class="tyre-pick${sel ? ' is-selected' : ''}" type="button" data-action="pick-start-tyre" data-tyre="${o.id}" aria-pressed="${sel}" title="${info.name}">
       <b style="color:${info.color};border-color:${info.color}">${o.id}</b><span>${o.name}</span>
     </button>`;
   }).join('');
-  const rulesNote = a.mandatoryPit
-    ? 'Two-compound rule: you must use two different dry compounds. Request a pit stop with <kbd>P</kbd> before entering the pit lane.'
-    : a.sprint
-      ? 'Sprint rules: no mandatory pit stop and reduced points for the top eight.'
-      : a.weather === 'wet'
-        ? 'Wet race: no two-compound rule. Visibility is low and grip is limited — smooth inputs win.'
-        : 'No mandatory pit stop in this sprint-length race, but tyres still wear.';
+  const pitNote = a.mandatoryPit
+    ? `You must use two dry tyre compounds. Press <kbd>P</kbd> before the pit lane to come in.`
+    : a.weather === 'wet'
+      ? 'Wet race. No pit stop needed.'
+      : 'No pit stop needed in this race, but tyres still wear.';
   return `
     <div class="overlay-card grid-overlay" role="dialog" aria-modal="true" aria-label="Starting grid">
       <header class="overlay-head">
         <div>
-          <span class="eyebrow">ROUND ${String(a.track.round).padStart(2, '0')} · ${escapeHtml(a.track.date)} 2026 · ${escapeHtml(a.sessionLabel)}</span>
+          <span class="eyebrow">Round ${a.track.round} · ${escapeHtml(a.sessionLabel)}</span>
           <h2>${flagBadge(a.track.flag)} ${escapeHtml(a.track.gpName)}</h2>
-          <p>${escapeHtml(a.track.circuitName)} · Starting grid set by ${a.gridSource}</p>
+          <p>${escapeHtml(a.track.circuitName)}</p>
         </div>
         <span class="overlay-round-badge">${escapeHtml(a.track.countryCode)}<small>R${String(a.track.round).padStart(2, '0')}</small></span>
       </header>
       <div class="grid-overlay-body">
         <section class="grid-list" aria-label="Starting grid">
-          <div class="grid-list-head"><h3>STARTING GRID</h3><span>${a.laps} LAPS · ${a.weather === 'wet' ? 'WET' : 'DRY'} · ${rules.label.toUpperCase()} FIA</span></div>
+          <div class="grid-list-head"><h3>Starting grid</h3><span>${a.laps} laps · ${a.weather === 'wet' ? 'wet' : 'dry'} · pace ${pace.toLowerCase()} · assists ${assists.toLowerCase()}</span></div>
           <div class="grid-rows">${pairs.join('')}</div>
         </section>
         <aside class="pre-race-side">
           <div class="your-seat-card" style="--team:${team.color};--team2:${team.color2}">
             <canvas class="car-preview-canvas" id="grid-car-preview" data-preview-driver="${driver.id}" aria-label="${escapeHtml(driver.name)}'s car"></canvas>
             <div class="your-seat-info">
-              <span class="eyebrow">YOUR SEAT</span>
+              <span class="eyebrow">Your car</span>
               <b>${flagBadge(driver.flag)} ${escapeHtml(driver.name)}</b>
               <span>${escapeHtml(team.shortName)} · #${driver.number}</span>
             </div>
-            <div class="your-grid-pos"><span>GRID</span><b>P${playerIdx + 1}</b></div>
+            <div class="your-grid-pos"><span>Grid</span><b>P${playerIdx + 1}</b></div>
           </div>
           <div class="pre-race-block">
-            <div class="option-label">STARTING TYRE</div>
+            <div class="option-label">Starting tyre</div>
             <div class="tyre-picks" id="start-tyre-picks">${tyreBtns}</div>
           </div>
           <div class="pre-race-block race-brief">
-            <div class="option-label">RACE BRIEFING</div>
+            <div class="option-label">Good to know</div>
             <ul class="brief-list">
-              <li>${icon('flag')}<span><b>Starting lights:</b> wait for all five red lights to go out. Move before lights out and the FIA rulebook applies: a +${rules.falseStartPenalty}s jump start penalty, on every difficulty.</span></li>
-              <li>${icon('bolt')}<span><b>Overtake Mode:</b> get within 1.0 s of the car ahead at the detection line, then hold <kbd>E</kbd> in the zone. Straight Mode is automatic.</span></li>
-              <li>${icon('tire')}<span>${rulesNote}</span></li>
-              <li>${icon('steer')}<span><b>PC / laptop:</b> <kbd>W</kbd> throttle · <kbd>S</kbd> brake · <kbd>A</kbd><kbd>D</kbd> steer · <kbd>E</kbd> overtake · <kbd>P</kbd> pit. <b>Phone / tablet:</b> on-screen joystick, GAS and BRAKE.</span></li>
+              <li>${icon('flag')}<span>Wait for the five red lights to go out. A jump start gives a +${rules.falseStartPenalty}s penalty.</span></li>
+              <li>${icon('tire')}<span>${pitNote}</span></li>
+              <li>${icon('steer')}<span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to drive, <kbd>E</kbd> overtake, <kbd>P</kbd> pit. On a phone, use the joystick, GAS and BRAKE.</span></li>
             </ul>
           </div>
           <div class="overlay-actions">
-            <button class="btn btn-primary btn-lg btn-block" type="button" data-action="start-race">${icon('play')}START RACE</button>
-            <button class="btn btn-ghost btn-block" type="button" data-action="back-to-setup">BACK TO SETUP</button>
+            <button class="btn btn-primary btn-lg btn-block" type="button" data-action="start-race">${icon('play')}Start race</button>
+            <button class="btn btn-ghost btn-block" type="button" data-action="back-to-setup">Back to setup</button>
           </div>
         </aside>
       </div>
@@ -130,43 +130,41 @@ export function qualiIntroMarkup(a: QualiIntroArgs): string {
   const team = TEAM_MAP[driver.teamId];
   const rules = RULES[a.strictness];
   const qn = a.segment + 1;
-  const advance = a.cutLine == null ? 'POLE SHOOTOUT' : `TOP ${a.cutLine} ADVANCE`;
+  const advance = a.cutLine == null ? 'Pole position' : `Top ${a.cutLine} go through`;
   return `
     <div class="overlay-card intro-overlay quali-intro" role="dialog" aria-modal="true" aria-label="Qualifying Q${qn}">
-      <div class="intro-flag-strip" aria-hidden="true"><i></i><i></i><i></i></div>
       <header class="overlay-head">
         <div>
-          <span class="eyebrow">ROUND ${String(a.track.round).padStart(2, '0')} · QUALIFYING · Q${qn}</span>
+          <span class="eyebrow">Round ${a.track.round} · Qualifying</span>
           <h2>${flagBadge(a.track.flag)} ${escapeHtml(a.track.gpName)}</h2>
-          <p>${escapeHtml(a.track.circuitName)} · Q${qn} shootout</p>
+          <p>${escapeHtml(a.track.circuitName)} · Q${qn}</p>
         </div>
         <span class="overlay-round-badge">Q${qn}<small>${formatClock(a.duration)}</small></span>
       </header>
       <div class="intro-stats">
-        <div><span>CARS ON TRACK</span><b>${a.cars}</b></div>
-        <div><span>SESSION TIME</span><b>${formatClock(a.duration)}</b></div>
-        <div><span>OBJECTIVE</span><b>${advance}</b></div>
-        <div><span>TRACK GRIP</span><b>${a.weather === 'wet' ? 'WET · LOW' : 'DRY · HIGH'}</b></div>
+        <div><span>Cars</span><b>${a.cars}</b></div>
+        <div><span>Time</span><b>${formatClock(a.duration)}</b></div>
+        <div><span>Goal</span><b>${advance}</b></div>
+        <div><span>Track</span><b>${a.weather === 'wet' ? 'Wet' : 'Dry'}</b></div>
       </div>
       <div class="intro-body">
         <div class="intro-brief">
-          <h3>HOW Q${qn} WORKS</h3>
+          <h3>How it works</h3>
           <ul class="brief-list">
-            <li>${icon('clock')}<span>Set your fastest single lap before the clock reaches zero. Your fastest valid lap decides your position.</span></li>
-            <li>${icon('warning')}<span>Track limits are live: put all four wheels beyond the white line${rules.qualiCuts > 1 ? ' twice' : ''} in a lap and that lap is deleted.</span></li>
-            <li>${icon('bolt')}<span>In qualifying, Overtake Mode is enabled all around the lap. Hold <kbd>E</kbd> (or OVERTAKE on touch) on the straights to use the electrical boost.</span></li>
-            <li>${icon('grid')}<span>You join the session on the start line. Rivals are ghost cars running simulated laps, and their times appear live on the timing tower.</span></li>
+            <li>${icon('clock')}<span>Set your fastest lap before the time runs out.</span></li>
+            <li>${icon('warning')}<span>Keep all four wheels inside the white line${rules.qualiCuts > 1 ? ' twice' : ''}, or the lap is deleted.</span></li>
+            <li>${icon('bolt')}<span>Hold <kbd>E</kbd> on the straights for Overtake Mode. It works anywhere in qualifying.</span></li>
           </ul>
         </div>
         <div class="intro-driver-card" style="--team:${team.color};--team2:${team.color2}">
-          <span class="eyebrow">YOUR CAR</span>
+          <span class="eyebrow">Your car</span>
           <div class="intro-driver-row"><span class="intro-helmet" style="background:${driver.helmet[0]};border-bottom:5px solid ${driver.helmet[1]};border-right:5px solid ${driver.helmet[2]}"></span><div><b>${flagBadge(driver.flag)} ${escapeHtml(driver.name)}</b><span>${escapeHtml(team.name)} · #${driver.number}</span></div></div>
-          <p>You start on the line when the session goes green. Press <kbd>Esc</kbd> to pause or restart the segment.</p>
+          <p>Other drivers run simulated laps. Their times show on the timing tower.</p>
         </div>
       </div>
       <div class="overlay-actions overlay-actions-row">
-        <button class="btn btn-ghost" type="button" data-action="back-to-setup">${icon('chevronLeft')}EXIT</button>
-        <button class="btn btn-primary btn-lg" type="button" data-action="start-quali">${icon('play')}START QUALIFYING Q${qn}</button>
+        <button class="btn btn-ghost" type="button" data-action="back-to-setup">${icon('chevronLeft')}Exit</button>
+        <button class="btn btn-primary btn-lg" type="button" data-action="start-quali">${icon('play')}Start Q${qn}</button>
       </div>
     </div>`;
 }
@@ -276,38 +274,42 @@ export function pauseMarkup(a: PauseArgs): string {
   const info = a.mode === 'quali'
     ? `Q${(a.sessionLabel.match(/Q(\d)/)?.[1] ?? '1')} · ${formatClock(Math.ceil(a.remainingTime))} remaining`
     : `Lap ${a.lap}/${a.lapsTotal} · P${a.position}`;
-  const diff = DIFFICULTY_META.find((d) => d.id === a.settings.difficulty);
   const rules = RULES[a.settings.strictness];
   return `
     <div class="overlay-card pause-overlay" role="dialog" aria-modal="true" aria-label="Paused">
       <header class="overlay-head">
         <div>
-          <span class="eyebrow">PAUSED · ${escapeHtml(a.track.countryCode)} · ${escapeHtml(info)}</span>
+          <span class="eyebrow">Paused · ${escapeHtml(info)}</span>
           <h2>${flagBadge(a.track.flag)} ${escapeHtml(a.track.gpName)}</h2>
-          <p>${escapeHtml(a.sessionLabel)} · ${a.context === 'championship' ? '2026 Championship' : 'Single race'}</p>
+          <p>${escapeHtml(a.sessionLabel)} · ${a.context === 'championship' ? 'Championship' : 'Single race'}</p>
         </div>
-        <span class="overlay-round-badge">${icon('pause')}<small>PAUSED</small></span>
+        <span class="overlay-round-badge">${icon('pause')}<small>Paused</small></span>
       </header>
       <div class="pause-body pause-body-simple">
         <div class="pause-col">
-          <div class="option-label">DIFFICULTY <em>· change it at any time</em></div>
+          <div class="option-label">Driver pace <em>· how fast the other drivers go</em></div>
           <div class="diff-picks">
-            ${DIFFICULTY_META.map((d) => `<button class="diff-pick${a.settings.difficulty === d.id ? ' is-selected' : ''}" type="button" data-action="pause-difficulty" data-value="${d.id}" aria-pressed="${a.settings.difficulty === d.id}"><b>${d.label}</b><small>${escapeHtml(d.sub)}</small></button>`).join('')}
+            ${PACE_META.map((d) => `<button class="diff-pick${a.settings.pace === d.id ? ' is-selected' : ''}" type="button" data-action="pause-pace" data-value="${d.id}" aria-pressed="${a.settings.pace === d.id}"><b>${d.label}</b><small>${escapeHtml(d.sub)}</small></button>`).join('')}
           </div>
-          <p class="diff-explain">${escapeHtml(diff?.desc ?? '')}</p>
+          <p class="diff-explain">${escapeHtml(PACE_META.find((d) => d.id === a.settings.pace)?.desc ?? '')}</p>
+          <div class="option-label" style="margin-top:14px">Driving assists <em>· how much the car helps you</em></div>
+          <div class="diff-picks">
+            ${ASSIST_META.map((d) => `<button class="diff-pick${a.settings.assists === d.id ? ' is-selected' : ''}" type="button" data-action="pause-assists" data-value="${d.id}" aria-pressed="${a.settings.assists === d.id}"><b>${d.label}</b><small>${escapeHtml(d.sub)}</small></button>`).join('')}
+          </div>
+          <p class="diff-explain">${escapeHtml(ASSIST_META.find((d) => d.id === a.settings.assists)?.desc ?? '')}</p>
         </div>
         <div class="pause-col">
-          <div class="option-label">RACE CONTROL</div>
-          <p class="pause-rules-line">${icon('flag')}<span><b>FIA rules:</b> ${rules.label} — ${escapeHtml(rules.tag)}. Locked once the session has started.</span></p>
-          <p class="pause-rules-line">${icon('warning')}<span><b>Jump starts:</b> +${rules.falseStartPenalty}s in this session. Wait for lights out.</span></p>
-          <p class="pause-rules-line">${icon('steer')}<span><b>PC:</b> W A S D to drive, E overtake, P pit, T tyre, C camera. <b>Phone / tablet:</b> joystick to steer, GAS and BRAKE to drive.</span></p>
-          <p class="pause-rules-line">${icon('info')}<span>Sound, voice, camera and racing line are in Settings on the main menu.</span></p>
+          <div class="option-label">Race control</div>
+          <p class="pause-rules-line">${icon('flag')}<span><b>Rules:</b> ${rules.label} — ${escapeHtml(rules.tag)}. Locked for this session.</span></p>
+          <p class="pause-rules-line">${icon('warning')}<span><b>Jump start:</b> +${rules.falseStartPenalty}s. Wait for lights out.</span></p>
+          <p class="pause-rules-line">${icon('steer')}<span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive, <kbd>E</kbd> overtake, <kbd>P</kbd> pit, <kbd>T</kbd> tyre, <kbd>C</kbd> camera. On a phone, use the joystick.</span></p>
+          <p class="pause-rules-line">${icon('info')}<span>Sound, voice and camera are in Settings on the main menu.</span></p>
         </div>
       </div>
       <div class="overlay-actions pause-actions">
-        <button class="btn btn-ghost btn-danger-ghost" type="button" data-action="quit-menu">${icon('home')}QUIT TO MENU</button>
-        <button class="btn btn-ghost" type="button" data-action="restart-session">${icon('restart')}RESTART</button>
-        <button class="btn btn-primary btn-lg" type="button" data-action="resume">${icon('play')}RESUME</button>
+        <button class="btn btn-ghost btn-danger-ghost" type="button" data-action="quit-menu">${icon('home')}Quit to menu</button>
+        <button class="btn btn-ghost" type="button" data-action="restart-session">${icon('restart')}Restart</button>
+        <button class="btn btn-primary btn-lg" type="button" data-action="resume">${icon('play')}Resume</button>
       </div>
     </div>`;
 }
@@ -469,42 +471,47 @@ export function settingsMarkup(settings: Settings, savedBestCount: number, champ
     const r = RULES[id];
     return `<button class="strict-pick${settings.strictness === id ? ' is-selected' : ''}" type="button" data-action="settings-strictness" data-value="${id}" aria-pressed="${settings.strictness === id}"><b>${r.label}</b><small>${escapeHtml(r.tag)}</small></button>`;
   }).join('');
-  const difficulty = DIFFICULTY_META.map((d) => `
-    <button class="diff-pick${settings.difficulty === d.id ? ' is-selected' : ''}" type="button" data-action="settings-difficulty" data-value="${d.id}" aria-pressed="${settings.difficulty === d.id}"><b>${d.label}</b><small>${escapeHtml(d.sub)}</small></button>`).join('');
+  const pace = PACE_META.map((d) => `
+    <button class="diff-pick${settings.pace === d.id ? ' is-selected' : ''}" type="button" data-action="settings-pace" data-value="${d.id}" aria-pressed="${settings.pace === d.id}"><b>${d.label}</b><small>${escapeHtml(d.sub)}</small></button>`).join('');
+  const assists = ASSIST_META.map((d) => `
+    <button class="diff-pick${settings.assists === d.id ? ' is-selected' : ''}" type="button" data-action="settings-assists" data-value="${d.id}" aria-pressed="${settings.assists === d.id}"><b>${d.label}</b><small>${escapeHtml(d.sub)}</small></button>`).join('');
   return `
     <div class="overlay-card settings-overlay" role="dialog" aria-modal="true" aria-label="Settings">
       <header class="overlay-head">
         <div>
-          <span class="eyebrow">SETTINGS · SAVED ON THIS DEVICE</span>
-          <h2>${icon('settings')} SETTINGS</h2>
-          <p>Sound, camera, driving help, rules and difficulty. You can raise difficulty at any time, even in a race.</p>
+          <span class="eyebrow">Saved on this device</span>
+          <h2>${icon('settings')} Settings</h2>
+          <p>Sound, camera, driver pace, driving assists and rules. You can change pace and assists at any time, even in a race.</p>
         </div>
         <button class="overlay-close icon-btn" type="button" data-action="close-settings" aria-label="Close settings">${icon('close')}</button>
       </header>
       <div class="settings-body">
         <div class="settings-col">
-          <div class="option-label">SOUND &amp; HELP</div>
+          <div class="option-label">Sound and help</div>
           ${sw(settings.sound, 'Sound', 'Engine, tyres and race-control beeps', 'settings-sound')}
           ${sw(settings.voice, 'Mechanic voice', 'Maya on the pit wall reads radio messages aloud', 'settings-voice')}
           ${sw(settings.racingLine, 'Racing line aid', 'Show the braking and apex line on the track', 'settings-racing-line')}
           <div class="pause-camera">
             <span class="pause-camera-label"><b>Camera</b><small>Chase follows your car; North keeps the map upright</small></span>
             <div class="seg-control">
-              <button class="${settings.camera === 'chase' ? 'is-selected' : ''}" type="button" data-action="settings-camera" data-value="chase">CHASE</button>
-              <button class="${settings.camera === 'north' ? 'is-selected' : ''}" type="button" data-action="settings-camera" data-value="north">NORTH</button>
+              <button class="${settings.camera === 'chase' ? 'is-selected' : ''}" type="button" data-action="settings-camera" data-value="chase">Chase</button>
+              <button class="${settings.camera === 'north' ? 'is-selected' : ''}" type="button" data-action="settings-camera" data-value="north">North</button>
             </div>
           </div>
         </div>
         <div class="settings-col">
-          <div class="option-label">DEFAULT FIA STRICTNESS</div>
+          <div class="option-label">Default rules</div>
           <div class="strict-picks">${strictness}</div>
           <p class="strict-explain">${escapeHtml(RULES[settings.strictness].summary)}</p>
-          <div class="option-label">DEFAULT AI DIFFICULTY</div>
-          <div class="diff-picks">${difficulty}</div>
-          <p class="diff-explain">${escapeHtml(DIFFICULTY_META.find((d) => d.id === settings.difficulty)?.desc ?? '')}</p>
+          <div class="option-label">DEFAULT DRIVER PACE</div>
+          <div class="diff-picks">${pace}</div>
+          <p class="diff-explain">${escapeHtml(PACE_META.find((d) => d.id === settings.pace)?.desc ?? '')}</p>
+          <div class="option-label">DEFAULT DRIVING ASSISTS</div>
+          <div class="diff-picks">${assists}</div>
+          <p class="diff-explain">${escapeHtml(ASSIST_META.find((d) => d.id === settings.assists)?.desc ?? '')}</p>
         </div>
         <div class="settings-col settings-col-wide">
-          <div class="option-label">CONTROLS</div>
+          <div class="option-label">Controls</div>
           <div class="controls-table settings-controls">
             <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Drive (or arrow keys)</span></div>
             <div><kbd>E</kbd><kbd>Shift</kbd><span>Overtake Mode / ERS boost</span></div>
@@ -514,11 +521,11 @@ export function settingsMarkup(settings: Settings, savedBestCount: number, champ
             <div><kbd>Esc</kbd><span>Pause / resume</span></div>
           </div>
           <p class="settings-touch-line">${icon('steer')}<span><b>Phone &amp; tablet:</b> an on-screen joystick steers. GAS and BRAKE pedals drive. OVERTAKE, PIT and TYRES buttons sit above them. <b>Gamepad:</b> right trigger throttle, left trigger brake, stick steer, A overtake, X tyres, Y pit, LB/RB camera, Start pause.</span></p>
-          <p class="settings-saved-line">${icon('check')}<span>${savedBestCount} personal best lap${savedBestCount === 1 ? '' : 's'} saved${championshipActive ? ' · championship in progress' : ''}. <b>Reset saved data</b> clears best laps and saves, but keeps your settings.</span> <button class="btn btn-ghost btn-sm btn-danger-ghost" type="button" data-action="settings-reset-save">RESET SAVED DATA</button></p>
+          <p class="settings-saved-line">${icon('check')}<span>${savedBestCount} personal best lap${savedBestCount === 1 ? '' : 's'} saved${championshipActive ? ' · championship in progress' : ''}. <b>Reset saved data</b> clears best laps and saves, but keeps your settings.</span> <button class="btn btn-ghost btn-sm btn-danger-ghost" type="button" data-action="settings-reset-save">Reset saved data</button></p>
         </div>
       </div>
       <div class="overlay-actions">
-        <button class="btn btn-primary btn-lg" type="button" data-action="close-settings">${icon('check')}DONE</button>
+        <button class="btn btn-primary btn-lg" type="button" data-action="close-settings">${icon('check')}Done</button>
       </div>
     </div>`;
 }

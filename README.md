@@ -18,21 +18,16 @@ Super Formula is a single-player, top-down 2D racing game for PC, phone and tabl
   - **Realistic pit stops:** about 2.3–3.0 seconds stationary, crew around the car, staged calls ("Box box", "Jack up", "Tyres off", "Stop complete").
 - **Starting lights and the rulebook:**
   - Five red lights. Hold still until lights out.
-  - If you start too early, you get a jump-start penalty under every rule set and on every difficulty: **+5 s** (Relaxed, Standard) or **+10 s** (Strict, Zero tolerance).
+  - If you start too early, you get a jump-start penalty under every rule set: **+5 s** (Relaxed, Standard) or **+10 s** (Strict, Zero tolerance).
   - Dry-tyre two-compound rule, mandatory pit stop in longer dry races, and tyre choice (Soft, Medium, Hard, Intermediate, Wet).
   - Track limits with warnings and time penalties, race control flags, blue flags, contact damage, penalties and disqualification.
   - Selectable FIA strictness: Relaxed, Standard, Strict or Zero tolerance.
 - **2026-style aero:** automatic Straight Mode / Corner Mode plus electrical Overtake Mode inside the detection zones.
-- **Four difficulty levels, and you can always raise them:**
-
-  | Level | AI pace | Driving help |
-  | --- | --- | --- |
-  | **Kids** (default) | Slowest (86%) | The car steers, brakes and accelerates for you. No wall damage and no track-limit warnings, and the crew calls the mandatory pit stop with a legal tyre. The jump-start penalty still applies. |
-  | **Rookie** | Relaxed (93%) | Light steering and braking help. |
-  | **Pro** | Real pace (95.8%) | No driving aids. |
-  | **Legend** | Maximum attack (98.1%) | No driving aids. |
-
-  Change difficulty in **Race Setup** before any session, in **Settings & Controls** from the main menu, or **at any time from the pause menu during a race**.
+- **Two separate settings: driver pace and driving assists.** You can change both at any time, even during a race.
+  - **Driver pace** sets how fast the other drivers go: **Easy** (default, 86%), **Normal** (92%), **Fast** (96%) or **Expert** (98.5%).
+  - **Driving assists** sets how much your car helps you: **Full** (default, the car steers, brakes and accelerates for you), **Some** (steering and braking help) or **Off** (no help).
+  - With **Full** assists there is no wall damage and no track-limit warnings, and the crew calls the mandatory pit stop with a legal tyre. The jump-start penalty still applies.
+  - Change both in **Race Setup**, in **Settings** from the main menu, or from the **pause menu** during a race.
 - **Built for every screen:** PC and laptop use keyboard or gamepad. Phone and tablet show an **on-screen joystick** for steering, with GAS and BRAKE pedals and action buttons.
 - **Extras:** live timing tower with intervals and tyre icons, minimap, speed/gear/ERS telemetry, engine and UI sounds, racing-line aid, chase and north camera, saved personal bests and saved championship.
 - **Legal & Privacy page** in the main menu: fan-made and trademark notice, terms of use, privacy policy, cookies and local storage, third-party credits, contact, and the data rules that will apply before Firebase or any online feature is connected. The same text is in [LEGAL.md](LEGAL.md).
@@ -78,7 +73,7 @@ Copy `.env.example` to `.env` to change local app values. `.env` is ignored by g
 | `VITE_APP_VERSION` | `1.0.0` | App version |
 | `VITE_APP_ENV` | `local` | Environment label |
 
-Saved data (settings, voice, difficulty, personal best laps, championship) stays in your browser under the local storage key `superformula.save.v1`. Use **Settings → Reset saved data** to clear it. No cookies or analytics are used.
+Saved data (settings, voice, driver pace, driving assists, personal best laps, championship) stays in your browser under the local storage key `superformula.save.v1`. Use **Settings → Reset saved data** to clear it. No cookies or analytics are used.
 
 ## 2026 season note
 

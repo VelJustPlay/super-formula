@@ -1,4 +1,4 @@
-import { loadSave, persistSave, type SaveData, type RoundResult, type Difficulty, type CameraMode } from '../core/storage';
+import { loadSave, persistSave, type SaveData, type RoundResult, type Pace, type Assists, type CameraMode } from '../core/storage';
 import { DRIVERS, DRIVER_MAP, TEAM_MAP } from '../data/teams';
 import { TRACKS, TRACK_MAP } from '../data/tracks';
 import { TYRES, type Compound } from '../game/tyres';
@@ -66,7 +66,8 @@ interface SessionFlow {
   mandatoryPit: boolean;
   weather: 'dry' | 'wet';
   strictness: Strictness;
-  difficulty: Difficulty;
+  pace: Pace;
+  assists: Assists;
   startTyre: Compound;
   scoring: 'points' | 'sprint';
   seed: string;
@@ -313,7 +314,8 @@ export class App {
       distanceKey: 'short',
       weather: 'dry',
       strictness: this.save.settings.strictness,
-      difficulty: this.save.settings.difficulty,
+      pace: this.save.settings.pace,
+      assists: this.save.settings.assists,
       startTyre: 'M',
     };
   }
@@ -338,7 +340,8 @@ export class App {
         distanceKey: preset?.distanceKey ?? keyForFraction(champ.distance),
         weather,
         strictness: this.save.settings.strictness,
-        difficulty: this.save.settings.difficulty,
+        pace: this.save.settings.pace,
+        assists: this.save.settings.assists,
         startTyre: validTyre(weather, preset?.startTyre ?? (weather === 'wet' ? 'I' : 'M')),
       };
     } else {
@@ -349,7 +352,8 @@ export class App {
         trackId: this.save.favouriteTrackId || base.trackId,
         playerDriverId: this.save.favouriteDriverId || base.playerDriverId,
         strictness: this.save.settings.strictness,
-        difficulty: this.save.settings.difficulty,
+        pace: this.save.settings.pace,
+        assists: this.save.settings.assists,
         ...(preset ?? {}),
       };
       if (!TRACK_MAP[state.trackId]) state.trackId = TRACKS[0].id;
@@ -368,7 +372,8 @@ export class App {
           this.save.favouriteDriverId = next.playerDriverId;
         }
         this.save.settings.strictness = next.strictness;
-        this.save.settings.difficulty = next.difficulty;
+        this.save.settings.pace = next.pace;
+        this.save.settings.assists = next.assists;
         persistSave(this.save);
       },
       onStart: (next) => {
@@ -439,7 +444,8 @@ export class App {
       mandatoryPit,
       weather,
       strictness: state.strictness,
-      difficulty: state.difficulty,
+      pace: state.pace,
+      assists: state.assists,
       startTyre: validTyre(weather, state.startTyre),
       scoring: sprint ? 'sprint' : 'points',
       seed,
@@ -466,7 +472,7 @@ export class App {
     }
     // Quick race: simulated qualifying sets the grid.
     const track = buildTrack(flow.trackId);
-    const sim = simulateStartingGrid(track, flow.weather, flow.difficulty, flow.seed);
+    const sim = simulateStartingGrid(track, flow.weather, flow.pace, flow.seed);
     flow.grid = sim.order;
     flow.gridTimes = sim.times;
     flow.gridSource = 'simulated qualifying';
@@ -563,7 +569,8 @@ export class App {
       playerDriverId: flow.playerDriverId,
       weather: flow.weather,
       strictness: flow.strictness,
-      difficulty: flow.difficulty,
+      pace: flow.pace,
+      assists: flow.assists,
       totalLaps: flow.laps,
       grid: flow.grid,
       mandatoryPit: flow.mandatoryPit,
@@ -593,7 +600,7 @@ export class App {
     const cutLine = segment === 2 ? null : QUALI_CUT_LINES[segment];
     if (restart) flow.qualiNonce += 1;
     const segSeed = `${flow.seed}-q${segment}${restart ? `-r${flow.qualiNonce}` : ''}`;
-    const plan = createQualiPlan(buildTrack(flow.trackId), activeDrivers, flow.weather, flow.difficulty, segment, duration, segSeed, flow.playerDriverId);
+    const plan = createQualiPlan(buildTrack(flow.trackId), activeDrivers, flow.weather, flow.pace, segment, duration, segSeed, flow.playerDriverId);
     flow.mode = 'quali';
     flow.segment = segment;
     flow.finished = false;
@@ -609,7 +616,8 @@ export class App {
       playerDriverId: flow.playerDriverId,
       weather: flow.weather,
       strictness: flow.strictness,
-      difficulty: flow.difficulty,
+      pace: flow.pace,
+      assists: flow.assists,
       totalLaps: 0,
       scoring: 'none',
       sessionLabel: flow.sessionLabel,
@@ -661,7 +669,7 @@ export class App {
     let finalRows: QualiRow[];
     if (result.segment < 2) {
       const sim = completeGridAfterElimination(
-        buildTrack(flow.trackId), flow.weather, flow.difficulty, flow.seed,
+        buildTrack(flow.trackId), flow.weather, flow.pace, flow.seed,
         flow.playerDriverId, result.segment, result.rows, result.times,
       );
       flow.grid = sim.order;
@@ -760,7 +768,8 @@ export class App {
       mandatoryPit: flow.mandatoryPit,
       startTyre: flow.startTyre,
       strictness: flow.strictness,
-      difficulty: flow.difficulty,
+      pace: flow.pace,
+      assists: flow.assists,
       context: flow.context,
       gridSource: flow.gridSource,
     };
@@ -843,7 +852,8 @@ export class App {
       distanceKey: flow.distanceKey,
       weather: flow.weather,
       strictness: flow.strictness,
-      difficulty: flow.difficulty,
+      pace: flow.pace,
+      assists: flow.assists,
       startTyre: validTyre(flow.weather, flow.startTyre),
     };
   }
@@ -967,8 +977,14 @@ export class App {
           persistSave(this.save);
           this.renderSettings();
           break;
-        case 'settings-difficulty':
-          this.save.settings.difficulty = (actionEl.dataset.value as Difficulty) ?? 'kids';
+        case 'settings-pace':
+          this.save.settings.pace = (actionEl.dataset.value as Pace) ?? 'easy';
+          this.audio.uiClick();
+          persistSave(this.save);
+          this.renderSettings();
+          break;
+        case 'settings-assists':
+          this.save.settings.assists = (actionEl.dataset.value as Assists) ?? 'full';
           this.audio.uiClick();
           persistSave(this.save);
           this.renderSettings();
@@ -1103,12 +1119,23 @@ export class App {
           this.endSession();
           this.openMenu();
           break;
-        case 'pause-difficulty': {
-          const next = actionEl.dataset.value as Difficulty | undefined;
+        case 'pause-pace': {
+          const next = actionEl.dataset.value as Pace | undefined;
           if (!next) break;
-          this.save.settings.difficulty = next;
-          if (this.session) this.session.difficulty = next;
-          this.engine.setDifficulty(next);
+          this.save.settings.pace = next;
+          if (this.session) this.session.pace = next;
+          this.engine.setPace(next);
+          this.audio.uiClick();
+          persistSave(this.save);
+          this.showPauseOverlay();
+          break;
+        }
+        case 'pause-assists': {
+          const next = actionEl.dataset.value as Assists | undefined;
+          if (!next) break;
+          this.save.settings.assists = next;
+          if (this.session) this.session.assists = next;
+          this.engine.setAssists(next);
           this.audio.uiClick();
           persistSave(this.save);
           this.showPauseOverlay();

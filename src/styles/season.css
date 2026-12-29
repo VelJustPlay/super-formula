@@ -8,16 +8,16 @@
 .season-intro-art { display: none; }
 .season-intro > *:not(.season-intro-art) { position: relative; z-index: 1; }
 .season-intro .eyebrow { color: #ffb9bf; }
-.season-intro-title { font-family: var(--display); font-weight: 900; font-style: italic; font-size: clamp(2.4rem, 4.6vw, 4.2rem); line-height: 0.88; margin: 12px 0 14px; text-transform: uppercase; }
+.season-intro-title { font-family: var(--display); font-weight: 900; font-size: clamp(2.4rem, 4.6vw, 4.2rem); line-height: 0.88; margin: 12px 0 14px; }
 .season-intro-title span { color: var(--red); }
 .season-intro-copy { color: #b9c5d6; line-height: 1.65; font-size: clamp(0.86rem, 1.05vw, 0.96rem); max-width: 540px; }
 .season-pillars { display: flex; flex-direction: column; gap: 13px; margin: clamp(18px, 2.6vh, 26px) 0; }
 .season-pillars > div { display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 8px; align-items: center; }
-.season-pillars span { grid-row: span 2; font-family: var(--display); font-weight: 900; font-style: italic; font-size: 1.5rem; color: var(--red); opacity: 0.85; line-height: 1; }
+.season-pillars span { grid-row: span 2; font-family: var(--display); font-weight: 900; font-size: 1.5rem; color: var(--red); opacity: 0.85; line-height: 1; }
 .season-pillars b { font-family: var(--display); font-weight: 800; font-size: 1.06rem; letter-spacing: 0.05em; }
 .season-pillars p { margin-top: 2px; color: var(--muted); font-size: 0.78rem; line-height: 1.5; }
 .season-points { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 0.8rem; color: #dbe4f0; }
-.season-points span { font-family: var(--body); font-size: 0.58rem; letter-spacing: 0.16em; color: var(--dim); font-weight: 700; margin-right: 4px; }
+.season-points span { font-family: var(--body); font-size: 0.58rem; color: var(--dim); font-weight: 700; margin-right: 4px; }
 .season-points small { flex-basis: 100%; font-family: var(--body); font-size: 0.62rem; color: var(--dim); margin-top: 2px; }
 
 .season-teams { display: flex; flex-direction: column; gap: 7px; max-height: min(38vh, 350px); overflow-y: auto; padding-right: 4px; }
@@ -35,7 +35,7 @@
 }
 .s-driver:hover { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.055); transform: translateY(-1px); }
 .s-driver.is-selected { border-color: var(--team); background: color-mix(in srgb, var(--team) 18%, #101722); }
-.sd-num { font-family: var(--display); font-weight: 900; font-style: italic; font-size: 1.18rem; color: var(--muted); min-width: 24px; line-height: 1; }
+.sd-num { font-family: var(--display); font-weight: 900; font-size: 1.18rem; color: var(--muted); min-width: 24px; line-height: 1; }
 .s-driver.is-selected .sd-num { color: #fff; }
 .sd-helmet { width: 21px; height: 21px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.7); flex-shrink: 0; }
 .sd-info { display: flex; flex-direction: column; min-width: 0; gap: 1px; flex: 1; }
@@ -64,18 +64,18 @@
 }
 .next-round-svg .track-line { stroke-width: 2.5; stroke: #f2f6fb; }
 .next-round-svg .track-glow { stroke: color-mix(in srgb, var(--accent, #ff2d3f) 34%, transparent); }
-.next-round-no { position: absolute; left: 10px; top: 9px; font-family: var(--display); font-weight: 800; font-size: 0.78rem; letter-spacing: 0.1em; color: #fff; background: rgba(0, 0, 0, 0.36); padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); }
+.next-round-no { position: absolute; left: 10px; top: 9px; font-family: var(--display); font-weight: 800; font-size: 0.78rem; color: #fff; background: rgba(0, 0, 0, 0.36); padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); }
 .next-map-date { position: absolute; right: 10px; bottom: 9px; font-family: var(--mono); font-size: 0.58rem; font-weight: 700; color: var(--muted); background: rgba(0, 0, 0, 0.36); padding: 3px 6px; border-radius: 5px; }
 .next-info { min-width: 0; }
-.next-info h2 { font-family: var(--display); font-weight: 900; font-style: italic; font-size: clamp(1.8rem, 2.7vw, 2.6rem); line-height: 0.94; margin: 6px 0 6px; text-transform: uppercase; }
+.next-info h2 { font-family: var(--display); font-weight: 900; font-size: clamp(1.8rem, 2.7vw, 2.6rem); line-height: 0.94; margin: 6px 0 6px; }
 .next-info p { color: var(--muted); margin-bottom: 11px; font-size: 0.82rem; }
 .next-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 15px; }
-.next-chips span { font-size: 0.58rem; letter-spacing: 0.1em; font-weight: 700; padding: 5px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); color: #c9d3e1; white-space: nowrap; }
+.next-chips span { font-size: 0.58rem; font-weight: 700; padding: 5px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); color: #c9d3e1; white-space: nowrap; }
 
 .season-stats-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; }
 .stat-card { padding: 11px 13px; border-radius: 14px; border: 1px solid var(--line); background: #0f1622; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.stat-card span { font-size: 0.55rem; letter-spacing: 0.15em; color: var(--dim); font-weight: 700; }
-.stat-card b { font-family: var(--display); font-weight: 900; font-style: italic; font-size: clamp(1.4rem, 2.1vw, 1.95rem); line-height: 1.05; white-space: nowrap; }
+.stat-card span { font-size: 0.55rem; color: var(--dim); font-weight: 700; }
+.stat-card b { font-family: var(--display); font-weight: 900; font-size: clamp(1.4rem, 2.1vw, 1.95rem); line-height: 1.05; white-space: nowrap; }
 .stat-card b small { font-family: var(--body); font-style: normal; font-weight: 600; font-size: 0.42em; color: var(--muted); }
 .stat-card em { font-style: normal; font-size: 0.62rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -90,7 +90,7 @@
 .sr-bar { width: 4px; height: 16px; border-radius: 2px; }
 .sr-code { font-family: var(--mono); font-weight: 700; font-size: 0.68rem; color: #fff; }
 .sr-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; display: flex; align-items: center; gap: 5px; min-width: 0; }
-.sr-name em { font-style: normal; font-size: 0.46rem; letter-spacing: 0.08em; background: var(--red); color: #fff; padding: 2px 4px; border-radius: 3px; font-weight: 800; flex-shrink: 0; }
+.sr-name em { font-style: normal; font-size: 0.46rem; background: var(--red); color: #fff; padding: 2px 4px; border-radius: 3px; font-weight: 800; flex-shrink: 0; }
 .sr-extra { color: var(--dim); font-size: 0.62rem; white-space: nowrap; text-align: right; }
 .sr-gap { font-family: var(--mono); font-size: 0.62rem; color: var(--dim); text-align: right; white-space: nowrap; }
 .sr-pts { font-family: var(--display); font-weight: 800; font-size: 0.96rem; text-align: right; white-space: nowrap; }
@@ -114,7 +114,7 @@
 .cal-map .track-line { stroke-width: 4; stroke: #8f9fb6; }
 .cal-card.is-done .cal-map .track-line { stroke: #cdd7e6; }
 .cal-card.is-next .cal-map .track-line { stroke: #fff; }
-.cal-name { font-family: var(--display); font-weight: 800; font-size: 0.94rem; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase; }
+.cal-name { font-family: var(--display); font-weight: 800; font-size: 0.94rem; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cal-foot { font-size: 0.56rem; color: var(--dim); font-weight: 600; white-space: nowrap; letter-spacing: 0.04em; }
 .cal-card.is-done .cal-foot { color: var(--muted); }
 .cal-card.is-next .cal-foot { color: #ffd0d4; }
@@ -122,7 +122,7 @@
 /* Champion / complete */
 .next-round.complete { display: flex; flex-direction: column; align-items: center; text-align: center; padding: clamp(22px, 3vw, 36px); background: #131c2a; }
 .champion-art .ico { width: 52px; height: 52px; color: var(--amber); filter: drop-shadow(0 0 18px rgba(255, 207, 74, 0.5)); }
-.champion-title { font-family: var(--display); font-weight: 900; font-style: italic; font-size: clamp(2.1rem, 3.8vw, 3.3rem); line-height: 0.95; margin: 10px 0 6px; text-transform: uppercase; }
+.champion-title { font-family: var(--display); font-weight: 900; font-size: clamp(2.1rem, 3.8vw, 3.3rem); line-height: 0.95; margin: 10px 0 6px; }
 .champion-title span { display: block; color: var(--amber); font-size: 0.68em; }
 .champion-sub { color: var(--muted); margin-bottom: 16px; }
 .champ-podium { width: min(420px, 100%); display: flex; flex-direction: column; gap: 6px; margin-bottom: 18px; }
@@ -130,22 +130,22 @@
 .champ-podium-row i { width: 4px; height: 16px; border-radius: 2px; }
 .champ-podium-row b { flex: 1; font-size: 0.84rem; }
 .champ-podium-row span { font-family: var(--mono); font-size: 0.7rem; color: var(--muted); }
-.champ-podium-row .cp-pos { font-family: var(--display); font-weight: 900; font-style: italic; color: var(--amber); font-size: 1.1rem; }
+.champ-podium-row .cp-pos { font-family: var(--display); font-weight: 900; color: var(--amber); font-size: 1.1rem; }
 .champion-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
 
 /* Campaign side card */
 .campaign-card { padding: 15px; background: #111927; }
 .campaign-driver { display: flex; align-items: center; gap: 12px; margin: 12px 0 13px; }
-.campaign-num { font-family: var(--display); font-weight: 900; font-style: italic; font-size: 2.7rem; line-height: 1; color: var(--team); text-shadow: 0 0 24px color-mix(in srgb, var(--team) 40%, transparent); }
+.campaign-num { font-family: var(--display); font-weight: 900; font-size: 2.7rem; line-height: 1; color: var(--team); text-shadow: 0 0 24px color-mix(in srgb, var(--team) 40%, transparent); }
 .campaign-driver div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .campaign-driver b { font-family: var(--display); font-weight: 800; font-size: 1.2rem; line-height: 1.1; }
 .campaign-driver span { color: var(--muted); font-size: 0.7rem; }
 .campaign-meta { display: flex; flex-direction: column; gap: 0; margin-bottom: 12px; }
 .campaign-meta div { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 0.72rem; }
-.campaign-meta span { color: var(--dim); letter-spacing: 0.08em; font-size: 0.6rem; font-weight: 700; text-transform: uppercase; }
+.campaign-meta span { color: var(--dim); font-size: 0.6rem; font-weight: 700; }
 .campaign-meta b { font-weight: 600; text-align: right; }
 .campaign-progress { margin-bottom: 12px; }
-.cp-head { display: flex; justify-content: space-between; font-size: 0.6rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); font-weight: 700; margin-bottom: 6px; }
+.cp-head { display: flex; justify-content: space-between; font-size: 0.6rem; color: var(--dim); font-weight: 700; margin-bottom: 6px; }
 .cp-head b { color: #fff; font-family: var(--mono); }
 .cp-track { height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
 .cp-track i { display: block; height: 100%; border-radius: 99px; background: var(--team); transition: width 0.6s ease; }

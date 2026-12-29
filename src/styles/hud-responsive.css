@@ -3,7 +3,7 @@
   .hud-topleft { top: calc(8px + var(--safe-top)); left: calc(8px + var(--safe-left)); }
   .pos-card { min-width: 128px; padding: 6px 9px 7px; border-radius: 12px; }
   .pos-card .pos-row { gap: 6px; }
-  .pos-label { font-size: 0.52rem; letter-spacing: 0.1em; margin-right: 1px; }
+  .pos-label { font-size: 0.52rem; margin-right: 1px; }
   #hud-pos { font-size: 1.68rem; }
   .pos-total { font-size: 0.58rem; }
   .flag-chip { font-size: 0.48rem; padding: 3px 5px; letter-spacing: 0.06em; border-radius: 5px; }
@@ -19,7 +19,7 @@
   .start-light i { width: 14px; height: 14px; }
   .lights-label { font-size: 0.54rem; margin-left: 0; }
   .lights-sub { font-size: 0.42rem; }
-  .zone-hint { font-size: 0.58rem; padding: 4px 8px; letter-spacing: 0.08em; }
+  .zone-hint { font-size: 0.58rem; padding: 4px 8px; }
   .pit-banner { min-width: 210px; padding: 6px 9px 8px; border-radius: 12px; }
   .pit-banner-row { font-size: 0.68rem; gap: 6px; }
   .pit-banner-row b { font-size: 0.66rem; }
@@ -28,7 +28,7 @@
   .tower { border-radius: 12px; }
   .tower-head { padding: 4px 5px 4px 8px; min-height: 31px; gap: 4px; }
   .tower-title { font-size: 0.76rem; }
-  .tower-sub { font-size: 0.42rem; letter-spacing: 0.1em; }
+  .tower-sub { font-size: 0.42rem; }
   .tower-actions { gap: 3px; }
   .tower-icon { width: 24px; height: 24px; border-radius: 6px; }
   .tower-icon .ico { width: 13px; height: 13px; }
@@ -65,7 +65,7 @@
   .aero-chip { font-size: 0.46rem; padding: 4px 4px; min-width: 0; letter-spacing: 0.05em; }
   .tele-grid { gap: 7px; padding: 5px 0; }
   .tele-cell { gap: 2px; }
-  .cell-label { font-size: 0.42rem; letter-spacing: 0.08em; }
+  .cell-label { font-size: 0.42rem; }
   .tyre-row { gap: 5px; }
   .tyre-ring { width: 24px; height: 24px; border-width: 2px; }
   .tyre-ring b { font-size: 0.86rem; }
@@ -80,7 +80,7 @@
   .gaps { display: none; }
   .tele-times { grid-template-columns: 1.15fr 1fr; gap: 5px; }
   .time-cell:nth-child(2) { display: none; }
-  .time-cell span { font-size: 0.4rem; letter-spacing: 0.08em; }
+  .time-cell span { font-size: 0.4rem; }
   .time-cell b { font-size: 0.62rem; }
   .tele-strategy { display: none; }
 

@@ -1,7 +1,10 @@
 import type { Strictness } from '../game/rules';
 import type { Compound } from '../game/tyres';
 
-export type Difficulty = 'kids' | 'rookie' | 'pro' | 'legend';
+/** How fast the other drivers (AI) go. This is separate from the driving assists. */
+export type Pace = 'easy' | 'normal' | 'fast' | 'expert';
+/** How much help the player's car gives. */
+export type Assists = 'full' | 'some' | 'off';
 export type CameraMode = 'chase' | 'north';
 
 export interface Settings {
@@ -11,8 +14,8 @@ export interface Settings {
   racingLine: boolean;
   camera: CameraMode;
   strictness: Strictness;
-  difficulty: Difficulty;
-  autoPitTyre: boolean;
+  pace: Pace;
+  assists: Assists;
 }
 
 export interface SessionClassificationRow {
@@ -67,8 +70,8 @@ export const DEFAULT_SETTINGS: Settings = {
   racingLine: true,
   camera: 'chase',
   strictness: 'standard',
-  difficulty: 'kids',
-  autoPitTyre: false,
+  pace: 'easy',
+  assists: 'full',
 };
 
 export const DEFAULT_SAVE: SaveData = {
@@ -82,15 +85,31 @@ export const DEFAULT_SAVE: SaveData = {
 
 const KEY = 'superformula.save.v1';
 
+const PACES: Pace[] = ['easy', 'normal', 'fast', 'expert'];
+const ASSISTS: Assists[] = ['full', 'some', 'off'];
+
+/** Older saves had one "difficulty" setting. Map it to a pace and an assist level. */
+const LEGACY_DIFFICULTY: Record<string, { pace: Pace; assists: Assists }> = {
+  kids: { pace: 'easy', assists: 'full' },
+  rookie: { pace: 'normal', assists: 'some' },
+  pro: { pace: 'fast', assists: 'off' },
+  legend: { pace: 'expert', assists: 'off' },
+};
+
 export function loadSave(): SaveData {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return structuredClone(DEFAULT_SAVE);
-    const parsed = JSON.parse(raw) as Partial<SaveData>;
+    const parsed = JSON.parse(raw) as Partial<SaveData> & { settings?: Partial<Settings> & { difficulty?: string } };
+    const legacy = parsed.settings?.difficulty ? LEGACY_DIFFICULTY[parsed.settings.difficulty] : undefined;
+    const merged: Settings = { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) };
+    if (!PACES.includes(merged.pace)) merged.pace = legacy?.pace ?? DEFAULT_SETTINGS.pace;
+    if (!ASSISTS.includes(merged.assists)) merged.assists = legacy?.assists ?? DEFAULT_SETTINGS.assists;
+    delete (merged as unknown as { difficulty?: string }).difficulty;
     return {
       ...structuredClone(DEFAULT_SAVE),
       ...parsed,
-      settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+      settings: merged,
       bestLaps: parsed.bestLaps ?? {},
       championship: parsed.championship ?? null,
     };

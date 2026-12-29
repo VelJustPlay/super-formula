@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { TRACKS } from '../src/data/tracks';
 import { DRIVERS, DRIVER_MAP, TEAMS, TEAM_MAP } from '../src/data/teams';
 import { buildTrack } from '../src/game/track';
-import { createQualiPlan, difficultyPaceFactor, simulateStartingGrid } from '../src/game/qualifying';
-import { DEFAULT_SETTINGS, pointsForPosition, type Difficulty } from '../src/core/storage';
+import { createQualiPlan, paceFactor, simulateStartingGrid } from '../src/game/qualifying';
+import { DEFAULT_SETTINGS, pointsForPosition, type Pace } from '../src/core/storage';
 import { formatLapTime, mod } from '../src/core/format';
 import { RULES, STRICTNESS_ORDER } from '../src/game/rules';
 import { LEGAL_VERSION, legalMarkup } from '../src/ui/legal';
 
-const DIFFICULTIES: Difficulty[] = ['kids', 'rookie', 'pro', 'legend'];
+const PACES: Pace[] = ['easy', 'normal', 'fast', 'expert'];
 
 describe('2026 grid data', () => {
   it('has 11 teams and 22 unique drivers', () => {
@@ -55,21 +55,22 @@ describe('24 circuit maps', () => {
   });
 });
 
-describe('difficulty levels', () => {
-  it('offers four levels from Kids to Legend', () => {
-    expect(DIFFICULTIES.map((d) => difficultyPaceFactor(d))).toEqual([0.86, 0.93, 0.958, 0.981]);
+describe('driver pace and driving assists', () => {
+  it('offers four driver paces from Easy to Expert', () => {
+    expect(PACES.map((p) => paceFactor(p))).toEqual([0.86, 0.92, 0.96, 0.985]);
   });
 
-  it('starts new players on Kids and keeps AI pace below 100%', () => {
-    expect(DEFAULT_SETTINGS.difficulty).toBe('kids');
-    for (const d of DIFFICULTIES) expect(difficultyPaceFactor(d)).toBeLessThan(1);
+  it('starts new players on Easy pace with full assists', () => {
+    expect(DEFAULT_SETTINGS.pace).toBe('easy');
+    expect(DEFAULT_SETTINGS.assists).toBe('full');
+    for (const p of PACES) expect(paceFactor(p)).toBeLessThan(1);
   });
 
-  it('builds a full 22-car grid on every difficulty, deterministic per seed', () => {
+  it('builds a full 22-car grid on every pace, deterministic per seed', () => {
     const track = buildTrack(TRACKS[0].id);
-    for (const d of DIFFICULTIES) {
-      const a = simulateStartingGrid(track, 'dry', d, 'seed-1');
-      const b = simulateStartingGrid(track, 'dry', d, 'seed-1');
+    for (const p of PACES) {
+      const a = simulateStartingGrid(track, 'dry', p, 'seed-1');
+      const b = simulateStartingGrid(track, 'dry', p, 'seed-1');
       expect(a.order).toHaveLength(22);
       expect(new Set(a.order).size).toBe(22);
       expect(a.order).toEqual(b.order);
@@ -82,7 +83,7 @@ describe('qualifying plan', () => {
   it('plans laps for the 21 AI cars and skips the player', () => {
     const track = buildTrack(TRACKS[0].id);
     const ids = DRIVERS.map((d) => d.id);
-    const plan = createQualiPlan(track, ids, 'dry', 'kids', 0, 150, 'seed-1', ids[0]);
+    const plan = createQualiPlan(track, ids, 'dry', 'easy', 0, 150, 'seed-1', ids[0]);
     expect(plan).toHaveLength(21);
     expect(plan.some((p) => p.driverId === ids[0])).toBe(false);
     for (const p of plan) {

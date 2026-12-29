@@ -2,9 +2,10 @@ import { TRACKS, TRACK_MAP, formatLapRecord, type TrackDef } from '../data/track
 import { TEAMS, TEAM_MAP, DRIVER_MAP, DRIVERS, teamDrivers } from '../data/teams';
 import { TYRES, type Compound } from '../game/tyres';
 import { RULES, STRICTNESS_ORDER, type Strictness } from '../game/rules';
-import type { Difficulty } from '../core/storage';
+import type { Assists, Pace } from '../core/storage';
 import {
-  DIFFICULTY_META,
+  ASSIST_META,
+  PACE_META,
   distanceOptions,
   distanceSummary,
   isSprintDistance,
@@ -68,8 +69,12 @@ export class SetupScreen {
     const trackOptions = TRACKS.map((t) => `<option value="${t.id}">R${String(t.round).padStart(2, '0')} · ${escapeHtml(t.shortName)} — ${escapeHtml(t.circuitName)}</option>`).join('');
     const driverOptions = TEAMS.map((t) => `<optgroup label="${escapeHtml(t.name)}">${teamDrivers(t.id).map((d) => `<option value="${d.id}">${escapeHtml(d.name)} · #${d.number}</option>`).join('')}</optgroup>`).join('');
     const strictOptions = STRICTNESS_ORDER.map((id) => `<option value="${id}">${RULES[id].label} — ${escapeHtml(RULES[id].tag)}</option>`).join('');
-    const diffPills = DIFFICULTY_META.map((d) => `
-      <button class="pill pill-diff" type="button" data-difficulty="${d.id}" title="${escapeHtml(d.desc)}">
+    const pacePills = PACE_META.map((d) => `
+      <button class="pill pill-diff" type="button" data-pace="${d.id}" title="${escapeHtml(d.desc)}">
+        <b>${d.label}</b><small>${d.sub}</small>
+      </button>`).join('');
+    const assistPills = ASSIST_META.map((d) => `
+      <button class="pill pill-diff" type="button" data-assists="${d.id}" title="${escapeHtml(d.desc)}">
         <b>${d.label}</b><small>${d.sub}</small>
       </button>`).join('');
 
@@ -155,10 +160,17 @@ export class SetupScreen {
               </label>
             </div>
 
-            <div class="field field-diff">
-              <span>Difficulty <em>· you can raise it at any time, even during a race</em></span>
-              <div class="pill-row" id="difficulty-row">${diffPills}</div>
-              <p class="diff-explain" id="difficulty-explain"></p>
+            <div class="field-pair">
+              <div class="field field-diff">
+                <span>Driver pace <em>· how fast the other drivers go</em></span>
+                <div class="pill-row" id="pace-row">${pacePills}</div>
+                <p class="diff-explain" id="pace-explain"></p>
+              </div>
+              <div class="field field-diff">
+                <span>Driving assists <em>· how much the car helps you</em></span>
+                <div class="pill-row" id="assists-row">${assistPills}</div>
+                <p class="diff-explain" id="assists-explain"></p>
+              </div>
             </div>
             <div class="format-note" id="format-note"></div>
           </div>
@@ -187,8 +199,10 @@ export class SetupScreen {
     if (formatEl) { this.commit({ format: formatEl.dataset.format as 'quick' | 'weekend' }); return; }
     const weatherEl = target.closest<HTMLElement>('[data-weather]');
     if (weatherEl) { this.commit({ weather: weatherEl.dataset.weather as 'dry' | 'wet' }); return; }
-    const diffEl = target.closest<HTMLElement>('[data-difficulty]');
-    if (diffEl) { this.commit({ difficulty: diffEl.dataset.difficulty as Difficulty }); return; }
+    const paceEl = target.closest<HTMLElement>('[data-pace]');
+    if (paceEl) { this.commit({ pace: paceEl.dataset.pace as Pace }); return; }
+    const assistsEl = target.closest<HTMLElement>('[data-assists]');
+    if (assistsEl) { this.commit({ assists: assistsEl.dataset.assists as Assists }); return; }
   };
 
   private onChange = (e: Event): void => {
@@ -315,14 +329,21 @@ export class SetupScreen {
       el.setAttribute('aria-pressed', String(sel));
     });
 
-    // Difficulty.
-    this.page.querySelectorAll<HTMLElement>('[data-difficulty]').forEach((el) => {
-      const sel = el.dataset.difficulty === this.state.difficulty;
+    // Driver pace and driving assists (two separate sections).
+    this.page.querySelectorAll<HTMLElement>('[data-pace]').forEach((el) => {
+      const sel = el.dataset.pace === this.state.pace;
       el.classList.toggle('is-selected', sel);
       el.setAttribute('aria-pressed', String(sel));
     });
-    const diffExplain = this.page.querySelector<HTMLElement>('#difficulty-explain');
-    if (diffExplain) diffExplain.textContent = DIFFICULTY_META.find((d) => d.id === this.state.difficulty)?.desc ?? '';
+    const paceExplain = this.page.querySelector<HTMLElement>('#pace-explain');
+    if (paceExplain) paceExplain.textContent = PACE_META.find((d) => d.id === this.state.pace)?.desc ?? '';
+    this.page.querySelectorAll<HTMLElement>('[data-assists]').forEach((el) => {
+      const sel = el.dataset.assists === this.state.assists;
+      el.classList.toggle('is-selected', sel);
+      el.setAttribute('aria-pressed', String(sel));
+    });
+    const assistsExplain = this.page.querySelector<HTMLElement>('#assists-explain');
+    if (assistsExplain) assistsExplain.textContent = ASSIST_META.find((d) => d.id === this.state.assists)?.desc ?? '';
 
     // Notes.
     const note = this.page.querySelector<HTMLElement>('#format-note');
@@ -346,8 +367,9 @@ export class SetupScreen {
       const lapsChip = `<span class="sum-chip">${escapeHtml(distanceSummary(this.state.distanceKey, laps, sprint))}</span>`;
       const weatherChip = `<span class="sum-chip">${this.state.weather === 'wet' ? 'WET RACE' : 'DRY RACE'}</span>`;
       const rulesChip = `<span class="sum-chip sum-rules">${mandatory ? 'MANDATORY PIT STOP' : sprint ? 'NO MANDATORY STOP' : this.state.weather === 'wet' ? 'NO TWO-COMPOUND RULE' : 'NO MANDATORY STOP'}</span>`;
-      const diffChip = `<span class="sum-chip">${DIFFICULTY_META.find((d) => d.id === this.state.difficulty)?.label.toUpperCase() ?? ''}</span>`;
-      summary.innerHTML = [circuitChip, driverChip, lapsChip, weatherChip, rulesChip, diffChip].join('');
+      const paceChip = `<span class="sum-chip">PACE ${PACE_META.find((d) => d.id === this.state.pace)?.label.toUpperCase() ?? ''}</span>`;
+      const assistChip = `<span class="sum-chip">ASSISTS ${ASSIST_META.find((d) => d.id === this.state.assists)?.label.toUpperCase() ?? ''}</span>`;
+      summary.innerHTML = [circuitChip, driverChip, lapsChip, weatherChip, rulesChip, paceChip, assistChip].join('');
     }
     const label = this.page.querySelector<HTMLElement>('#start-session-label');
     if (label) {

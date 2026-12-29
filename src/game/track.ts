@@ -47,9 +47,9 @@ interface GeoFile {
 }
 
 const GEO = (geo as unknown as GeoFile).tracks;
-const SPEED_TOP = 101;
-const LAT_A = 19.5;
-const LAT_B = 0.00175;
+const SPEED_TOP = 112;
+const LAT_A = 26;
+const LAT_B = 0.0024;
 
 export class Track {
   readonly def: TrackDef;
@@ -187,15 +187,18 @@ export class Track {
       pts = out;
     }
 
-    const cum: number[] = [0];
+    const rawCum: number[] = [0];
     for (let i = 0; i < pts.length; i++) {
       const a = pts[i];
       const b = pts[(i + 1) % pts.length];
-      cum.push(cum[i] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+      rawCum.push(rawCum[i] + Math.hypot(b[0] - a[0], b[1] - a[1]));
     }
-    const rawLen = cum[cum.length - 1];
+    const rawLen = rawCum[rawCum.length - 1];
     const scale = def.length / rawLen;
     pts = pts.map((p) => [p[0] * scale, p[1] * scale]);
+    // Cumulative lengths must be scaled with the points, or the resampling
+    // runs past the last point and folds the track at the start line.
+    const cum = rawCum.map((v) => v * scale);
 
     const N = Math.round(def.length / 3);
     const step = def.length / N;
@@ -377,7 +380,7 @@ export class Track {
   }
 
   private accelBase(v: number, inZone: boolean): number {
-    const engine = 15.5 * (inZone ? 1.06 : 1) * (1 - v / SPEED_TOP);
+    const engine = 19 * (inZone ? 1.06 : 1) * (1 - v / SPEED_TOP);
     const drag = 0.25 + (inZone ? 0.000065 : 0.00013) * v * v;
     return engine - drag;
   }
@@ -385,7 +388,7 @@ export class Track {
   private computeSpeedProfile(): void {
     const { N, ds, kappaSmooth } = this;
     const v = new Float64Array(N);
-    const brakeDecel = 31;
+    const brakeDecel = 35;
     for (let i = 0; i < N; i++) {
       const absK = Math.abs(kappaSmooth[i]);
       const R = clamp(1 / Math.max(absK, 1e-4), 15, 4000);

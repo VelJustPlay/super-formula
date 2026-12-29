@@ -30,7 +30,7 @@ Super Formula is an unofficial, fan-made game. It is not affiliated with, sponso
 
 - **No account, no server.** This version has no sign-in, no backend, and no online play.
 - **No cookies, no tracking.** It sets no cookies. It uses no analytics, advertising, fingerprinting, or cross-site trackers.
-- **Saved on your device only.** The game uses your browser's local storage under the key `superformula.save.v1`. It stores your settings (sound, mechanic voice, camera, racing line, FIA strictness, difficulty), favourite driver and circuit, your personal best laps, and championship progress. This storage is functional: it only lets the game remember your choices. It stays on your device. You can erase it in the game with **Settings → Reset saved data**, or by clearing site data in your browser.
+- **Saved on your device only.** The game uses your browser's local storage under the key `superformula.save.v1`. It stores your settings (sound, mechanic voice, camera, racing line, rules, driver pace, driving assists), favourite driver and circuit, your personal best laps, and championship progress. This storage is functional: it only lets the game remember your choices. It stays on your device. You can erase it in the game with **Settings → Reset saved data**, or by clearing site data in your browser.
 - **Hosting.** The game is a static website served through GitHub Pages. GitHub may keep standard server logs (such as IP address and browser type) for security and operation under its own privacy statement. The project owner does not receive or combine these logs.
 - **Children.** This version collects no personal data, so it collects no personal data from children. Kids mode is a driving aid only.
 

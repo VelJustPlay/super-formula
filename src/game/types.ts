@@ -41,7 +41,10 @@ export interface EngineConfig {
   playerDriverId: string;
   weather: Weather;
   strictness: import('./rules').Strictness;
-  difficulty: import('../core/storage').Difficulty;
+  /** How fast the other drivers go. */
+  pace: import('../core/storage').Pace;
+  /** How much the player's car helps. */
+  assists: import('../core/storage').Assists;
   totalLaps: number;
   /** Driver IDs in grid order (race only). */
   grid?: string[];

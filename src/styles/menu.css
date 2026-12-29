@@ -13,7 +13,7 @@
 .brand-text { display: flex; flex-direction: column; line-height: 1; gap: 3px; }
 .brand-text strong { font-family: var(--display); font-weight: 800; font-size: 1.42rem; letter-spacing: 0.03em; }
 .brand-text strong b { color: var(--red); margin-left: 0.2em; font-weight: 800; }
-.brand-text small { font-size: 0.56rem; letter-spacing: 0.18em; color: var(--muted); font-weight: 700; }
+.brand-text small { font-size: 0.56rem; color: var(--muted); font-weight: 700; }
 .menu-utils { display: flex; gap: 8px; }
 .icon-pill {
   width: 40px; height: 40px; border-radius: 10px; display: inline-grid; place-items: center;
@@ -27,12 +27,12 @@
 .menu-copy { min-width: 0; }
 .menu-kicker {
   display: inline-flex; align-items: center; gap: 9px; margin-bottom: clamp(8px, 1.2vh, 14px);
-  font-size: 0.7rem; letter-spacing: 0.18em; font-weight: 700; color: #ffb9bf; text-transform: uppercase;
+  font-size: 0.7rem; font-weight: 700; color: #ffb9bf;
 }
 .menu-kicker i { width: 22px; height: 2px; background: var(--red); border-radius: 2px; }
 .menu-title {
-  font-family: var(--display); font-weight: 800; text-transform: uppercase;
-  font-size: clamp(3.2rem, 8vw, 7rem); line-height: 0.86; letter-spacing: 0.005em;
+  font-family: var(--display); font-weight: 800;
+  font-size: clamp(2.6rem, 6vw, 5.2rem); line-height: 0.98;
   display: flex; flex-direction: column; margin: 0 0 clamp(12px, 2vh, 20px);
 }
 .menu-title span { display: block; }
@@ -56,7 +56,7 @@
 .showcase-foot div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .showcase-foot b { font-family: var(--display); font-weight: 800; font-size: 1.22rem; letter-spacing: 0.02em; line-height: 1.05; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .showcase-foot span { font-size: 0.68rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.showcase-tag { flex-shrink: 0; font-size: 0.56rem !important; letter-spacing: 0.12em; font-weight: 700; color: #fff !important; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line-strong); background: rgba(0, 0, 0, 0.25); }
+.showcase-tag { flex-shrink: 0; font-size: 0.56rem !important; font-weight: 700; color: #fff !important; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line-strong); background: rgba(0, 0, 0, 0.25); }
 .spotlight-card {
   display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: center; gap: 13px;
   padding: 10px 14px; border-radius: 16px; background: #0e1520; border: 1px solid var(--line); position: relative; overflow: hidden;
@@ -68,7 +68,7 @@
 .spotlight-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .spotlight-info b { font-family: var(--display); font-weight: 800; font-size: 1.12rem; letter-spacing: 0.025em; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .spotlight-info span:last-child { font-size: 0.7rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.spotlight-badge { position: absolute; top: 8px; right: 10px; font-size: 0.5rem; letter-spacing: 0.12em; font-weight: 800; padding: 3px 6px; border-radius: 5px; background: rgba(255, 207, 74, 0.16); color: #ffd76a; border: 1px solid rgba(255, 207, 74, 0.3); }
+.spotlight-badge { position: absolute; top: 8px; right: 10px; font-size: 0.5rem; font-weight: 800; padding: 3px 6px; border-radius: 5px; background: rgba(255, 207, 74, 0.16); color: #ffd76a; border: 1px solid rgba(255, 207, 74, 0.3); }
 
 .menu-footer {
   display: flex; justify-content: space-between; gap: 6px 18px; flex-wrap: wrap;
