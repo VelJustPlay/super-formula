@@ -501,8 +501,11 @@ export class Hud {
 
     // Track limits.
     if (isQuali) {
-      setText(this.limitsChip, p.trackLimitCuts > 0 ? `${p.trackLimitCuts} CUT${p.trackLimitCuts > 1 ? 'S' : ''} — LAP DELETED` : 'NO CUTS');
-      this.limitsChip.classList.toggle('is-warn', p.trackLimitCuts > 0);
+      const cuts = p.trackLimitCuts;
+      const cutLimit = Math.max(1, p.qualiCutLimit);
+      const deleted = cuts >= cutLimit;
+      setText(this.limitsChip, cuts === 0 ? 'NO CUTS' : deleted ? `${cuts} CUT${cuts > 1 ? 'S' : ''} — LAP DELETED` : `${cuts}/${cutLimit} CUTS — LAP AT RISK`);
+      this.limitsChip.classList.toggle('is-warn', cuts > 0);
     } else {
       const limit = p.trackLimitWarnLimit;
       setText(this.limitsChip, limit > 0 ? `${p.trackLimitCuts}/${limit} WARNINGS` : `${p.trackLimitCuts} CUTS`);
@@ -535,8 +538,8 @@ export class Hud {
       setText(this.stratPitLabel, 'IN PIT');
       setText(this.stratPitState, p.pitState === 'stationary' ? `${Math.max(0, p.pitTimer).toFixed(1)}s STOP` : 'LANE');
     } else if (p.pitRequested) {
-      setText(this.stratPitLabel, 'BOX THIS LAP');
-      setText(this.stratPitState, p.dryRuleMet ? 'RULES MET' : `NEED ${nextTyre}`);
+      setText(this.stratPitLabel, p.pitEntryDistance == null ? 'BOX NEXT LAP' : 'BOX THIS LAP');
+      setText(this.stratPitState, p.pitEntryDistance == null ? 'ENTRY PASSED' : `ENTRY IN ${Math.max(0, Math.round(p.pitEntryDistance))} m`);
     } else {
       setText(this.stratPitLabel, 'BOX');
       setText(this.stratPitState, p.mandatoryPit ? (p.dryRuleMet ? 'STOP DONE' : 'STOP REQUIRED') : 'PIT STOP');
@@ -555,7 +558,7 @@ export class Hud {
     } else {
       setText(this.pwTyres, `${TYRES[p.tyre].short} · ${lifeNow.toFixed(0)}% · ~${Math.max(0, Math.round(p.tyreLapsLeft))} LAPS`);
       if (p.inPit) setText(this.pwPit, p.pitState === 'stationary' ? `BOX ${Math.max(0, p.pitTimer).toFixed(1)}s` : 'IN PIT LANE');
-      else if (p.pitRequested) setText(this.pwPit, 'BOX THIS LAP');
+      else if (p.pitRequested) setText(this.pwPit, p.pitEntryDistance == null ? 'BOX NEXT LAP' : `ENTRY ${Math.max(0, Math.round(p.pitEntryDistance))} m · KEEP ${p.pitEntrySide.toUpperCase()}`);
       else if (!p.mandatoryPit) setText(this.pwPit, 'NOT REQUIRED');
       else if (p.dryRuleMet) setText(this.pwPit, 'STOP DONE');
       else if (p.recommendedPitLap != null) setText(this.pwPit, `WINDOW LAP ${p.recommendedPitLap}`);

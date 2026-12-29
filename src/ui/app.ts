@@ -938,7 +938,7 @@ export class App {
       championship: flow.context === 'championship' ? this.save.championship : null,
     });
     const pos = playerRow?.position ?? result.playerPosition;
-    const podium = pos <= 3 && !result.dsq;
+    const podium = pos <= 3 && !result.dsq && playerRow?.status !== 'dnf';
     this.setOverlay('results', html + (podium ? confettiMarkup() : ''));
     if (newBest) window.setTimeout(() => this.toast(`New personal best at ${track.shortName}: ${formatLapTime(playerRow?.bestLap)}`), 500);
   }
@@ -1132,6 +1132,11 @@ export class App {
           this.hideOverlay();
           this.hud?.setPausedLook(true);
           this.hud?.setEditMode(true);
+          break;
+        case 'retire-race':
+          this.audio.uiBack();
+          this.resumeRace();
+          this.engine?.retirePlayer();
           break;
         case 'quit-menu':
           this.audio.uiBack();

@@ -158,7 +158,7 @@ export class Leaderboard {
       row.el.classList.toggle('is-away', hidden || slot < 0);
       row.el.classList.toggle('is-player', car.isPlayer);
       row.el.classList.toggle('is-fastest', car.fastest);
-      row.el.classList.toggle('is-out', car.status === 'dsq');
+      row.el.classList.toggle('is-out', car.status === 'dsq' || car.status === 'retired');
       row.el.classList.toggle('is-pit', car.inPit);
       row.el.style.transform = `translate3d(0, ${(slot < 0 ? Math.min(index, n - 1) : slot) * this.rowH}px, 0)`;
       row.el.style.zIndex = car.isPlayer ? '3' : '1';

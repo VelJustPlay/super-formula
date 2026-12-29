@@ -310,6 +310,7 @@ export function pauseMarkup(a: PauseArgs): string {
       <div class="overlay-actions pause-actions">
         <button class="btn btn-ghost btn-danger-ghost" type="button" data-action="quit-menu">${icon('home')}Quit to menu</button>
         <button class="btn btn-ghost" type="button" data-action="edit-hud">${icon('sliders')}Edit HUD</button>
+        ${a.mode === 'race' && a.phase === 'racing' ? `<button class="btn btn-ghost btn-danger-ghost" type="button" data-action="retire-race" title="End your race and park the car">${icon('flag')}Retire from race</button>` : ''}
         <button class="btn btn-ghost" type="button" data-action="restart-session">${icon('restart')}Restart</button>
         <button class="btn btn-primary btn-lg" type="button" data-action="resume">${icon('play')}Resume</button>
       </div>
@@ -330,12 +331,15 @@ export function raceResultsMarkup(a: ResultsArgs): string {
   const team = TEAM_MAP[driver.teamId];
   const pos = playerRow?.position ?? r.playerPosition;
   const dsq = playerRow?.status === 'dsq' || r.dsq;
+  const dnf = !dsq && playerRow?.status === 'dnf';
   const podium = r.classification.slice(0, 3);
-  const posLabel = dsq ? 'DISQUALIFIED' : pos === 1 ? 'WINNER' : pos <= 3 ? 'ON THE PODIUM' : pos <= 10 ? 'POINTS FINISH' : 'RACE COMPLETE';
+  const posLabel = dsq ? 'DISQUALIFIED' : dnf ? 'DID NOT FINISH' : pos === 1 ? 'WINNER' : pos <= 3 ? 'ON THE PODIUM' : pos <= 10 ? 'POINTS FINISH' : 'RACE COMPLETE';
   const points = playerRow?.points ?? r.playerPoints;
   const heroCopy = dsq
     ? (playerRow?.note || 'You did not meet the two-compound tyre rule.')
-    : pos === 1
+    : dnf
+      ? `Your race ended early: ${(playerRow?.note || 'did not finish').toLowerCase()}. Take the car home next time!`
+      : pos === 1
       ? 'Lights out, clean start, and you took the chequered flag. Maximum points!'
       : pos <= 3
         ? 'A brilliant drive. You will stand on the podium tonight.'

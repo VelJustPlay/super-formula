@@ -143,6 +143,11 @@ export interface PlayerSnapshot {
   sectors: number[];
   trackLimitCuts: number;
   trackLimitWarnLimit: number;
+  /** Cuts in a qualifying lap that delete the lap. */
+  qualiCutLimit: number;
+  /** Metres to the pit entry for this lap, or null (no stop planned, or the entry has gone past). */
+  pitEntryDistance: number | null;
+  pitEntrySide: 'left' | 'right';
   blueFlag: boolean;
   offTrack: boolean;
   damage: number;

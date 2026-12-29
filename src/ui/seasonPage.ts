@@ -239,7 +239,7 @@ export class SeasonPage {
       const playerRes = result?.classification.find((c) => c.driverId === driverDef.id);
       let foot: string;
       if (result) {
-        if (playerRes) foot = playerRes.status === 'dsq' ? 'DSQ' : `P${playerRes.position} · ${playerRes.points} PTS`;
+        if (playerRes) foot = playerRes.status === 'dsq' ? 'DSQ' : playerRes.status === 'dnf' ? 'DNF' : `P${playerRes.position} · ${playerRes.points} PTS`;
         else foot = 'DONE';
       } else if (isNext) foot = 'NEXT ROUND';
       else foot = t.date;

@@ -243,6 +243,7 @@ export class Renderer {
     this.drawDecorLayer(viewR);
     this.drawTrack(pal, wet);
     this.drawPitBoxes(viewR);
+    this.drawPitMarks(viewR);
     this.drawYellowFlags(viewR);
     this.drawCars(viewR, pal.night, wet);
     this.drawGantry();
@@ -1212,6 +1213,57 @@ export class Renderer {
       ctx.restore();
     }
     ctx.restore();
+  }
+
+  /** Pit entry line, PIT board and the stop box, so the entry and the box are easy to find. */
+  private drawPitMarks(viewR: number): void {
+    const T = this.track;
+    const ctx = this.ctx;
+    const side = T.pitSide;
+    const L = T.L;
+    const entry = T.pitPosAtU(0);
+    const box = T.pitPosAtU(T.pitBoxU);
+    const near = (x: number, y: number): boolean => Math.hypot(x - this.cam.x, y - this.cam.y) < viewR + 30;
+    if (near(entry.x, entry.y)) {
+      // White entry line from the track edge to the outside of the pit lane.
+      const s = T.pitEntryS;
+      const idx = Math.floor(s / T.ds) % T.N;
+      const a = T.posAt(s, side * T.halfW[idx]);
+      const b = T.posAt(s, side * (T.halfW[idx] + 5.6));
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 0.5;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      // Yellow PIT board just before the entry, on the pit side of the track.
+      const bs = mod(s - 16, L);
+      const bi = Math.floor(bs / T.ds) % T.N;
+      const bp = T.posAt(bs, side * (T.halfW[bi] + 2.7));
+      ctx.save();
+      ctx.translate(bp.x, bp.y);
+      ctx.rotate(T.angle[bi]);
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillRect(-2.4, -1.05, 4.8, 2.1);
+      ctx.fillStyle = '#ffd21e';
+      ctx.fillRect(-2.25, -0.9, 4.5, 1.8);
+      ctx.fillStyle = '#101318';
+      ctx.font = '800 1.2px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('PIT', 0, 0.05);
+      ctx.restore();
+    }
+    if (near(box.x, box.y)) {
+      // White outline of the pit stop box on the lane.
+      ctx.save();
+      ctx.translate(box.x, box.y);
+      ctx.rotate(box.angle);
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+      ctx.lineWidth = 0.24;
+      ctx.strokeRect(-2.9, -1.75, 5.8, 3.5);
+      ctx.restore();
+    }
   }
 
   /** Yellow flag marshal posts near the incident, waving. */

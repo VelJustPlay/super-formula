@@ -6,7 +6,7 @@ Super Formula is a single-player, top-down 2D racing game for PC, phone and tabl
 
 ## Features
 
-- **Top-down racing** on 24 real circuits (based on real geo coordinates) with kerbs, gravel, pit lanes, grandstands, pit boards, marshal posts and a start/finish gantry.
+- **Top-down racing** on 24 real circuits (based on real geo coordinates) with kerbs, gravel, pit lanes along the main straight, grandstands, pit boards, marshal posts and a start/finish gantry.
 - **The 2026 grid:** 11 teams and 22 drivers with team colours, helmets, car numbers and performance levels.
 - **Two ways to race:**
   - **Quick Race** – simulated qualifying sets the grid, then straight to the race.
@@ -20,9 +20,11 @@ Super Formula is a single-player, top-down 2D racing game for PC, phone and tabl
   - Five red lights. Hold still until lights out.
   - If you start too early, you get a jump-start penalty under every rule set: **+5 s** (Relaxed, Standard) or **+10 s** (Strict, Zero tolerance).
   - Dry-tyre two-compound rule, mandatory pit stop in longer dry races, and tyre choice (Soft, Medium, Hard, Intermediate, Wet).
-  - Track limits judged like real racing: a wheel on the kerb is legal, two wheels over the white line is legal, and only a clear cut at a corner counts.
+  - Track limits judged like real racing: a wheel on the kerb is legal, two wheels over the white line is legal, and only a clear cut at a corner counts (all four wheels clearly over the line, for 0.4 s, at speed). Standard rules: 5 warnings, then +5 s; a qualifying lap is deleted after two cuts.
+  - Pit entry: box request with a live distance to the pit entry, a PIT board and entry line on track, and a stop box in the pit lane.
   - Smart stewards: incidents and cuts are reviewed before a decision, with warnings, time penalties or no further action.
   - Yellow flags, driver mistakes (off-track moments, spins, crashes), engine trouble and retirements (DNF).
+  - The player's car can break too: barrier hits and heavy contact add damage, a big hit ends the race, and engine trouble can stop the car for good. You can also retire from the pause menu.
   - Blue flags, contact damage, penalties and disqualification.
   - Edit HUD: from the pause menu, drag any panel to any place on the screen and hide or show it. This also works for the joystick, pedals and buttons on a phone.
   - Phone layout keeps the centre of the screen clear so you can see your car and the track, and easier steering with a wide centre dead zone and straight-line help.

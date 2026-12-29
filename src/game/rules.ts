@@ -30,14 +30,14 @@ export const STRICTNESS_ORDER: Strictness[] = ['relaxed', 'standard', 'strict', 
 export const RULES: Record<Strictness, RuleSet> = {
   relaxed: {
     id: 'relaxed', label: 'Relaxed', tag: 'Race Director in a good mood', bars: 1,
-    summary: 'Warnings for track limits and contact. Jump starts are always penalised. Qualifying lap deleted only after two cuts.',
-    trackWarnLimit: 6, trackPenalty: 0, qualiCuts: 2, collisionFirstWarning: true, collisionPenalty: 0, heavyCollisionPenalty: 0,
+    summary: 'Warnings only for track limits and contact. Jump starts are always penalised. Qualifying lap deleted only after three cuts.',
+    trackWarnLimit: 8, trackPenalty: 0, qualiCuts: 3, collisionFirstWarning: true, collisionPenalty: 0, heavyCollisionPenalty: 0,
     contactThreshold: 8, falseStartPenalty: 5, blueFlagGrace: 99, blueFlagPenalty: 0, unsafeReleasePenalty: 0,
   },
   standard: {
     id: 'standard', label: 'Standard FIA', tag: 'Real-world race control', bars: 2,
-    summary: 'Real-race practice: a wheel on the kerb is fine, only all four wheels clearly over the white line at a corner count. Lap deleted in qualifying; 3 warnings then +5s in the race. Stewards review contact and jump starts.',
-    trackWarnLimit: 3, trackPenalty: 5, qualiCuts: 1, collisionFirstWarning: true, collisionPenalty: 5, heavyCollisionPenalty: 5,
+    summary: 'Real-race practice: two wheels over the white line are legal, only all four wheels clearly over the line at a corner in a fast cut count. Qualifying lap deleted after two cuts; 5 warnings then +5s in the race. Stewards review contact and jump starts.',
+    trackWarnLimit: 5, trackPenalty: 5, qualiCuts: 2, collisionFirstWarning: true, collisionPenalty: 5, heavyCollisionPenalty: 5,
     contactThreshold: 7, falseStartPenalty: 5, blueFlagGrace: 6, blueFlagPenalty: 5, unsafeReleasePenalty: 5,
   },
   strict: {

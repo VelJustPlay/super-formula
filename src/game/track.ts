@@ -92,6 +92,12 @@ export class Track {
   readonly pitWallOffset: number;
   readonly pitLength: number;
   readonly pitBoxU: number;
+  /** Distance that the pit lane needs to move fully to the side at the entry and at the exit. */
+  readonly pitShiftIn: number;
+  readonly pitShiftOut: number;
+  /** Length of the main straight (the straight with the start/finish line), before and after the line. */
+  readonly mainBack: number;
+  readonly mainFwd: number;
   readonly pitPath: PitSample[] = [];
 
   constructor(def: TrackDef) {
@@ -122,17 +128,25 @@ export class Track {
 
     this.computeFrames();
     this.computeCurvature();
+    // The main straight is the straight that holds the start/finish line. The pit lane lives here.
+    const main = this.scanMainStraight();
+    this.mainBack = main.back;
+    this.mainFwd = main.fwd;
     this.computeCornerWidth();
     this.computeRacingLine();
     this.computeZones();
     this.computeSpeedProfile();
     this.computeBounds();
 
-    // Pit lane geometry. Entry and exit distances scale with lap length.
-    const entryLen = clamp(this.L * 0.075, 180, 420);
-    const exitLen = clamp(this.L * 0.045, 120, 260);
-    this.pitEntryS = mod(this.L - entryLen, this.L);
-    this.pitExitS = exitLen;
+    // Pit lane along the main straight, like a real circuit: it leaves the outer edge of the
+    // track near the start of the main straight, runs past the pit boxes at the start line,
+    // and merges back before the first corner.
+    const entryBefore = clamp(Math.min(this.mainBack - 25, 420), 110, 420);
+    const exitAfter = clamp(Math.min(this.mainFwd - 18, clamp(this.L * 0.045, 120, 260)), 22, 260);
+    this.pitShiftIn = clamp(entryBefore - 87, 35, 115);
+    this.pitShiftOut = clamp(exitAfter - 5, 18, 100);
+    this.pitEntryS = mod(this.L - entryBefore, this.L);
+    this.pitExitS = exitAfter;
     this.pitBoxS = mod(this.L - 42, this.L);
     this.pitLaneOffset = this.halfWidth + 5.2;
     this.pitWallOffset = this.halfWidth + 1.3;
@@ -286,10 +300,31 @@ export class Track {
    * room on both sides; the extra width blends in and out gently. The start/finish straight
    * and the pit lane keep the base width.
    */
+  /**
+   * Find the straight that holds the start/finish line. Start with a strict curvature test
+   * and loosen it until the straight is at least 300 m long (Monaco has a gentle bend on its
+   * start straight).
+   */
+  private scanMainStraight(): { back: number; fwd: number } {
+    const { N, kappaSmooth, ds, L } = this;
+    const k = (i: number) => Math.abs(kappaSmooth[((i % N) + N) % N]);
+    const scan = (th: number) => {
+      let back = 0;
+      let fwd = 0;
+      while (back < L / 2 && k(-Math.round(back / ds) - 1) < th && k(-Math.round(back / ds)) < th) back += ds;
+      while (fwd < L / 2 && k(Math.round((fwd + ds) / ds)) < th && k(Math.round(fwd / ds)) < th) fwd += ds;
+      return { back, fwd };
+    };
+    let res = scan(0.0032);
+    for (const th of [0.0032, 0.0045, 0.006, 0.008, 0.012, 0.016, 0.02, 0.03]) {
+      res = scan(th);
+      if (res.back + res.fwd >= 300) break;
+    }
+    return res;
+  }
+
   private computeCornerWidth(): void {
     const { N, halfWidth, kappaSmooth, L } = this;
-    const entryLen = clamp(L * 0.075, 180, 420);
-    const exitLen = clamp(L * 0.045, 120, 260);
     const raw = new Float64Array(N);
     for (let i = 0; i < N; i++) {
       const k = Math.abs(kappaSmooth[i]);
@@ -297,7 +332,7 @@ export class Track {
       raw[i] = clamp((k - 0.0062) / 0.011, 0, 1);
       const s = i * this.ds;
       // Keep the pit lane and the start grid at the base width.
-      if (s > L - entryLen - 90 || s < exitLen + 90) raw[i] = 0;
+      if (s > L - this.mainBack - 30 || s < this.mainFwd + 30) raw[i] = 0;
     }
     // Smooth the extra width over about 40 m each way so the road edges flow.
     const r = 13;
@@ -490,8 +525,8 @@ export class Track {
    * and merges back just inside the edge at the exit, so it never starts in the middle of the track.
    */
   private pitOffsetForP(p: number): number {
-    const shiftIn = Math.min(115, (this.pitLength - 30) * 0.35);
-    const shiftOut = Math.min(100, (this.pitLength - 30) * 0.3);
+    const shiftIn = this.pitShiftIn;
+    const shiftOut = this.pitShiftOut;
     const endP = this.L + this.pitExitS;
     const entryD = this.halfWidth;
     const exitD = this.halfWidth * 0.72;
@@ -511,7 +546,7 @@ export class Track {
 
   private choosePitSide(): 1 | -1 {
     const test = (side: 1 | -1): number => {
-      const local = Math.max(110, (this.pitLength - 30) * 0.35);
+      const local = Math.max(110, this.pitShiftIn, this.pitShiftOut);
       const endP = this.L + this.pitExitS;
       let minClear = Infinity;
       for (let k = 0; k <= 36; k++) {
@@ -519,8 +554,8 @@ export class Track {
         const s = mod(p, this.L);
         let offK: number;
         let edgeD = this.halfWidth * 0.72;
-        if (p <= this.pitEntryS + 115) { offK = smoothstep((p - this.pitEntryS) / 115); edgeD = this.halfWidth; }
-        else if (p >= endP - 100) { offK = smoothstep((endP - p) / 100); edgeD = this.halfWidth * 0.72; }
+        if (p <= this.pitEntryS + this.pitShiftIn) { offK = smoothstep((p - this.pitEntryS) / this.pitShiftIn); edgeD = this.halfWidth; }
+        else if (p >= endP - this.pitShiftOut) { offK = smoothstep((endP - p) / this.pitShiftOut); edgeD = this.halfWidth * 0.72; }
         else offK = 1;
         const d = side * (edgeD + (this.pitLaneOffset - edgeD) * offK);
         const pos = this.posAt(s, d);
@@ -647,6 +682,11 @@ export class Track {
       if (!corner[i]) continue;
       for (let k = -8; k <= 22; k++) limit[(i + k + N) % N] = 1;
     }
+    // No track limits on the main straight (start grid and pit lane).
+    const backIdx = Math.ceil(this.mainBack / this.ds);
+    const fwdIdx = Math.ceil(this.mainFwd / this.ds);
+    for (let k = 0; k <= backIdx; k++) limit[(this.N - k) % this.N] = 0;
+    for (let k = 0; k <= fwdIdx; k++) limit[k % this.N] = 0;
     this.limitZone.set(limit);
   }
 

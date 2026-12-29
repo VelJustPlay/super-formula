@@ -136,6 +136,8 @@ export interface CarState {
   /** Race distance (m) where a mechanical problem starts; Infinity means none. */
   mechAt: number;
   engineTrouble: boolean;
+  /** Race time when a damaged engine stops for good (Infinity = never). */
+  mechFailAt: number;
 }
 
 const STEP = 1 / 120;
@@ -270,7 +272,7 @@ export class RaceEngine {
       finished: false, finishTime: null, dsq: false, dsqReason: null,
       aiPaceFactor: pace, aiLineBias: 0, launchDelay: 0, nextPitLap: Infinity, passOffset: 0, passOffsetTarget: 0, passTimer: 0,
       ghostFactor: pace, topSpeed: 0, damage: 0,
-      retired: false, retireReason: null, pushedTime: 0, spinUntil: 0, spinCrash: false, spinSide: 1, mechAt: Infinity, engineTrouble: false,
+      retired: false, retireReason: null, pushedTime: 0, spinUntil: 0, spinCrash: false, spinSide: 1, mechAt: Infinity, engineTrouble: false, mechFailAt: Infinity,
     };
   }
 
@@ -333,6 +335,11 @@ export class RaceEngine {
         const hazard = 0.0026 / this.track.L; // chance per metre
         const failDist = -Math.log(Math.max(1e-6, 1 - this.rng())) / hazard;
         car.mechAt = failDist < this.totalLaps * this.track.L * 1.02 ? failDist : Infinity;
+      } else if (this.totalLaps >= 3) {
+        // The player's car can break too, but less often than the 21 rival cars together.
+        const hazard = 0.0021 / this.track.L;
+        const failDist = -Math.log(Math.max(1e-6, 1 - this.rng())) / hazard;
+        car.mechAt = failDist < this.totalLaps * this.track.L * 0.99 ? failDist : Infinity;
       }
       // Race-start tyre allocation.
       let startTyre: Compound;
@@ -500,16 +507,33 @@ export class RaceEngine {
     this.emitSnapshot();
   }
 
+  /** Retire the player's car from the race (from the pause menu). */
+  retirePlayer(): void {
+    if (this.mode !== 'race' || this.phase !== 'racing' || this.player.retired || this.player.finished) return;
+    this.retireCar(this.player, 'Retired from the race');
+    this.finishRace();
+  }
+
   togglePitRequest(): void {
     if (this.mode !== 'race' || this.phase !== 'racing' || this.paused) return;
     const p = this.player;
-    if (p.inPit || p.finished) return;
+    if (p.inPit || p.finished || p.retired) return;
     if (p.boxRequested) {
       p.boxRequested = false;
       this.addMessage('BOX CANCELLED — STAY OUT', 'info');
     } else {
       p.boxRequested = true;
-      this.addMessage(`BOX THIS LAP — ${TYRES[p.nextTyre].name.toUpperCase()} READY`, 'info');
+      // Tell the player clearly if the pit entry for this lap has already gone past.
+      const s = mod(p.dist, this.track.L);
+      const toEntry = mod(this.track.pitEntryS - s, this.track.L);
+      const toLine = this.track.L - s;
+      const nextLap = p.dist >= 0 && toEntry > toLine - 10;
+      this.addMessage(
+        nextLap
+          ? `BOX NEXT LAP — ${TYRES[p.nextTyre].name.toUpperCase()} READY (PIT ENTRY FOR THIS LAP ALREADY PASSED)`
+          : `BOX THIS LAP — ${TYRES[p.nextTyre].name.toUpperCase()} READY`,
+        'info',
+      );
     }
     this.callbacks.onFx?.('radio');
     this.emitSnapshot();
@@ -619,7 +643,7 @@ export class RaceEngine {
     this.computeGaps();
     if (this.mode === 'race' && this.phase === 'racing') this.updateEngineer();
 
-    if (this.phase === 'racing' && this.player.finished) {
+    if (this.phase === 'racing' && (this.player.finished || (this.mode === 'race' && this.player.retired))) {
       this.finishRace();
     }
   }
@@ -689,7 +713,7 @@ export class RaceEngine {
 
   private stepPlayer(dt: number): void {
     const car = this.player;
-    if (car.finished) return;
+    if (car.finished || car.retired) return;
     // Full assists: the crew calls the mandatory pit stop and fits a legal compound.
     if (this.fullAssist && this.mode === 'race' && this.mandatoryPit && this.phase === 'racing' && !car.inPit && !car.boxRequested && car.stops === 0) {
       if (!Number.isFinite(car.nextPitLap)) car.nextPitLap = clamp(Math.round(this.totalLaps * 0.44), 2, Math.max(2, this.totalLaps - 1));
@@ -699,6 +723,24 @@ export class RaceEngine {
         car.nextPitLap = Infinity; // one crew-called stop is enough with full assists
         this.addMessage(`CREW CALL: BOX THIS LAP — ${TYRES[car.nextTyre].name.toUpperCase()} READY`, 'info', 'mechanic');
         this.callbacks.onFx?.('radio');
+      }
+    }
+    // The player's car can break too: a sudden engine failure, or a loss of power that
+    // gets worse until the engine stops.
+    if (this.mode === 'race' && this.phase === 'racing' && !car.inPit) {
+      if (car.mechAt !== Infinity && car.dist >= car.mechAt) {
+        car.mechAt = Infinity;
+        if (this.rng() < 0.4) {
+          this.retireCar(car, 'Engine');
+          return;
+        }
+        car.engineTrouble = true;
+        car.mechFailAt = this.raceTime + 25 + this.rng() * 40;
+        this.addMessage('ENGINE TROUBLE — LOSS OF POWER AND SMOKE FROM THE BACK OF THE CAR. KEEP GOING OR RETIRE FROM THE PAUSE MENU.', 'flag', 'control');
+        this.callbacks.onFx?.('radio');
+      } else if (car.engineTrouble && this.raceTime >= car.mechFailAt) {
+        this.retireCar(car, 'Engine');
+        return;
       }
     }
     if (car.inPit) {
@@ -769,7 +811,7 @@ export class RaceEngine {
     const suit = tyreSuitability(car.tyre, this.wetness);
     const progressFrac = this.mode === 'race' ? clamp(car.dist / (this.totalLaps * this.track.L), 0, 1) : 0;
     const fuelMult = this.mode === 'race' ? 0.992 + 0.008 * progressFrac : 1;
-    const damageMult = 1 - 0.07 * car.damage;
+    const damageMult = 1 - 0.1 * car.damage;
     const gripMult = this.teamFactor * wearGrip * suit * fuelMult * damageMult;
     const surfaceGrip = offTrack ? 0.84 : 1;
     const maxLat = (LAT_A + LAT_B * v * v) * gripMult * surfaceGrip;
@@ -794,7 +836,7 @@ export class RaceEngine {
 
     // Longitudinal forces.
     const traction = 0.72 + 0.28 * suit * wearGrip;
-    let engine = ENGINE_POWER * this.teamFactor * fuelMult * traction * damageMult * (straight ? 1.06 : 1) * Math.max(0, 1 - v / TOP_REF) * throttle;
+    let engine = ENGINE_POWER * this.teamFactor * fuelMult * traction * damageMult * (car.engineTrouble ? 0.82 : 1) * (straight ? 1.06 : 1) * Math.max(0, 1 - v / TOP_REF) * throttle;
     if (active) engine += 4.0 * this.teamFactor * traction;
     if (offTrack) engine *= 0.72;
     const drag = 0.25 + (straight ? 0.000065 : 0.00013) * v * v + (offTrack ? 0.5 + 0.035 * v : 0);
@@ -813,6 +855,7 @@ export class RaceEngine {
     car.idxHint = info.idx;
     if (Math.abs(info.d) > this.track.limit - 1.05) {
       this.collideBarrier(car, info);
+      if (car.retired) return;
       info = this.track.nearest(car.x, car.y, car.idxHint);
       car.idxHint = info.idx;
     }
@@ -859,11 +902,17 @@ export class RaceEngine {
       car.angle = wrapAngle(tangent - side * 0.055);
       car.v *= clamp(1 - impact * (this.fullAssist ? 0.014 : 0.024), 0.6, 1);
       if (impact > 5 && !this.fullAssist) {
-        const dmg = clamp(impact * 0.012, 0, 0.2);
-        car.damage = clamp(car.damage + dmg, 0, 1);
+        // A hard hit into the barrier breaks the car. Lighter hits add damage; when the
+        // damage is too high, the car is out of the race.
+        const dmg = clamp((impact - 5) * 0.016, 0, 0.4);
+        car.damage += dmg;
         this.shake = Math.max(this.shake, clamp(impact * 0.06, 0.2, 1.4));
         this.fxQueue.push({ type: 'sparks', x: car.x, y: car.y, angle: car.angle, strength: clamp(impact / 15, 0.3, 1.2) });
         this.callbacks.onFx?.('impact', clamp(impact / 20, 0.2, 1));
+        if (this.mode === 'race' && (impact > 26 || car.damage >= 1)) {
+          car.damage = 1;
+          this.retireCar(car, 'Crash');
+        }
       } else {
         this.fxQueue.push({ type: 'sparks', x: car.x, y: car.y, angle: car.angle, strength: 0.25 });
       }
@@ -887,11 +936,13 @@ export class RaceEngine {
     // The car is 2.0 m wide. When the car centre is more than 1.0 m past the white line,
     // all four wheels are over the line. Two wheels over the line is legal, like in real
     // racing. The 0.02 m margin covers the bodywork.
-    const clearOver = Math.abs(car.d) > hw + 1.02;
-    const judged = clearOver && T.isLimitZone(s) && car.pushedTime <= 0 && car.contactCooldown <= 0.1 && !car.inPit;
+    // The body is 2.0 m wide, so the whole car is clearly over the line when the centre is
+    // more than 1.12 m past it. A slow car that has spun or is crawling back gains nothing.
+    const clearOver = Math.abs(car.d) > hw + 1.12;
+    const judged = clearOver && T.isLimitZone(s) && car.pushedTime <= 0 && car.contactCooldown <= 0.1 && !car.inPit && car.v > 10;
     if (judged) {
       car.offtrackTime += dt;
-      if (car.offtrackTime > 0.3 && !car.offtrackExcursion) {
+      if (car.offtrackTime > 0.4 && !car.offtrackExcursion) {
         car.offtrackExcursion = true;
         if (this.mode === 'quali') {
           car.lapCuts++;
@@ -933,7 +984,8 @@ export class RaceEngine {
         });
       }
     } else {
-      this.addMessage('TRACK LIMITS — RACE DIRECTOR ISSUES FINAL WARNING', 'warn', 'control');
+      // Warnings-only rules: no time penalty, just a note.
+      this.addMessage(`TRACK LIMITS: ${n} CUTS — NO PENALTY UNDER THESE RULES`, 'info', 'control');
     }
   }
 
@@ -1269,10 +1321,11 @@ export class RaceEngine {
     car.gapAheadText = 'DNF';
     car.interval = null;
     if (this.mode === 'race') {
-      this.addMessage(`${car.driver.code.toUpperCase()} IS OUT — ${reason.toUpperCase()}`, 'flag', 'control');
+      this.addMessage(`${car.isPlayer ? 'YOU ARE OUT' : `${car.driver.code.toUpperCase()} IS OUT`} — ${reason.toUpperCase()}`, 'flag', 'control');
       this.fxQueue.push({ type: 'smoke', x: car.x, y: car.y, strength: 1 });
       this.callbacks.onFx?.('radio');
-      this.triggerYellow(s, 14);
+      // The player's retirement ends the session at once, so only rival cars bring out a yellow.
+      if (!car.isPlayer) this.triggerYellow(s, 14);
     }
   }
 
@@ -1556,7 +1609,7 @@ export class RaceEngine {
 
   private updateBlueFlag(dt: number): void {
     const p = this.player;
-    if (this.mode !== 'race' || p.finished || p.inPit) {
+    if (this.mode !== 'race' || p.finished || p.inPit || p.retired) {
       p.blueFlagActive = false;
       p.blueFlagTime = 0;
       return;
@@ -1865,6 +1918,7 @@ export class RaceEngine {
       for (let j = i + 1; j < cars.length; j++) {
         const a = cars[i];
         const b = cars[j];
+        if (a.retired || b.retired) continue;
         // Quick broad-phase.
         const dxc = a.x - b.x;
         const dyc = a.y - b.y;
@@ -1904,13 +1958,25 @@ export class RaceEngine {
             a.bumpCooldown = 0.28;
             fresh = true;
             a.v *= 1 - Math.min(0.2, approachSpeed * 0.01);
-            if (approachSpeed > 6 && (a.isPlayer || b.isPlayer || this.raceTime > 15)) a.damage = clamp(a.damage + approachSpeed * 0.0025, 0, 1);
+            if (approachSpeed > 6 && (a.isPlayer || b.isPlayer || this.raceTime > 15)) {
+              a.damage += approachSpeed * (a.isPlayer ? 0.006 : 0.0025);
+              if (this.mode === 'race' && a.isPlayer && a.damage >= 1) {
+                a.damage = 1;
+                this.retireCar(a, 'Crash');
+              }
+            }
           }
           if (b.bumpCooldown <= 0) {
             b.bumpCooldown = 0.28;
             fresh = true;
             b.v *= 1 - Math.min(0.2, approachSpeed * 0.01);
-            if (approachSpeed > 6 && (a.isPlayer || b.isPlayer || this.raceTime > 15)) b.damage = clamp(b.damage + approachSpeed * 0.0025, 0, 1);
+            if (approachSpeed > 6 && (a.isPlayer || b.isPlayer || this.raceTime > 15)) {
+              b.damage += approachSpeed * (b.isPlayer ? 0.006 : 0.0025);
+              if (this.mode === 'race' && b.isPlayer && b.damage >= 1) {
+                b.damage = 1;
+                this.retireCar(b, 'Crash');
+              }
+            }
           }
           const mx = (a.x + b.x) / 2;
           const my = (a.y + b.y) / 2;
@@ -2184,7 +2250,7 @@ export class RaceEngine {
   private updateEngineer(): void {
     if (this.mode !== 'race' || this.phase !== 'racing') return;
     const p = this.player;
-    if (p.finished) return;
+    if (p.finished || p.retired) return;
     const now = this.raceTime;
 
     if (!this.startCallDone) {
@@ -2328,6 +2394,17 @@ export class RaceEngine {
     };
   }
 
+  /** Metres to the pit entry for this lap, or null when the entry has gone past or no stop is planned. */
+  private pitEntryDistanceFor(p: CarState): number | null {
+    if (this.mode !== 'race' || !p.boxRequested || p.inPit || p.retired || p.finished) return null;
+    if (p.dist < 0) return mod(this.track.pitEntryS - mod(p.dist, this.track.L), this.track.L);
+    const toEntry = mod(this.track.pitEntryS - mod(p.dist, this.track.L), this.track.L);
+    const toLine = this.track.L - mod(p.dist, this.track.L);
+    // The entry of this lap is 25-420 m before the line. If the line is closer than the
+    // entry, the car has already gone past the pit entry and boxes on the next lap.
+    return toEntry > toLine - 10 ? null : toEntry;
+  }
+
   private playerSnapshot(): PlayerSnapshot {
     const p = this.player;
     const lapTime = this.phase === 'racing' ? Math.max(0, this.raceTime - p.lapStartTime) : 0;
@@ -2372,6 +2449,9 @@ export class RaceEngine {
       sectors: [...p.sectors],
       trackLimitCuts: p.trackLimitStrikes,
       trackLimitWarnLimit: this.rules.trackWarnLimit,
+      qualiCutLimit: this.rules.qualiCuts,
+      pitEntryDistance: this.pitEntryDistanceFor(p),
+      pitEntrySide: this.track.pitSide === 1 ? 'right' : 'left',
       blueFlag: p.blueFlagActive,
       offTrack: !p.inPit && Math.abs(p.d) > this.track.halfWidthAt(p.dist) + 0.15,
       damage: p.damage,
