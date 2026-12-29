@@ -132,6 +132,9 @@ kbd {
 .btn-secondary:hover { border-color: rgba(255, 255, 255, 0.36); background: rgba(255, 255, 255, 0.12); }
 .btn-ghost { border-color: var(--line); color: var(--muted); background: rgba(255, 255, 255, 0.02); }
 .btn-ghost:hover { color: var(--text); border-color: var(--line-strong); background: rgba(255, 255, 255, 0.06); }
+.btn-discord { color: #fff; border-color: #5865f2; background: #5865f2; text-decoration: none; }
+.btn-discord:hover { color: #fff; border-color: #4752c4; background: #4752c4; }
+.btn-discord .ico { fill: currentColor; stroke: none; }
 .btn-sm { padding: 9px 13px; font-size: 0.88rem; border-radius: 10px; gap: 7px; }
 .btn-sm .ico { width: 15px; height: 15px; }
 .btn-lg { padding: 15px 26px; font-size: 1.22rem; border-radius: 14px; }

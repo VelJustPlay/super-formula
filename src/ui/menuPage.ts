@@ -59,6 +59,7 @@ export function menuMarkup(save: SaveData, account: { username: string | null; c
           </div>
         </div>
         <div class="menu-mini-actions">
+          <a class="btn btn-discord btn-sm" href="https://discord.gg/jx3RhUfqHh" target="_blank" rel="noopener noreferrer" title="Join the Super Formula Discord server" aria-label="Join the Discord server (opens in a new tab)">${icon('discord')}JOIN THE DISCORD SERVER</a>
           <button class="btn btn-ghost btn-sm" id="btn-settings" type="button">${icon('settings')}SETTINGS</button>
           <button class="btn btn-ghost btn-sm" id="btn-legal" type="button">${icon('info')}LEGAL &amp; PRIVACY</button>
         </div>
