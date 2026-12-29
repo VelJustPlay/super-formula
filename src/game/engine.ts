@@ -216,8 +216,12 @@ export class RaceEngine {
   private lastEngineerAt = -99;
   private lastEngineerPos = 0;
   private lastEngineerLap = -1;
+  private lastEngineerStops = 0;
+  private lastEngineerGapKey = '';
+  private lastEngineerInPit = false;
   private lastPitCallLap = -1;
-  private lastTyreWarnLap = -1;
+  private tyreWarnStop = -1;
+  private tyreWarnStage = 0;
   private pitSeq = 0;
   /** Stewards' pending decisions: each one runs when its review time is reached. */
   private reviews: { at: number; run: () => void }[] = [];
@@ -540,6 +544,11 @@ export class RaceEngine {
       this.startCallDone = false;
       this.lastEngineerAt = -99;
       this.lastEngineerPos = 0;
+      this.lastEngineerStops = 0;
+      this.lastEngineerGapKey = '';
+      this.lastEngineerInPit = false;
+      this.tyreWarnStop = -1;
+      this.tyreWarnStage = 0;
       this.addMessage('GET READY — LIGHTS COMING ON. DO NOT MOVE EARLY.', 'info', 'mechanic');
       this.callbacks.onFx?.('radio');
     } else {
@@ -2401,7 +2410,7 @@ export class RaceEngine {
     return clamp(Math.round(this.totalLaps * 0.45), 2, Math.max(2, this.totalLaps - 1));
   }
 
-  /** Live updates from the pit wall mechanic: position, gaps, tyres, pit window and warnings. */
+  /** Live updates from the pit wall mechanic: short calls, only when they add something new. */
   private updateEngineer(): void {
     if (this.mode !== 'race' || this.phase !== 'racing') return;
     const p = this.player;
@@ -2412,46 +2421,62 @@ export class RaceEngine {
       if (now < 1.4) return;
       this.startCallDone = true;
       this.lastEngineerPos = p.position;
+      this.lastEngineerStops = p.stops;
       this.lastEngineerAt = now;
-      this.say(`You are P${p.position} after the start. Keep it clean and look after the tyres.`, 'info');
+      this.say(`You are P${p.position} after the start. Look after the tyres.`, 'info');
       return;
     }
 
-    // Position changes.
-    if (p.position !== this.lastEngineerPos && now - this.lastEngineerAt > 5 && !p.inPit) {
+    // Pit stops change the order. Do not call them place gains or losses.
+    if (p.inPit) {
+      this.lastEngineerPos = p.position;
+      this.lastEngineerInPit = true;
+      this.lastEngineerStops = p.stops;
+      return;
+    }
+    if (this.lastEngineerInPit || p.stops !== this.lastEngineerStops) {
+      this.lastEngineerInPit = false;
+      this.lastEngineerStops = p.stops;
+      this.lastEngineerPos = p.position;
+    } else if (p.position !== this.lastEngineerPos && now - this.lastEngineerAt > 10) {
       const gained = p.position < this.lastEngineerPos;
       this.lastEngineerPos = p.position;
-      if (gained) this.say(`You're up to P${p.position}! ${this.gapCall()}`, 'good');
-      else this.say(`We've lost a place: P${p.position} now. Push to get it back.`, 'warn');
       this.lastEngineerAt = now;
+      if (gained) this.say(`You're up to P${p.position}.`, 'good');
+      else this.say(`You've dropped to P${p.position}.`, 'warn');
       return;
     }
-    this.lastEngineerPos = p.position;
 
-    // Pit window calls.
+    // Pit window calls use the tyre that is actually fitted next.
     const recLap = this.recommendedPitLap();
     if (recLap != null && !p.boxRequested && !p.inPit) {
       const lapNow = p.lapsCompleted + 1;
+      const tyre = TYRES[p.nextTyre].name;
       if (lapNow === recLap && this.lastPitCallLap !== p.lapsCompleted) {
         this.lastPitCallLap = p.lapsCompleted;
-        const tyre = TYRES[this.suggestNextTyre(p, p.tyre, false)].name.toLowerCase();
         this.lastEngineerAt = now;
-        this.say(`Box this lap. Press P to confirm. We have ${tyre} tyres ready.`, 'info');
+        this.say(`Box this lap. Press P to confirm. ${tyre} tyres are ready.`, 'info');
         return;
       }
       if (lapNow === recLap - 1 && now - this.lastEngineerAt > 9) {
         this.lastEngineerAt = now;
-        this.say(`Pit window opens next lap. ${TYRES[p.nextTyre].name} tyres are ready.`, 'info');
+        this.say(`Pit window opens next lap. ${tyre} tyres are ready.`, 'info');
         return;
       }
     }
 
-    // Tyre life warning.
+    // Tyre life warning: one short call at two laps of life, one at one lap.
     const lapsLeft = this.tyreLapsLeft(p);
-    if (lapsLeft <= 2 && p.lapsCompleted >= 2 && this.lastTyreWarnLap !== p.lapsCompleted && now - this.lastEngineerAt > 4) {
-      this.lastTyreWarnLap = p.lapsCompleted;
+    if (p.stops !== this.tyreWarnStop) {
+      this.tyreWarnStop = p.stops;
+      this.tyreWarnStage = 0;
+    }
+    const warnStage = lapsLeft <= 1.2 ? 2 : lapsLeft <= 2.2 ? 1 : 0;
+    if (warnStage > this.tyreWarnStage && p.lapsCompleted >= 2 && now - this.lastEngineerAt > 6) {
+      this.tyreWarnStage = warnStage;
       this.lastEngineerAt = now;
-      this.say(`Tyres are at the end of their life: about ${Math.round(lapsLeft)} laps left. Box this lap if you can.`, 'warn');
+      if (warnStage >= 2) this.say('Tyres are almost gone. Box this lap if you can.', 'warn');
+      else this.say(`Tyres are at the end of their life: about ${Math.max(1, Math.round(lapsLeft))} laps left. Box this lap if you can.`, 'warn');
       return;
     }
 
@@ -2463,27 +2488,76 @@ export class RaceEngine {
       return;
     }
 
-    // Periodic live updates.
-    if (now - this.lastEngineerAt < 13) return;
+    // Periodic updates: at most one call every 28 seconds.
+    if (now - this.lastEngineerAt < 28) return;
     this.lastEngineerAt = now;
-    const info = this.engineerInfoIndex++ % 6;
-    if (info === 0) this.say(this.gapCall());
-    else if (info === 1) this.say(`Tyres: ${TYRES[p.tyre].name.toLowerCase()}, about ${Math.round(lapsLeft)} laps of life left.`);
-    else if (info === 2) this.say(`Lap ${Math.min(this.totalLaps, p.lapsCompleted + 1)} of ${this.totalLaps}. ${p.position === 1 ? 'You are leading.' : `You are P${p.position}.`}`);
-    else if (info === 3 && recLap != null) this.say(`Remember the two-compound rule. Plan to box around lap ${recLap}.`);
-    else if (info === 4) this.say(p.ers < 0.25 ? 'Battery is low. Save it on the straights.' : `ERS at ${Math.round(p.ers * 100)} percent. Use it when you can.`);
-    else if (info === 5 && this.fastestLap) this.say(`Fastest lap is ${formatLapTime(this.fastestLap.time)} for ${DRIVER_MAP[this.fastestLap.driverId]?.lastName ?? 'the leader'}.`);
-    else this.say(this.gapCall());
+    const gapKey = `${p.position}|${p.gapAheadText}|${p.gapBehindText}`;
+    const info = this.engineerInfoIndex++ % 5;
+    if (info === 0) {
+      if (gapKey === this.lastEngineerGapKey) return;
+      this.lastEngineerGapKey = gapKey;
+      this.say(this.gapCall());
+    } else if (info === 1) {
+      if (lapsLeft > 8) return;
+      this.say(this.tyreCall(lapsLeft));
+    } else if (info === 2) {
+      const lap = Math.min(this.totalLaps, p.lapsCompleted + 1);
+      this.say(p.position === 1 ? `Lap ${lap} of ${this.totalLaps}. You are leading.` : `Lap ${lap} of ${this.totalLaps}. You are P${p.position}.`);
+    } else if (info === 3) {
+      if (recLap == null) return;
+      this.say(`Remember the two-compound rule. Plan to box around lap ${recLap}.`);
+    } else if (p.ers < 0.25) {
+      this.say('ERS is low. It charges under braking.');
+    } else {
+      this.say(`ERS at ${Math.round(p.ers * 100)} percent.`);
+    }
+  }
+
+  /** Read a gap string such as '+0.532' or '+1 LAP'. */
+  private gapParts(text: string): { laps: number; seconds: number } | null {
+    const clean = text.replace('+', '').trim();
+    if (!clean || clean === '—' || clean === 'LEADER' || clean === 'DNF') return null;
+    const lapMatch = /^(\d+)\s*LAPS?$/i.exec(clean);
+    if (lapMatch) return { laps: Number(lapMatch[1]), seconds: 0 };
+    const sec = Number(clean);
+    return Number.isFinite(sec) ? { laps: 0, seconds: sec } : null;
+  }
+
+  private secondsText(seconds: number): string {
+    const rounded = Math.round(seconds * 10) / 10;
+    if (rounded < 0.1) return 'less than a tenth of a second';
+    return `${rounded.toFixed(1)} seconds`;
+  }
+
+  private lapsText(laps: number): string {
+    return laps <= 1 ? 'one lap' : `${laps} laps`;
+  }
+
+  private tyreCall(lapsLeft: number): string {
+    const p = this.player;
+    const name = TYRES[p.tyre].name;
+    if (lapsLeft <= 1.2) return `${name} tyres are almost gone: less than one lap left.`;
+    return `${name} tyres: about ${Math.max(1, Math.round(lapsLeft))} laps of life left.`;
   }
 
   private gapCall(): string {
     const p = this.player;
-    const behind = p.gapBehindText.replace('+', '').replace(' LAPS', ' laps').replace(' LAP', ' lap');
-    if (p.position === 1) return behind && behind !== '—' ? `You lead by ${behind}.` : 'You are leading the race.';
-    const ahead = p.gapAheadText.replace('+', '').replace(' LAPS', ' laps').replace(' LAP', ' lap');
-    const parts = [`P${p.position}.`];
-    if (ahead && ahead !== '—') parts.push(`${ahead} behind the car ahead.`);
-    if (behind && behind !== '—') parts.push(`${behind} to the car behind.`);
+    const ahead = this.gapParts(p.gapAheadText);
+    const behind = this.gapParts(p.gapBehindText);
+    if (p.position === 1) {
+      if (!behind) return 'You are leading.';
+      if (behind.laps > 0) return `You lead by ${this.lapsText(behind.laps)}.`;
+      return `You lead by ${this.secondsText(behind.seconds)}.`;
+    }
+    const parts = [`You are P${p.position}.`];
+    if (ahead) {
+      if (ahead.laps > 0) parts.push(`You are ${this.lapsText(ahead.laps)} behind the car ahead.`);
+      else parts.push(`${this.secondsText(ahead.seconds)} behind the car ahead.`);
+    }
+    if (behind) {
+      if (behind.laps > 0) parts.push(`The car behind is ${this.lapsText(behind.laps)} down.`);
+      else parts.push(`${this.secondsText(behind.seconds)} to the car behind.`);
+    }
     return parts.join(' ');
   }
 

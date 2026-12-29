@@ -48,18 +48,24 @@ export class GameAudio {
       return null;
     }
     if (!voices.length) return null;
-    const good = ['natural', 'neural', 'premium', 'enhanced', 'siri', 'google', 'libby', 'sonia', 'serena', 'kate', 'samantha', 'aria', 'jenny', 'michelle', 'ryan', 'daniel', 'oliver', 'female'];
+    const quality = ['natural', 'neural', 'premium', 'enhanced', 'siri'];
+    const good = ['libby', 'sonia', 'serena', 'kate', 'samantha', 'aria', 'jenny', 'michelle', 'maya', 'emma', 'olivia', 'ava', 'allison', 'female', 'google', 'ryan', 'daniel', 'oliver'];
+    const robotic = /(espeak|festival|pico|compact|robot|novelty|whisper|bells|bubbles|cellos|wobble|organ|trinoids|zarvox|albert|bad news|good news|jester|boing|superstar)/i;
     let best: SpeechSynthesisVoice | null = null;
     let bestScore = -1;
     for (const v of voices) {
       if (!/^en[-_]/i.test(v.lang)) continue;
+      if (robotic.test(v.name)) continue;
       let score = 10;
       const name = v.name.toLowerCase();
+      const q = quality.findIndex((w) => name.includes(w));
+      if (q >= 0) score += 46 - q * 2;
       const hit = good.findIndex((w) => name.includes(w));
-      if (hit >= 0) score += 24 - hit;
-      if (/^en[-_](GB|AU|IE|NZ)/i.test(v.lang)) score += 9;
-      else if (/^en[-_](US|CA)/i.test(v.lang)) score += 6;
-      if (v.localService) score += 2;
+      if (hit >= 0) score += 22 - hit;
+      if (/^en[-_](GB|IE|AU|NZ)/i.test(v.lang)) score += 10;
+      else if (/^en[-_](US|CA)/i.test(v.lang)) score += 7;
+      // Cloud voices are usually the higher quality neural voices.
+      if (!v.localService) score += 3;
       if (v.default) score += 1;
       if (score > bestScore) {
         bestScore = score;
@@ -99,9 +105,9 @@ export class GameAudio {
       } else {
         u.lang = 'en-GB';
       }
-      u.rate = 1.02;
-      u.pitch = 1.02;
-      u.volume = 0.92;
+      u.rate = 0.98;
+      u.pitch = 1.0;
+      u.volume = 0.95;
       synth.speak(u);
     } catch {
       // Speech is optional. Ignore unsupported environments.
