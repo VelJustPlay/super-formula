@@ -1103,6 +1103,7 @@ export class App {
           const next = actionEl.dataset.value as Difficulty | undefined;
           if (!next) break;
           this.save.settings.difficulty = next;
+          if (this.session) this.session.difficulty = next;
           this.engine.setDifficulty(next);
           this.audio.uiClick();
           persistSave(this.save);

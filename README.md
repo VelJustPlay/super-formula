@@ -23,7 +23,7 @@ Super Formula is a single-player, top-down 2D racing game for PC, phone and tabl
 
   | Level | AI pace | Driving help |
   | --- | --- | --- |
-  | **Kids** (default) | Slowest (86%) | The car steers, brakes and accelerates for you. No jump-start penalty and no wall damage. Just steer, or let it drive. |
+  | **Kids** (default) | Slowest (86%) | The car steers, brakes and accelerates for you. No jump-start penalty, no wall damage, no track-limit warnings, and the crew calls the mandatory pit stop with a legal tyre. Just steer, or let it drive. |
   | **Rookie** | Relaxed (93%) | Light steering and braking help. |
   | **Pro** | Real pace (95.8%) | No driving aids. |
   | **Legend** | Maximum attack (98.1%) | No driving aids. |

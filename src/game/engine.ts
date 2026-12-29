@@ -615,6 +615,17 @@ export class RaceEngine {
   private stepPlayer(dt: number): void {
     const car = this.player;
     if (car.finished) return;
+    // Kids mode: the crew calls the mandatory pit stop and fits a legal compound.
+    if (this.config.difficulty === 'kids' && this.mode === 'race' && this.mandatoryPit && this.phase === 'racing' && !car.inPit && !car.boxRequested && car.stops === 0) {
+      if (!Number.isFinite(car.nextPitLap)) car.nextPitLap = clamp(Math.round(this.totalLaps * 0.44), 2, Math.max(2, this.totalLaps - 1));
+      if (car.lapsCompleted + 1 >= car.nextPitLap && car.s < this.track.pitEntryS - 8) {
+        car.nextTyre = this.suggestNextTyre(car, car.tyre, false);
+        car.boxRequested = true;
+        car.nextPitLap = Infinity; // one crew-called stop is enough for Kids
+        this.addMessage(`BOX THIS LAP — ${TYRES[car.nextTyre].name.toUpperCase()} READY`, 'info');
+        this.callbacks.onFx?.('radio');
+      }
+    }
     if (car.inPit) {
       this.stepPit(car, dt);
       return;
@@ -770,6 +781,8 @@ export class RaceEngine {
   }
 
   private updateTrackLimits(car: CarState, offTrack: boolean, dt: number): void {
+    // Kids mode: the auto-driver is never given track-limit warnings or lap deletions.
+    if (car.isPlayer && this.config.difficulty === 'kids') return;
     if (offTrack) {
       car.offtrackTime += dt;
       if (car.offtrackTime > 0.17 && !car.offtrackExcursion) {
@@ -1095,6 +1108,8 @@ export class RaceEngine {
     }
     if (!unsafe) return;
     if (car.isPlayer) {
+      // Kids mode: the auto-driver cannot judge the release, so race control lets it go.
+      if (this.config.difficulty === 'kids') return;
       const pen = this.rules.unsafeReleasePenalty;
       if (pen > 0) {
         this.addPenalty(car, pen, 'Unsafe release');
