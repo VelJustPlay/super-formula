@@ -514,9 +514,10 @@ export class RaceEngine {
   }
 
   setControls(next: Partial<Controls>): void {
-    if ('throttle' in next) this.controls.throttle = clamp(next.throttle ?? 0, 0, 1);
-    if ('brake' in next) this.controls.brake = clamp(next.brake ?? 0, 0, 1);
-    if ('steer' in next) this.controls.steer = clamp(next.steer ?? 0, -1, 1);
+    // A bad input number (NaN or Infinity) must never reach the car physics.
+    if ('throttle' in next) this.controls.throttle = Number.isFinite(next.throttle) ? clamp(next.throttle ?? 0, 0, 1) : 0;
+    if ('brake' in next) this.controls.brake = Number.isFinite(next.brake) ? clamp(next.brake ?? 0, 0, 1) : 0;
+    if ('steer' in next) this.controls.steer = Number.isFinite(next.steer) ? clamp(next.steer ?? 0, -1, 1) : 0;
     if ('overtake' in next) this.controls.overtake = !!next.overtake;
   }
 
@@ -818,9 +819,28 @@ export class RaceEngine {
 
   // ─────────────────────────────── Player physics ───────────────────────────────
 
+  /** Safety: put a car with a bad position or heading back on the track. */
+  private recoverPlayerPosition(car: CarState): void {
+    const L = this.track.L;
+    const s = Number.isFinite(car.s) ? mod(car.s, L) : 0;
+    const halfW = this.track.halfWidthAt(s) * 0.6;
+    const d = Number.isFinite(car.d) ? clamp(car.d, -halfW, halfW) : 0;
+    const pos = this.track.posAt(s, d);
+    car.s = s;
+    car.d = d;
+    car.x = pos.x;
+    car.y = pos.y;
+    car.angle = pos.angle;
+    car.idxHint = Math.floor(s / this.track.ds) % this.track.N;
+    car.v = Number.isFinite(car.v) ? clamp(car.v, 0, 30) : 0;
+  }
+
   private stepPlayer(dt: number): void {
     const car = this.player;
     if (car.finished || car.retired) return;
+    // A bad number from input or physics must never move the car (or the camera) off the track.
+    if (!Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) this.recoverPlayerPosition(car);
+    if (!Number.isFinite(car.v) || car.v < 0) car.v = 0;
     // Full assists: the crew calls the mandatory pit stop and fits a legal compound.
     if (this.fullAssist && this.mode === 'race' && this.mandatoryPit && this.phase === 'racing' && !car.inPit && !car.boxRequested && car.stops === 0) {
       if (!Number.isFinite(car.nextPitLap)) car.nextPitLap = clamp(Math.round(this.totalLaps * 0.44), 2, Math.max(2, this.totalLaps - 1));
@@ -916,7 +936,7 @@ export class RaceEngine {
     // Steering angle and yaw.
     const wearGrip = this.mode === 'quali' ? 1 : baseTyreGrip(car.tyreWear);
     const suit = tyreSuitability(car.tyre, this.wetness);
-    const progressFrac = this.mode === 'race' ? clamp(car.dist / (this.totalLaps * this.track.L), 0, 1) : 0;
+    const progressFrac = this.mode === 'race' && this.totalLaps > 0 ? clamp(car.dist / (this.totalLaps * this.track.L), 0, 1) : 0;
     const fuelMult = this.mode === 'race' ? 0.992 + 0.008 * progressFrac : 1;
     const damageMult = 1 - 0.1 * car.damage;
     const gripMult = this.teamFactor * wearGrip * suit * fuelMult * damageMult;

@@ -697,7 +697,8 @@ export class App {
       try { this.engine.destroy(); } catch { /* renderer already gone */ }
       this.engine = null;
     }
-    this.audio.update(null);
+    // Leaving the session (menu, setup, results, Track Time page): stop engine noise and speech at once.
+    this.audio.stopRace();
     if (this.gamepadRaf) { cancelAnimationFrame(this.gamepadRaf); this.gamepadRaf = 0; }
   }
 
@@ -950,6 +951,7 @@ export class App {
 
   private handleQualiEnd(flow: SessionFlow, result: QualiSegmentResult): void {
     this.input?.setEnabled(false);
+    this.audio.stopRace();
     const q = flow.quali!;
     const track = TRACK_MAP[flow.trackId] ?? TRACKS[0];
     if (result.segment === 0) { q.q1 = result; q.q2 = undefined; q.q3 = undefined; }
@@ -1130,6 +1132,7 @@ export class App {
     if (phase !== 'racing' && phase !== 'lights') return;
     this.engine.setPaused(true);
     this.input?.setEnabled(false);
+    this.audio.stopRace();
     this.hud?.setPausedLook(true);
     this.showPauseOverlay();
   };
@@ -1201,6 +1204,8 @@ export class App {
 
   private handleRaceFinish(flow: SessionFlow, result: SessionResult): void {
     this.input?.setEnabled(false);
+    // The race is over: no engine sound or radio voice under the result screen.
+    this.audio.stopRace();
     flow.finished = true;
     flow.result = result;
     const track = TRACK_MAP[flow.trackId] ?? TRACKS[0];

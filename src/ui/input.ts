@@ -138,6 +138,12 @@ export class InputManager {
     const base = this.stickBase;
     if (!base) return;
     const rect = base.getBoundingClientRect();
+    // A hidden joystick (PC / laptop) has no size. Never divide by zero here: a bad
+    // steering value would make the car and the camera leave the track.
+    if (rect.width < 8 || rect.height < 8) {
+      this.stickSteer = 0;
+      return;
+    }
     const max = rect.width * 0.3;
     // Thumb on the stick circle: steer is measured from the centre of the circle.
     // Thumb anywhere in the steering zone: steer is measured from where the thumb touched
@@ -145,6 +151,10 @@ export class InputManager {
     const originX = this.stickFree ? this.stickStartX : rect.left + rect.width / 2;
     const originY = this.stickFree ? e.clientY : rect.top + rect.height / 2;
     const range = this.stickFree ? rect.width * 0.62 : max;
+    if (!(range > 0)) {
+      this.stickSteer = 0;
+      return;
+    }
     let dx = e.clientX - originX;
     let dy = e.clientY - originY;
     const len = Math.hypot(dx, dy);
@@ -158,7 +168,7 @@ export class InputManager {
     const dead = 0.16;
     const curved = Math.pow(Math.max(0, (mag - dead) / (1 - dead)), 1.35);
     const steer = Math.sign(dx) * curved;
-    this.stickSteer = Math.max(-1, Math.min(1, steer));
+    this.stickSteer = Number.isFinite(steer) ? Math.max(-1, Math.min(1, steer)) : 0;
     if (this.stickKnob) {
       const kx = (dx / range) * max;
       const ky = (dy / range) * max * 0.35;
@@ -195,6 +205,11 @@ export class InputManager {
       stick = this.root.querySelector<HTMLElement>('#tc-stick');
       this.stickFree = true;
       this.stickStartX = e.clientX;
+    }
+    if (stick) {
+      const sr = stick.getBoundingClientRect();
+      // The touch controls are hidden on PC and laptop and have no size there. Ignore the tap.
+      if (sr.width < 8 || sr.height < 8) stick = null;
     }
     if (stick) {
       if (!this.enabled) return;
@@ -289,8 +304,9 @@ export class InputManager {
         - (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
       const gas = this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.touchHeld.has('throttle');
       const brake = this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.touchHeld.has('brake');
+      const totalSteer = steer + pad.steer + this.stickSteer;
       this.engine.setControls({
-        steer: Math.max(-1, Math.min(1, steer + pad.steer + this.stickSteer)),
+        steer: Number.isFinite(totalSteer) ? Math.max(-1, Math.min(1, totalSteer)) : 0,
         throttle: gas || pad.gas ? 1 : 0,
         brake: brake || pad.brake ? 1 : 0,
         overtake: pad.boost || this.keys.has('KeyE') || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchHeld.has('overtake'),
@@ -303,7 +319,8 @@ export class InputManager {
     const k = this.keys;
     const t = this.touchHeld;
     const keySteer = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
-    const steer = keySteer !== 0 ? keySteer : this.stickSteer;
+    const rawSteer = keySteer !== 0 ? keySteer : this.stickSteer;
+    const steer = Number.isFinite(rawSteer) ? rawSteer : 0;
     const throttle = k.has('KeyW') || k.has('ArrowUp') || k.has('Space') || t.has('throttle') ? 1 : 0;
     const brake = k.has('KeyS') || k.has('ArrowDown') || t.has('brake') ? 1 : 0;
     const overtake = k.has('KeyE') || k.has('ShiftLeft') || k.has('ShiftRight') || t.has('overtake');

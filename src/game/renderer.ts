@@ -264,6 +264,11 @@ export class Renderer {
   private updateCamera(dt: number): void {
     const eng = this.eng;
     const p = eng.player;
+    // Safety: never move the camera to a bad car position. Keep the last good view.
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.angle)) return;
+    if (!Number.isFinite(this.cam.x) || !Number.isFinite(this.cam.y) || !Number.isFinite(this.cam.rot) || !Number.isFinite(this.cam.zoom)) {
+      this.cam.init = false;
+    }
     // Narrow screens (phones) get a closer view, so the car is easy to see.
     const base = clamp(Math.min(this.w, this.h) / 94, 5.6, 8.8);
     const chase = eng.cameraMode === 'chase';
@@ -279,8 +284,14 @@ export class Renderer {
       ty += Math.sin(p.angle) * ahead;
     }
     const targetRot = chase ? -Math.PI / 2 - p.angle : 0;
+    if (!Number.isFinite(tx) || !Number.isFinite(ty) || !Number.isFinite(targetRot) || !Number.isFinite(targetZoom)) return;
     if (!this.cam.init) {
       this.cam.x = tx; this.cam.y = ty; this.cam.rot = targetRot; this.cam.zoom = targetZoom; this.cam.init = true;
+      return;
+    }
+    // If the car jumps a long way at once (restart, reset, a glitch), snap back to it at once.
+    if (Math.hypot(tx - this.cam.x, ty - this.cam.y) > 140) {
+      this.cam.x = tx; this.cam.y = ty; this.cam.rot = targetRot; this.cam.zoom = targetZoom;
       return;
     }
     const posK = 1 - Math.exp(-dt * 11);

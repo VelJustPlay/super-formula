@@ -119,7 +119,10 @@ export class GameAudio {
     if (this.master && this.ctx) {
       this.master.gain.setTargetAtTime(on ? 0.85 : 0, this.ctx.currentTime, 0.05);
     }
-    if (!on) this.stopVoice();
+    if (!on) {
+      this.muteRacing();
+      this.stopVoice();
+    }
   }
 
   /** Turn the pit wall mechanic's spoken voice on or off. */
@@ -134,6 +137,21 @@ export class GameAudio {
     } catch {
       // Speech is optional.
     }
+  }
+
+  /** Silence the engine, ERS and tyre noise at once. */
+  private muteRacing(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    for (const g of [this.engineGain, this.ersGain, this.noiseGain]) g?.gain.setTargetAtTime(0, t, 0.02);
+    this.lastLights = 0;
+  }
+
+  /** Stop all race sound and the mechanic voice: end of race, pause, results or menu screens. */
+  stopRace(): void {
+    this.muteRacing();
+    this.stopVoice();
   }
 
   /**
@@ -257,7 +275,15 @@ export class GameAudio {
   }
 
   update(snapshot: SessionSnapshot | null): void {
-    if (!this.ctx || !this.enabled) return;
+    if (!this.ctx) return;
+    // No session (menu, results, end of race): stop the race sound completely.
+    if (!snapshot) { this.stopRace(); return; }
+    // Sound is off, or the game is paused, not racing or at the finish: no engine sound.
+    if (!this.enabled || snapshot.paused || (snapshot.phase !== 'racing' && snapshot.phase !== 'lights')) {
+      this.muteRacing();
+      if (!this.enabled || snapshot.paused) this.stopVoice();
+      return;
+    }
     const ctx = this.ctx;
     const now = ctx.currentTime;
     const active = !!snapshot && !snapshot.paused && (snapshot.phase === 'racing' || snapshot.phase === 'lights');
