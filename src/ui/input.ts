@@ -144,8 +144,10 @@ export class InputManager {
       dx = (dx / len) * max;
       dy = (dy / len) * max;
     }
-    let steer = dx / max;
-    if (Math.abs(steer) < 0.08) steer = 0;
+    // Small curve: easy to steer a little near the centre, full lock at the edge.
+    const mag = Math.min(1, Math.abs(dx) / max);
+    let steer = Math.sign(dx) * Math.pow(mag, 1.15);
+    if (Math.abs(dx) < max * 0.07) steer = 0;
     this.stickSteer = Math.max(-1, Math.min(1, steer));
     if (this.stickKnob) this.stickKnob.style.transform = `translate(${dx.toFixed(1)}px, ${(dy * 0.35).toFixed(1)}px)`;
     this.apply();
@@ -163,9 +165,20 @@ export class InputManager {
     this.apply();
   }
 
+  /** The lower-left part of the screen also steers, so a thumb does not have to hit the small circle. */
+  private inSteerZone(e: PointerEvent, target: Element | null): boolean {
+    if (e.clientX > window.innerWidth * 0.46 || e.clientY < window.innerHeight * 0.36) return false;
+    if (target?.closest('button, a, input, select, .hud-topright, .hud-topleft, .pitwall, .telemetry, .hud-minimap, .hud-topcenter, .overlay-card')) return false;
+    return true;
+  }
+
   private onPointerDown = (e: PointerEvent): void => {
     const target = e.target instanceof Element ? e.target : null;
-    const stick = target?.closest<HTMLElement>('#tc-stick') ?? null;
+    const btn = this.findButton(e.target);
+    let stick = target?.closest<HTMLElement>('#tc-stick') ?? null;
+    if (!stick && !btn && this.enabled && this.inSteerZone(e, target)) {
+      stick = this.root.querySelector<HTMLElement>('#tc-stick');
+    }
     if (stick) {
       if (!this.enabled) return;
       e.preventDefault();
@@ -177,7 +190,6 @@ export class InputManager {
       this.stickFromEvent(e);
       return;
     }
-    const btn = this.findButton(e.target);
     if (!btn || !btn.closest('.touch-controls')) return;
     const action = btn.dataset.touch as TouchAction | undefined;
     if (!action) return;

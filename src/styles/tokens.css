@@ -238,3 +238,15 @@ kbd {
 h1 .flag-code, h2 .flag-code, h3 .flag-code {  font-size: 0.46em; vertical-align: 0.2em; padding: 0.2em 0.5em 0.16em; }
 .sum-chip .flag-code, .sd-info small .flag-code, .ctx-chip .flag-code, .cal-foot .flag-code {  font-size: 0.92em; vertical-align: 0.03em; padding: 0.12em 0.36em 0.1em; }
 .tc-flag, .cal-flag { display: inline-flex; align-items: center; }
+
+/* ───────────────────────── Touch screens: bigger tap targets ───────────────────────── */
+@media (pointer: coarse) {
+  .btn { min-height: 48px; }
+  .btn-sm { min-height: 42px; padding: 10px 14px; }
+  .btn-lg { min-height: 54px; }
+  .icon-btn { width: 44px; height: 44px; }
+  input, select, textarea, .field-select { font-size: 16px; }
+  .field-select { min-height: 46px; }
+  .seg-pick, .pill, .strict-pick, .diff-pick, .tyre-pick { min-height: 52px; }
+  .pill-row, .diff-picks, .strict-picks { gap: 8px; }
+}

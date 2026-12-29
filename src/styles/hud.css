@@ -305,38 +305,40 @@ body.touch-device .controls-hint { display: none; }
 .tc-btn.is-pressed { transform: scale(0.94); background: rgba(255, 45, 63, 0.42); border-color: rgba(255, 130, 140, 0.85); box-shadow: 0 0 22px rgba(255, 45, 63, 0.35); }
 .tc-stick {
   position: absolute; left: calc(16px + var(--safe-left)); bottom: calc(16px + var(--safe-bottom));
-  width: 132px; height: 132px; border-radius: 50%; pointer-events: auto; touch-action: none;
+  width: 150px; height: 150px; border-radius: 50%; pointer-events: auto; touch-action: none;
   -webkit-user-select: none; user-select: none; z-index: 7;
   background: rgba(12, 17, 25, 0.55); border: 2px solid rgba(255, 255, 255, 0.22);
   display: grid; place-items: center; -webkit-tap-highlight-color: transparent;
 }
 .tc-stick.is-active { border-color: rgba(255, 255, 255, 0.55); background: rgba(12, 17, 25, 0.74); }
 .tc-stick-knob {
-  width: 58px; height: 58px; border-radius: 50%; background: #eef2f8; border: 3px solid rgba(0, 0, 0, 0.28);
+  width: 66px; height: 66px; border-radius: 50%; background: #eef2f8; border: 3px solid rgba(0, 0, 0, 0.28);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45); transition: transform 0.06s linear; will-change: transform; pointer-events: none;
 }
 .tc-stick.is-active .tc-stick-knob { transition: none; background: #fff; }
 .tc-stick-arrow { position: absolute; top: 50%; transform: translateY(-50%); color: rgba(255, 255, 255, 0.45); display: inline-grid; pointer-events: none; }
 .tc-stick-left { left: 9px; }
 .tc-stick-right { right: 9px; }
-.tc-stick-arrow .ico { width: 16px; height: 16px; }
+.tc-stick-arrow .ico { width: 20px; height: 20px; }
 .tc-pedals { right: calc(16px + var(--safe-right)); bottom: calc(16px + var(--safe-bottom)); gap: 10px; }
-.tc-pedal { width: 78px; height: 72px; border-radius: 18px; font-size: 0.82rem; }
+.tc-pedal { width: 98px; height: 90px; border-radius: 20px; font-size: 0.95rem; }
 .tc-brake { background: rgba(120, 20, 30, 0.58); border-color: rgba(255, 90, 100, 0.42); }
 .tc-brake.is-pressed { background: rgba(255, 45, 63, 0.58); }
 .tc-gas { background: rgba(12, 70, 52, 0.62); border-color: rgba(46, 230, 166, 0.46); }
 .tc-gas.is-pressed { background: rgba(46, 230, 166, 0.44); border-color: rgba(140, 255, 220, 0.85); box-shadow: 0 0 22px rgba(46, 230, 166, 0.35); }
 .tc-actions { left: 50%; transform: translateX(-50%); bottom: calc(16px + var(--safe-bottom)); gap: 7px; align-items: flex-end; }
-.tc-action { height: 46px; padding: 0 11px; border-radius: 14px; flex-direction: column; gap: 1px; font-size: 0.64rem; }
-.tc-action small { font-family: var(--mono); font-size: 0.48rem; color: var(--muted); letter-spacing: 0.02em; font-weight: 700; }
-.tc-boost { min-width: 104px; background: rgba(255, 160, 50, 0.22); border-color: rgba(255, 190, 80, 0.52); }
+.tc-action { height: 54px; padding: 0 13px; border-radius: 16px; flex-direction: column; gap: 2px; font-size: 0.72rem; min-width: 70px; }
+.tc-action small { font-family: var(--mono); font-size: 0.52rem; color: var(--muted); letter-spacing: 0.02em; font-weight: 700; }
+.tc-boost { min-width: 116px; background: rgba(255, 160, 50, 0.22); border-color: rgba(255, 190, 80, 0.52); }
 .tc-boost small { color: #ffe0a0; }
 .tc-boost.is-pressed { background: rgba(255, 176, 70, 0.5); }
-.tc-tyre, .tc-pit { min-width: 62px; }
+.tc-tyre, .tc-pit { min-width: 70px; }
 
 /* Touch screens (tablet landscape): keep panels above the on-screen controls */
-body.touch-device .hud-minimap { bottom: calc(164px + var(--safe-bottom)); left: calc(14px + var(--safe-left)); width: 190px; }
-body.touch-device .telemetry { bottom: calc(104px + var(--safe-bottom)); right: calc(14px + var(--safe-right)); width: 316px; }
+body.touch-device .hud-minimap { bottom: calc(186px + var(--safe-bottom)); left: calc(14px + var(--safe-left)); width: 190px; }
+body.touch-device .tower-icon { width: 42px; height: 42px; border-radius: 10px; }
+body.touch-device .tower-icon .ico { width: 20px; height: 20px; }
+body.touch-device .telemetry { bottom: calc(122px + var(--safe-bottom)); right: calc(14px + var(--safe-right)); width: 316px; }
 body.touch-device .start-lights-panel { padding: 7px 10px; gap: 6px; }
 body.touch-device .start-light { width: 26px; height: 26px; }
 body.touch-device .start-light i { width: 16px; height: 16px; }

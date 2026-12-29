@@ -98,19 +98,21 @@
   .radio-body p { font-size: 0.62rem; }
 
   /* Touch layout on compact screens: controls sit in the bottom corners. */
-  body.touch-device .hud-minimap { bottom: calc(122px + var(--safe-bottom)); left: calc(8px + var(--safe-left)); width: 146px; }
-  body.touch-device .telemetry { bottom: calc(118px + var(--safe-bottom)); right: calc(8px + var(--safe-right)); width: 214px; }
+  body.touch-device .hud-minimap { bottom: calc(148px + var(--safe-bottom)); left: calc(8px + var(--safe-left)); width: 146px; }
+  body.touch-device .telemetry { bottom: calc(110px + var(--safe-bottom)); right: calc(8px + var(--safe-right)); width: 214px; }
   body.touch-device .pitwall { top: calc(74px + var(--safe-top)); bottom: auto; left: 50%; transform: translateX(-50%); width: min(300px, 42vw); }
+  body.touch-device .tower-icon { width: 38px; height: 38px; }
+  body.touch-device .tower-icon .ico { width: 18px; height: 18px; }
 
-  .tc-stick { left: calc(10px + var(--safe-left)); bottom: calc(10px + var(--safe-bottom)); width: 104px; height: 104px; }
-  .tc-stick-knob { width: 46px; height: 46px; }
+  .tc-stick { left: calc(10px + var(--safe-left)); bottom: calc(10px + var(--safe-bottom)); width: 128px; height: 128px; }
+  .tc-stick-knob { width: 56px; height: 56px; }
   .tc-pedals { right: calc(10px + var(--safe-right)); bottom: calc(10px + var(--safe-bottom)); gap: 8px; }
-  .tc-pedal { width: 64px; height: 58px; border-radius: 16px; font-size: 0.72rem; }
-  .tc-actions { bottom: calc(10px + var(--safe-bottom)); gap: 5px; }
-  .tc-action { height: 40px; padding: 0 8px; border-radius: 12px; font-size: 0.58rem; }
-  .tc-boost { min-width: 92px; }
-  .tc-tyre, .tc-pit { min-width: 54px; }
-  .tc-action small { font-size: 0.42rem; }
+  .tc-pedal { width: 86px; height: 78px; border-radius: 18px; font-size: 0.82rem; }
+  .tc-actions { bottom: calc(10px + var(--safe-bottom)); gap: 6px; }
+  .tc-action { height: 50px; padding: 0 11px; border-radius: 14px; font-size: 0.66rem; min-width: 64px; }
+  .tc-boost { min-width: 106px; }
+  .tc-tyre, .tc-pit { min-width: 62px; }
+  .tc-action small { font-size: 0.48rem; }
 }
 
 /* ───────────────────────── Phone portrait refinement ───────────────────────── */
@@ -134,20 +136,20 @@
   /* Phone: no minimap. Joystick and pedals at the bottom, actions above them, pit wall above that. */
   body.touch-device .hud-minimap { display: none; }
   body.touch-device .pitwall {
-    top: auto; bottom: calc(130px + var(--safe-bottom)); left: 50%; transform: translateX(-50%);
+    top: auto; bottom: calc(152px + var(--safe-bottom)); left: 50%; transform: translateX(-50%);
     width: calc(100% - 16px); max-width: 374px;
   }
   .pitwall .radio-msg:not(:first-child) { display: none; }
-  body.touch-device .telemetry { bottom: calc(276px + var(--safe-bottom)); right: calc(8px + var(--safe-right)); width: 198px; }
+  body.touch-device .telemetry { bottom: calc(288px + var(--safe-bottom)); right: calc(8px + var(--safe-right)); width: 190px; }
 
-  .tc-actions { bottom: calc(78px + var(--safe-bottom)); left: auto; right: calc(10px + var(--safe-right)); transform: none; gap: 6px; }
-  .tc-action { height: 40px; padding: 0 10px; font-size: 0.62rem; }
-  .tc-boost { min-width: 98px; }
-  .tc-tyre, .tc-pit { min-width: 58px; }
-  .tc-stick { left: calc(10px + var(--safe-left)); bottom: calc(10px + var(--safe-bottom)); width: 108px; height: 108px; }
-  .tc-stick-knob { width: 48px; height: 48px; }
-  .tc-pedals { right: calc(10px + var(--safe-right)); bottom: calc(10px + var(--safe-bottom)); }
-  .tc-pedal { width: 64px; height: 58px; }
+  .tc-actions { bottom: calc(96px + var(--safe-bottom)); left: auto; right: calc(10px + var(--safe-right)); transform: none; gap: 6px; }
+  .tc-action { height: 48px; padding: 0 10px; font-size: 0.66rem; min-width: 58px; }
+  .tc-boost { min-width: 100px; }
+  .tc-tyre, .tc-pit { min-width: 56px; }
+  .tc-stick { left: calc(10px + var(--safe-left)); bottom: calc(10px + var(--safe-bottom)); width: 122px; height: 122px; }
+  .tc-stick-knob { width: 54px; height: 54px; }
+  .tc-pedals { right: calc(10px + var(--safe-right)); bottom: calc(10px + var(--safe-bottom)); gap: 8px; }
+  .tc-pedal { width: 78px; height: 76px; }
 }
 
 /* ───────────────────────── Short landscape phones ───────────────────────── */
@@ -158,15 +160,16 @@
   .hud-minimap { width: 138px; }
   .pitwall { width: min(256px, 34vw); bottom: calc(10px + var(--safe-bottom)); padding: 5px 7px 6px; gap: 3px; }
   .pitwall .pw-chips { display: none; }
-  body.touch-device .hud-minimap { width: 134px; bottom: calc(108px + var(--safe-bottom)); }
-  body.touch-device .telemetry { width: 204px; bottom: calc(74px + var(--safe-bottom)); }
+  body.touch-device .hud-minimap { width: 134px; bottom: calc(122px + var(--safe-bottom)); }
+  body.touch-device .telemetry { width: 204px; bottom: calc(76px + var(--safe-bottom)); }
   body.touch-device .pitwall { top: calc(62px + var(--safe-top)); bottom: auto; width: min(256px, 32vw); }
-  .tc-stick { width: 92px; height: 92px; left: calc(8px + var(--safe-left)); bottom: calc(8px + var(--safe-bottom)); }
-  .tc-stick-knob { width: 40px; height: 40px; }
-  .tc-pedal { width: 60px; height: 52px; border-radius: 14px; }
-  .tc-action { height: 36px; }
-  .tc-actions { bottom: calc(8px + var(--safe-bottom)); }
-  .tc-pedals { bottom: calc(8px + var(--safe-bottom)); }
+  .tc-stick { width: 106px; height: 106px; left: calc(8px + var(--safe-left)); bottom: calc(8px + var(--safe-bottom)); }
+  .tc-stick-knob { width: 46px; height: 46px; }
+  .tc-pedal { width: 68px; height: 58px; border-radius: 16px; font-size: 0.74rem; }
+  .tc-action { height: 42px; min-width: 56px; padding: 0 8px; }
+  .tc-boost { min-width: 94px; }
+  .tc-actions { bottom: calc(8px + var(--safe-bottom)); right: calc(8px + var(--safe-right)); }
+  .tc-pedals { bottom: calc(8px + var(--safe-bottom)); right: calc(8px + var(--safe-right)); }
   .minimap-wrap { aspect-ratio: 2.3 / 1; }
 }
 

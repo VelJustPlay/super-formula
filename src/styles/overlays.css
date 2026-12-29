@@ -275,3 +275,20 @@
 .legal-url { color: var(--cyan); word-break: break-all; }
 .legal-section .legal-callout { display: flex; gap: 7px; align-items: flex-start; padding: 8px 10px; border-radius: 9px; border: 1px solid rgba(255, 207, 74, 0.3); background: rgba(255, 207, 74, 0.07); color: #e9d9a8; margin-bottom: 8px; }
 .legal-callout .ico { margin-top: 2px; flex-shrink: 0; color: var(--amber); }
+
+/* ───────────────────────── Touch screens: easy-to-reach overlay buttons ───────────────────────── */
+@media (max-width: 640px) {
+  .overlay-card { padding-bottom: 0; }
+  .overlay-card > .overlay-actions {
+    position: sticky; bottom: 0; z-index: 4; margin: 14px -13px 0; padding: 11px 13px calc(11px + var(--safe-bottom));
+    background: #0e141e; border-top: 1px solid var(--line-strong);
+  }
+  .overlay-card > .overlay-actions .btn { min-height: 52px; }
+  .overlay-close { width: 44px; height: 44px; }
+  .pause-actions { gap: 8px; }
+}
+@media (max-width: 900px) {
+  .pre-race-side .overlay-actions .btn { min-height: 52px; }
+  .diff-pick { min-height: 54px; }
+  .strict-pick, .seg-pick, .tyre-pick { min-height: 50px; }
+}
