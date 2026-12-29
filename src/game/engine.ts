@@ -1,0 +1,1942 @@
+import { DRIVERS, DRIVER_MAP, TEAM_MAP, teamPaceFactor, type Driver, type Team } from '../data/teams';
+import { buildTrack, Track, type AeroZone } from './track';
+import { Renderer } from './renderer';
+import {
+  baseTyreGrip,
+  TYRES,
+  tyrePaceMultiplier,
+  tyreSuitability,
+  wearPerLap,
+  type Compound,
+} from './tyres';
+import { getRules, type RuleSet } from './rules';
+import { difficultyPaceFactor, QUALI_CUT_LINES, rankQualiRows } from './qualifying';
+import { seededRng } from '../core/rng';
+import { clamp, approach, formatLapTime, mod, wrapAngle } from '../core/format';
+import { pointsForPosition, type Difficulty, type SessionClassificationRow } from '../core/storage';
+import type {
+  CarSnapshot,
+  Controls,
+  EngineConfig,
+  PlayerSnapshot,
+  QualiSegmentResult,
+  SessionMessage,
+  SessionResult,
+  SessionSnapshot,
+  Weather,
+} from './types';
+
+export type FxKind = 'lights' | 'impact' | 'pit' | 'lap' | 'radio' | 'penalty' | 'overtake' | 'finish' | 'countdown';
+
+export interface FxEvent {
+  type: 'sparks' | 'dust' | 'smoke' | 'spray' | 'boost';
+  x: number;
+  y: number;
+  angle?: number;
+  strength?: number;
+}
+
+export interface EngineCallbacks {
+  onSnapshot: (snapshot: SessionSnapshot) => void;
+  onRaceFinish: (result: SessionResult) => void;
+  onQualiEnd: (result: QualiSegmentResult) => void;
+  onFx?: (kind: FxKind, strength?: number) => void;
+}
+
+export interface CarState {
+  driver: Driver;
+  team: Team;
+  isPlayer: boolean;
+  ghost: boolean;
+  x: number;
+  y: number;
+  angle: number;
+  v: number;
+  steer: number;
+  idxHint: number;
+  s: number;
+  d: number;
+  dist: number;
+  lapsCompleted: number;
+  sectorIndex: number;
+  sectorStartTime: number;
+  lapStartTime: number;
+  lapCuts: number;
+  tentativeSectors: [number | null, number | null, number | null];
+  sectors: number[];
+  bestSectors: [number | null, number | null, number | null];
+  lastLap: number | null;
+  bestLap: number | null;
+  lapTimes: number[];
+  tyre: Compound;
+  tyreWear: number;
+  stintStartLap: number;
+  stops: number;
+  compoundsUsed: Set<Compound>;
+  nextTyre: Compound;
+  boxRequested: boolean;
+  inPit: boolean;
+  pitEntryDist: number;
+  pitU: number;
+  pitState: 'none' | 'entering' | 'stationary' | 'exiting';
+  pitStopTimer: number;
+  pitStopTotal: number;
+  ers: number;
+  straightMode: boolean;
+  overtakeZone: number;
+  overtakeInZone: boolean;
+  overtakeEligible: boolean;
+  overtakeActive: boolean;
+  penaltySeconds: number;
+  penaltyLog: string[];
+  trackLimitStrikes: number;
+  offtrackTime: number;
+  offtrackExcursion: boolean;
+  contactCooldown: number;
+  bumpCooldown: number;
+  blueFlagTime: number;
+  blueFlagActive: boolean;
+  blueFlagDone: boolean;
+  position: number;
+  gridPosition: number;
+  intervalText: string;
+  interval: number | null;
+  intervalLaps: number;
+  gapAheadText: string;
+  gapBehindText: string;
+  finished: boolean;
+  finishTime: number | null;
+  dsq: boolean;
+  dsqReason: string | null;
+  aiPaceFactor: number;
+  aiLineBias: number;
+  launchDelay: number;
+  nextPitLap: number;
+  passOffset: number;
+  passOffsetTarget: number;
+  passTimer: number;
+  ghostFactor: number;
+  topSpeed: number;
+  damage: number;
+}
+
+const STEP = 1 / 120;
+const PIT_LIMIT = 22.22; // 80 km/h
+const ENGINE_POWER = 15.5;
+const TOP_REF = 101;
+const LAT_A = 19.5;
+const LAT_B = 0.00175;
+const BRAKE_DECEL = 34;
+
+export class RaceEngine {
+  readonly config: EngineConfig;
+  readonly track: Track;
+  readonly rules: RuleSet;
+  readonly wetness: number;
+  readonly mode: 'race' | 'quali';
+  readonly totalLaps: number;
+  readonly mandatoryPit: boolean;
+  readonly weather: Weather;
+  readonly cars: CarState[] = [];
+  readonly player!: CarState;
+  readonly renderer!: Renderer;
+  readonly fxQueue: FxEvent[] = [];
+  messages: SessionMessage[] = [];
+
+  phase: 'prestart' | 'lights' | 'racing' | 'finished' = 'prestart';
+  paused = false;
+  raceTime = 0;
+  remainingTime = 0;
+  lightsOn = 0;
+  lightsOut = false;
+  cameraMode: 'chase' | 'north';
+  showRacingLine: boolean;
+  fastestLap: { driverId: string; time: number } | null = null;
+  bestSectors: [number | null, number | null, number | null] = [null, null, null];
+  order: CarState[] = [];
+  shake = 0;
+  canvas: HTMLCanvasElement;
+
+  private callbacks: EngineCallbacks;
+  private readonly rng: () => number;
+  private readonly seed: string;
+  private readonly teamFactor: number;
+  private alive = false;
+  private raf = 0;
+  private lastFrame = 0;
+  private accumulator = 0;
+  private snapshotTimer = 0;
+  private messageId = 1;
+  private phaseTime = 0;
+  private lightsHold = 1.2;
+  private lightsHoldLeft = 1.2;
+  private readonly controls: Controls = { throttle: 0, brake: 0, steer: 0, overtake: false };
+  private assistSteer = 0;
+  private assistBrake = 0;
+  private assistThrottle = 0;
+  readonly smooth: Controls = { throttle: 0, brake: 0, steer: 0, overtake: false };
+  private falseStartRecorded = false;
+  private readonly qualiPlanByDriver = new Map<string, { attempts: { at: number; time: number }[]; next: number; best: number }>();
+  private readonly qualiLaps: Record<string, number> = {};
+  private lastOvertakeMsgZone = -1;
+  private lastOvertakeMsgAt = -99;
+  private finishHandled = false;
+
+  constructor(canvas: HTMLCanvasElement, config: EngineConfig, callbacks: EngineCallbacks) {
+    this.canvas = canvas;
+    this.config = config;
+    this.callbacks = callbacks;
+    this.mode = config.mode;
+    this.track = buildTrack(config.trackId);
+    this.rules = getRules(config.strictness);
+    this.weather = config.weather;
+    this.wetness = config.weather === 'wet' ? 0.9 : 0;
+    this.totalLaps = config.mode === 'race' ? config.totalLaps : 0;
+    this.mandatoryPit = config.mode === 'race' && config.weather === 'dry' && (config.mandatoryPit ?? true) && this.totalLaps >= 6;
+    this.seed = config.seed ?? `${config.trackId}-${Date.now()}`;
+    this.rng = seededRng(this.seed);
+    this.cameraMode = config.camera ?? 'chase';
+    this.showRacingLine = config.racingLine ?? true;
+    // Driving aids by difficulty: Kids drives itself around the lap, Rookie gives light help.
+    this.applyAssists();
+    const playerDriver = DRIVER_MAP[config.playerDriverId] ?? DRIVERS[0];
+    this.teamFactor = teamPaceFactor(playerDriver.teamId);
+
+    if (config.mode === 'race') {
+      this.initRace();
+    } else {
+      this.initQuali();
+    }
+    this.player = this.cars.find((c) => c.isPlayer) ?? this.cars[0];
+    this.computeOrder();
+    this.computeGaps();
+    this.renderer = new Renderer(canvas, this.track, this);
+  }
+
+  // ─────────────────────────────── Setup ───────────────────────────────
+
+  private makeCar(driver: Driver, ghost: boolean): CarState {
+    const team = TEAM_MAP[driver.teamId];
+    const isPlayer = driver.id === this.config.playerDriverId;
+    const pace = teamPaceFactor(team.id) * (1 - driver.delta * 0.011);
+    return {
+      driver, team, isPlayer, ghost,
+      x: 0, y: 0, angle: 0, v: 0, steer: 0, idxHint: 0, s: 0, d: 0, dist: 0,
+      lapsCompleted: 0, sectorIndex: 0, sectorStartTime: 0, lapStartTime: 0, lapCuts: 0,
+      tentativeSectors: [null, null, null], sectors: [0, 0, 0], bestSectors: [null, null, null],
+      lastLap: null, bestLap: null, lapTimes: [],
+      tyre: this.wetness > 0.4 ? 'I' : 'M', tyreWear: 0, stintStartLap: 0, stops: 0, compoundsUsed: new Set(),
+      nextTyre: 'M', boxRequested: false, inPit: false, pitEntryDist: 0, pitU: 0, pitState: 'none', pitStopTimer: 0, pitStopTotal: 0,
+      ers: 1, straightMode: false, overtakeZone: -1, overtakeInZone: false, overtakeEligible: false, overtakeActive: false,
+      penaltySeconds: 0, penaltyLog: [], trackLimitStrikes: 0, offtrackTime: 0, offtrackExcursion: false, contactCooldown: 0, bumpCooldown: 0,
+      blueFlagTime: 0, blueFlagActive: false, blueFlagDone: false,
+      position: 0, gridPosition: 0, intervalText: '', interval: null, intervalLaps: 0, gapAheadText: '', gapBehindText: '',
+      finished: false, finishTime: null, dsq: false, dsqReason: null,
+      aiPaceFactor: pace, aiLineBias: 0, launchDelay: 0, nextPitLap: Infinity, passOffset: 0, passOffsetTarget: 0, passTimer: 0,
+      ghostFactor: pace, topSpeed: 0, damage: 0,
+    };
+  }
+
+  private applyAssists(): void {
+    const d = this.config.difficulty;
+    this.assistSteer = d === 'kids' ? 0.9 : d === 'rookie' ? 0.45 : 0;
+    this.assistBrake = d === 'kids' ? 0.95 : d === 'rookie' ? 0.6 : 0;
+    this.assistThrottle = d === 'kids' ? 1 : 0;
+  }
+
+  /** Change the difficulty during a session. AI pace and driving aids update at once. */
+  setDifficulty(next: Difficulty): void {
+    const prev = this.config.difficulty;
+    if (next === prev) return;
+    this.config.difficulty = next;
+    this.applyAssists();
+    const ratio = difficultyPaceFactor(next) / difficultyPaceFactor(prev);
+    for (const car of this.cars) {
+      if (!car.isPlayer && !car.ghost) car.aiPaceFactor *= ratio;
+    }
+  }
+
+  private initRace(): void {
+    const grid = this.config.grid && this.config.grid.length >= 2 ? this.config.grid : DRIVERS.map((d) => d.id);
+    const diffMul = difficultyPaceFactor(this.config.difficulty);
+    const idxSeed = seededRng(this.seed + '-line');
+    grid.forEach((id, slotIdx) => {
+      const driver = DRIVER_MAP[id];
+      if (!driver) return;
+      const car = this.makeCar(driver, false);
+      car.gridPosition = slotIdx + 1;
+      const slot = this.track.grid[slotIdx] ?? this.track.grid[this.track.grid.length - 1];
+      car.dist = slot.dist;
+      car.s = mod(slot.dist, this.track.L);
+      car.d = slot.d;
+      car.x = slot.x;
+      car.y = slot.y;
+      car.angle = slot.angle;
+      car.idxHint = Math.floor(car.s / this.track.ds) % this.track.N;
+      car.aiPaceFactor = teamPaceFactor(driver.teamId) * (1 - driver.delta * 0.011) * diffMul;
+      car.aiLineBias = (idxSeed() - 0.5) * 1.3;
+      car.launchDelay = car.isPlayer ? 0 : 0.10 + this.rng() * 0.32 + (96 - driver.rating) * 0.003;
+      // Race-start tyre allocation.
+      let startTyre: Compound;
+      if (this.wetness > 0.4) {
+        startTyre = car.isPlayer ? (this.config.startTyre && !TYRES[this.config.startTyre].dry ? this.config.startTyre : 'I') : 'I';
+      } else if (this.config.isSprintRace) {
+        startTyre = car.isPlayer ? (this.config.startTyre ?? 'S') : 'S';
+      } else if (car.isPlayer) {
+        startTyre = this.config.startTyre && TYRES[this.config.startTyre].dry ? this.config.startTyre : 'M';
+      } else {
+        startTyre = slotIdx < 4 ? 'S' : slotIdx < 12 ? 'M' : 'H';
+      }
+      car.tyre = startTyre;
+      car.compoundsUsed.add(startTyre);
+      car.nextTyre = this.suggestNextTyre(car, startTyre, true);
+      // Pit strategy.
+      if (this.mode === 'race') {
+        if (this.mandatoryPit) {
+          const jitter = (this.rng() - 0.5) * 0.14;
+          const planned = clamp(Math.round(this.totalLaps * (0.44 + jitter) + (slotIdx % 5 - 2) * 0.35), 2, Math.max(2, this.totalLaps - 1));
+          car.nextPitLap = planned;
+        } else {
+          const life = Math.floor((88 / wearPerLap(startTyre, this.track.def.abrasion, this.wetness)));
+          car.nextPitLap = life < this.totalLaps - 1 ? clamp(life, 2, Math.max(2, this.totalLaps - 1)) : Infinity;
+        }
+      }
+      this.cars.push(car);
+    });
+  }
+
+  private initQuali(): void {
+    const q = this.config.quali;
+    if (!q) throw new Error('Qualifying session needs a quali config');
+    this.remainingTime = q.duration;
+    const tyre: Compound = this.wetness > 0.4 ? 'I' : 'S';
+    const active = q.activeDrivers;
+    const diffMul = difficultyPaceFactor(this.config.difficulty);
+    let ghostIndex = 0;
+    const ghostCount = Math.max(1, active.filter((id) => id !== this.config.playerDriverId).length);
+    for (const id of active) {
+      const driver = DRIVER_MAP[id];
+      if (!driver) continue;
+      const isPlayer = id === this.config.playerDriverId;
+      const car = this.makeCar(driver, !isPlayer);
+      car.tyre = tyre;
+      car.compoundsUsed.add(tyre);
+      car.nextTyre = tyre;
+      car.ers = 1;
+      car.gridPosition = 0;
+      car.aiPaceFactor = teamPaceFactor(driver.teamId) * (1 - driver.delta * 0.011) * diffMul;
+      car.ghostFactor = teamPaceFactor(driver.teamId) * (1 - driver.delta * 0.011) * Math.max(0.9, diffMul + 0.012);
+      if (isPlayer) {
+        car.dist = 0;
+        car.s = 0;
+        car.d = this.track.racingOffsetAt(0);
+        const pos = this.track.posAt(0, car.d);
+        car.x = pos.x;
+        car.y = pos.y;
+        car.angle = pos.angle;
+        car.idxHint = 0;
+        car.v = 56;
+        car.lapStartTime = 0;
+        car.sectorStartTime = 0;
+      } else {
+        const s0 = mod((ghostIndex + 1) * (this.track.L / (ghostCount + 1)) + (this.rng() - 0.5) * 45, this.track.L);
+        ghostIndex++;
+        car.dist = s0;
+        car.s = s0;
+        car.d = this.track.racingOffsetAt(s0);
+        const pos = this.track.posAt(s0, car.d);
+        car.x = pos.x;
+        car.y = pos.y;
+        car.angle = pos.angle;
+        car.idxHint = Math.floor(s0 / this.track.ds) % this.track.N;
+        car.v = this.track.speedAt(s0) * car.ghostFactor * 0.95;
+      }
+      this.cars.push(car);
+    }
+    for (const entry of q.plan) {
+      if (entry.driverId === this.config.playerDriverId) continue;
+      this.qualiPlanByDriver.set(entry.driverId, {
+        attempts: entry.attempts,
+        next: 0,
+        best: Infinity,
+      });
+    }
+    // Push plan entries through in sorted time order within the loop.
+  }
+
+  // ─────────────────────────────── Public API ───────────────────────────────
+
+  start(): void {
+    if (this.alive) return;
+    this.alive = true;
+    this.lastFrame = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+    this.emitSnapshot();
+  }
+
+  destroy(): void {
+    this.alive = false;
+    cancelAnimationFrame(this.raf);
+    this.renderer.destroy();
+  }
+
+  setControls(next: Partial<Controls>): void {
+    if ('throttle' in next) this.controls.throttle = clamp(next.throttle ?? 0, 0, 1);
+    if ('brake' in next) this.controls.brake = clamp(next.brake ?? 0, 0, 1);
+    if ('steer' in next) this.controls.steer = clamp(next.steer ?? 0, -1, 1);
+    if ('overtake' in next) this.controls.overtake = !!next.overtake;
+  }
+
+  setCameraMode(mode: 'chase' | 'north'): void {
+    this.cameraMode = mode;
+    if (this.renderer) this.renderer.onCameraChanged();
+  }
+
+  setRacingLine(show: boolean): void {
+    this.showRacingLine = show;
+  }
+
+  togglePause(): boolean {
+    if (this.phase === 'finished') return this.paused;
+    this.paused = !this.paused;
+    this.lastFrame = performance.now();
+    this.accumulator = 0;
+    if (this.paused) {
+      this.controls.throttle = 0;
+      this.controls.brake = 0;
+      this.controls.steer = 0;
+      this.controls.overtake = false;
+    }
+    this.emitSnapshot();
+    return this.paused;
+  }
+
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.togglePause();
+  }
+
+  /** Begin the session from the pre-session grid/intro overlay. */
+  go(): void {
+    if (this.phase !== 'prestart') return;
+    this.phaseTime = 0;
+    if (this.mode === 'race') {
+      this.phase = 'lights';
+      this.lightsOn = 0;
+      this.lightsHold = 0.55 + this.rng() * 1.05;
+      this.lightsHoldLeft = this.lightsHold;
+      this.falseStartRecorded = false;
+    } else {
+      this.phase = 'racing';
+      this.raceTime = 0;
+      this.player.lapStartTime = 0;
+      this.player.sectorStartTime = 0;
+      this.addMessage(`QUALIFYING Q${(this.config.quali?.segment ?? 0) + 1} — GREEN LIGHT`, 'flag');
+      this.callbacks.onFx?.('lights');
+    }
+    this.emitSnapshot();
+  }
+
+  togglePitRequest(): void {
+    if (this.mode !== 'race' || this.phase !== 'racing' || this.paused) return;
+    const p = this.player;
+    if (p.inPit || p.finished) return;
+    if (p.boxRequested) {
+      p.boxRequested = false;
+      this.addMessage('BOX CANCELLED — STAY OUT', 'info');
+    } else {
+      p.boxRequested = true;
+      this.addMessage(`BOX THIS LAP — ${TYRES[p.nextTyre].name.toUpperCase()} READY`, 'info');
+    }
+    this.callbacks.onFx?.('radio');
+    this.emitSnapshot();
+  }
+
+  cycleNextTyre(dir = 1): void {
+    const p = this.player;
+    if (p.inPit && p.pitState !== 'entering') return;
+    const options: Compound[] = this.wetness > 0.4 ? ['I', 'W'] : ['S', 'M', 'H'];
+    let i = options.indexOf(p.nextTyre);
+    if (i < 0) i = 0;
+    else i = mod(i + dir, options.length);
+    // If it's dry and mandatory pit applies, prefer a different compound from the current one.
+    let guard = 0;
+    while (this.mandatoryPit && options.length > 1 && options[i] === p.tyre && guard++ < options.length) {
+      i = mod(i + 1, options.length);
+    }
+    p.nextTyre = options[i];
+    this.addMessage(`NEXT TYRE: ${TYRES[p.nextTyre].name.toUpperCase()}`, 'info');
+    this.emitSnapshot();
+  }
+
+  setNextTyre(compound: Compound): void {
+    const allowed: Compound[] = this.wetness > 0.4 ? ['I', 'W'] : ['S', 'M', 'H'];
+    if (allowed.includes(compound)) {
+      this.player.nextTyre = compound;
+      this.emitSnapshot();
+    }
+  }
+
+  // ─────────────────────────────── Loop ───────────────────────────────
+
+  private frame = (now: number): void => {
+    if (!this.alive) return;
+    const dt = Math.min(0.1, Math.max(0, (now - this.lastFrame) / 1000));
+    this.lastFrame = now;
+    if (!this.paused) {
+      this.accumulator += dt;
+      let steps = 0;
+      while (this.accumulator >= STEP && steps < 10 && this.alive) {
+        this.step(STEP);
+        this.accumulator -= STEP;
+        steps++;
+      }
+      if (steps >= 10) this.accumulator = 0;
+      this.snapshotTimer -= dt;
+      if (this.snapshotTimer <= 0 && this.alive) {
+        this.snapshotTimer = 0.065;
+        this.emitSnapshot();
+      }
+    } else {
+      this.snapshotTimer -= dt;
+      if (this.snapshotTimer <= 0) {
+        this.snapshotTimer = 0.2;
+        this.emitSnapshot();
+      }
+    }
+    if (this.renderer) this.renderer.render(dt);
+    if (this.alive) this.raf = requestAnimationFrame(this.frame);
+  };
+
+  private step(dt: number): void {
+    if (this.phase === 'lights') {
+      this.stepLights(dt);
+      return;
+    }
+    if (this.phase !== 'racing') return;
+
+    this.raceTime += dt;
+    if (this.mode === 'quali') {
+      this.remainingTime = Math.max(0, this.remainingTime - dt);
+      this.revealQualiAttempts();
+      if (this.remainingTime <= 0) {
+        this.endQuali();
+        return;
+      }
+    }
+
+    this.smoothInputs(dt);
+    this.computeOrder();
+
+    this.stepPlayer(dt);
+    for (const car of this.cars) {
+      if (car.isPlayer) continue;
+      if (car.ghost) this.stepGhost(car, dt);
+      else this.stepAI(car, dt);
+    }
+    this.resolveCollisions(dt);
+
+    for (const car of this.cars) {
+      if (car.contactCooldown > 0) car.contactCooldown -= dt;
+      if (car.bumpCooldown > 0) car.bumpCooldown -= dt;
+    }
+    this.shake = Math.max(0, this.shake - dt * 5.5);
+    this.updateBlueFlag(dt);
+
+    this.computeOrder();
+    this.computeGaps();
+
+    if (this.phase === 'racing' && this.player.finished) {
+      this.finishRace();
+    }
+  }
+
+  private stepLights(dt: number): void {
+    this.phaseTime += dt;
+    // Jump start: throttle applied before the lights go out.
+    if (!this.falseStartRecorded && this.phaseTime > 0.45 && this.controls.throttle > 0.55 && this.config.difficulty !== 'kids') {
+      this.falseStartRecorded = true;
+      this.registerFalseStart();
+    }
+    const count = clamp(Math.floor((this.phaseTime - 0.4) / 0.62) + 1, 0, 5);
+    if (count !== this.lightsOn) {
+      this.lightsOn = count;
+      this.callbacks.onFx?.('countdown', count);
+    }
+    if (this.lightsOn >= 5) {
+      this.lightsHoldLeft -= dt;
+      if (this.lightsHoldLeft <= 0) {
+        this.startRace();
+      }
+    }
+  }
+
+  private startRace(): void {
+    this.phase = 'racing';
+    this.lightsOn = 0;
+    this.lightsOut = true;
+    this.raceTime = 0;
+    this.phaseTime = 0;
+    for (const car of this.cars) {
+      car.lapStartTime = 0;
+      car.sectorStartTime = 0;
+    }
+    this.addMessage('LIGHTS OUT AND AWAY WE GO!', 'flag');
+    this.addMessage('GREEN FLAG — LAP 1', 'info');
+    this.callbacks.onFx?.('lights');
+    this.emitSnapshot();
+  }
+
+  private registerFalseStart(): void {
+    const p = this.player;
+    const pen = this.rules.falseStartPenalty;
+    if (pen > 0) {
+      this.addPenalty(p, pen, 'Jump start');
+    } else {
+      this.addMessage('JUMP START NOTED — RACE DIRECTOR ISSUES A WARNING', 'warn');
+    }
+    this.callbacks.onFx?.('penalty');
+  }
+
+  private smoothInputs(dt: number): void {
+    const raw = this.controls;
+    const brakeTarget = raw.brake;
+    const throttleTarget = brakeTarget > 0.05 ? 0 : raw.throttle;
+    this.smooth.throttle = approach(this.smooth.throttle, throttleTarget, dt * (throttleTarget > this.smooth.throttle ? 9 : 14));
+    this.smooth.brake = approach(this.smooth.brake, brakeTarget, dt * (brakeTarget > this.smooth.brake ? 16 : 10));
+    const steerTarget = raw.steer;
+    const reversing = steerTarget !== 0 && this.smooth.steer !== 0 && Math.sign(steerTarget) !== Math.sign(this.smooth.steer);
+    this.smooth.steer = approach(this.smooth.steer, steerTarget, dt * (reversing ? 11 : steerTarget === 0 ? 9 : 7));
+    this.smooth.overtake = raw.overtake;
+  }
+
+  // ─────────────────────────────── Player physics ───────────────────────────────
+
+  private stepPlayer(dt: number): void {
+    const car = this.player;
+    if (car.finished) return;
+    if (car.inPit) {
+      this.stepPit(car, dt);
+      return;
+    }
+
+    const now = this.raceTime;
+    const prevInfo = this.track.nearest(car.x, car.y, car.idxHint);
+    car.idxHint = prevInfo.idx;
+    car.s = prevInfo.s;
+    car.d = prevInfo.d;
+    const prevS = car.s;
+    const prevDist = car.dist;
+    const inZone = this.track.zoneAtS(car.s);
+    const offTrack = Math.abs(car.d) > this.track.halfWidth + 0.15;
+    const ctrl = this.smooth;
+    let brake = ctrl.brake;
+    let throttle = brake > 0.05 ? 0 : ctrl.throttle;
+    let steerInput = ctrl.steer;
+    const v = car.v;
+
+    // Kid / Rookie aids: automatic braking for the next corner, optional auto-throttle.
+    if (this.assistBrake > 0 && v > 4) {
+      let safeSpeed = Infinity;
+      for (let k = 0; k <= 180; k += 6) {
+        const sk = this.track.speedAt(mod(car.s + k, this.track.L));
+        const allowed = Math.sqrt(sk * sk + 2 * 17 * k);
+        if (allowed < safeSpeed) safeSpeed = allowed;
+      }
+      safeSpeed *= 0.885;
+      if (v > safeSpeed + 0.4) {
+        const need = clamp((v - safeSpeed) * 0.42 + 0.18, 0, 1) * this.assistBrake;
+        if (need > brake) brake = need;
+        throttle = 0;
+      }
+    }
+    if (brake > 0.05) throttle = 0;
+    else if (this.assistThrottle > 0) throttle = Math.max(throttle, 1);
+
+    // Steering assist: gently follow the racing line. Player input is always added.
+    if (this.assistSteer > 0) {
+      const sAhead = mod(car.s + 6.5 + v * 0.36, this.track.L);
+      const pa = this.track.posAt(sAhead, this.track.racingOffsetAt(sAhead) * 0.65);
+      const errA = wrapAngle(Math.atan2(pa.y - car.y, pa.x - car.x) - car.angle);
+      const autoSteer = clamp(errA * 3.4, -1, 1);
+      steerInput = clamp(ctrl.steer * (1 - this.assistSteer) + autoSteer * this.assistSteer, -1, 1);
+    }
+
+    // Steering angle and yaw.
+    const wearGrip = this.mode === 'quali' ? 1 : baseTyreGrip(car.tyreWear);
+    const suit = tyreSuitability(car.tyre, this.wetness);
+    const progressFrac = this.mode === 'race' ? clamp(car.dist / (this.totalLaps * this.track.L), 0, 1) : 0;
+    const fuelMult = this.mode === 'race' ? 0.992 + 0.008 * progressFrac : 1;
+    const damageMult = 1 - 0.07 * car.damage;
+    const gripMult = this.teamFactor * wearGrip * suit * fuelMult * damageMult;
+    const surfaceGrip = offTrack ? 0.68 : 1;
+    const maxLat = (LAT_A + LAT_B * v * v) * gripMult * surfaceGrip;
+    const maxSteerAngle = 0.42 / (1 + v * 0.036);
+    const desiredYaw = (v / 3.6) * Math.tan(steerInput * maxSteerAngle);
+    const gripYaw = maxLat / Math.max(v, 5);
+    const yawRate = clamp(desiredYaw, -gripYaw, gripYaw);
+    const ratio = Math.abs(desiredYaw) / (gripYaw + 1e-6);
+    car.angle = wrapAngle(car.angle + yawRate * dt);
+
+    // Active aero + Overtake Mode.
+    this.trackZoneState(car, inZone);
+    const straight = inZone !== null && brake < 0.2 && v > 12 && car.v < 103;
+    car.straightMode = straight;
+    const eligible = this.overtakeEligibility(car, inZone);
+    car.overtakeEligible = eligible;
+    const active = eligible && ctrl.overtake && car.ers > 0.02 && v > 15 && brake < 0.2;
+    car.overtakeActive = active;
+    this.updateERS(car, dt, active, brake);
+
+    // Longitudinal forces.
+    const traction = 0.72 + 0.28 * suit * wearGrip;
+    let engine = ENGINE_POWER * this.teamFactor * fuelMult * traction * damageMult * (straight ? 1.06 : 1) * Math.max(0, 1 - v / TOP_REF) * throttle;
+    if (active) engine += 3.7 * this.teamFactor * traction;
+    if (offTrack) engine *= 0.55;
+    const drag = 0.25 + (straight ? 0.000065 : 0.00013) * v * v + (offTrack ? 1.1 + 0.075 * v : 0);
+    const brakeDecel = brake * BRAKE_DECEL * (offTrack ? 0.5 : 1) * (suit > 0.85 ? 1 : 0.84);
+    let accel = engine - drag - brakeDecel;
+    if (ratio > 1.02) accel -= Math.min(14, (ratio - 1) * 4.5);
+    const newV = clamp(v + accel * dt, 0, 104);
+    car.v = newV;
+    if (newV > car.topSpeed) car.topSpeed = newV;
+
+    // Move.
+    car.x += Math.cos(car.angle) * car.v * dt;
+    car.y += Math.sin(car.angle) * car.v * dt;
+
+    let info = this.track.nearest(car.x, car.y, car.idxHint);
+    car.idxHint = info.idx;
+    if (Math.abs(info.d) > this.track.limit - 1.05) {
+      this.collideBarrier(car, info);
+      info = this.track.nearest(car.x, car.y, car.idxHint);
+      car.idxHint = info.idx;
+    }
+    car.s = info.s;
+    car.d = info.d;
+    const dsMove = mod(car.s - prevS + this.track.L / 2, this.track.L) - this.track.L / 2;
+    let newDist = prevDist + dsMove;
+    if (Math.abs(dsMove) > this.track.L * 0.25) newDist = prevDist;
+
+    // Tyre wear and track limits.
+    if (this.mode === 'race') {
+      const rate = wearPerLap(car.tyre, this.track.def.abrasion, this.wetness) * (car.v * dt / this.track.L) * (offTrack ? 1.7 : 1);
+      car.tyreWear = clamp(car.tyreWear + rate, 0, 100);
+    }
+    this.updateTrackLimits(car, offTrack, dt);
+
+    // Pit entry.
+    const crossedEntry = this.mode === 'race' && car.boxRequested && this.track.crossed(prevS, car.s, this.track.pitEntryS);
+    if (crossedEntry) {
+      const entryDist = prevDist + mod(this.track.pitEntryS - prevS, this.track.L);
+      const clamped = Math.min(entryDist, newDist);
+      this.updateTiming(car, prevDist, clamped, now);
+      car.dist = clamped;
+      this.enterPit(car);
+      return;
+    }
+
+    car.dist = newDist;
+    if (newDist > prevDist) this.updateTiming(car, prevDist, newDist, now);
+    this.checkOvertakeDetection(car, prevS, car.s);
+  }
+
+  private collideBarrier(car: CarState, info: { idx: number; d: number }): void {
+    const side = info.d >= 0 ? 1 : -1;
+    const boundary = this.track.limit - 1.05;
+    const excess = Math.abs(info.d) - boundary;
+    car.x -= this.track.nx[info.idx] * side * excess;
+    car.y -= this.track.ny[info.idx] * side * excess;
+    const tangent = this.track.angle[info.idx];
+    const diff = wrapAngle(car.angle - tangent);
+    const headingOut = side * Math.sin(diff) > 0;
+    if (headingOut) {
+      const impact = Math.abs(Math.sin(diff)) * car.v;
+      car.angle = wrapAngle(tangent - side * 0.055);
+      car.v *= clamp(1 - impact * 0.038, 0.42, 1);
+      if (impact > 3.5 && this.config.difficulty !== 'kids') {
+        const dmg = clamp(impact * 0.012, 0, 0.2);
+        car.damage = clamp(car.damage + dmg, 0, 1);
+        this.shake = Math.max(this.shake, clamp(impact * 0.06, 0.2, 1.4));
+        this.fxQueue.push({ type: 'sparks', x: car.x, y: car.y, angle: car.angle, strength: clamp(impact / 15, 0.3, 1.2) });
+        this.callbacks.onFx?.('impact', clamp(impact / 20, 0.2, 1));
+      } else {
+        this.fxQueue.push({ type: 'sparks', x: car.x, y: car.y, angle: car.angle, strength: 0.25 });
+      }
+    } else {
+      car.angle = wrapAngle(tangent - side * 0.07);
+      car.v *= 0.986;
+    }
+  }
+
+  private updateTrackLimits(car: CarState, offTrack: boolean, dt: number): void {
+    if (offTrack) {
+      car.offtrackTime += dt;
+      if (car.offtrackTime > 0.17 && !car.offtrackExcursion) {
+        car.offtrackExcursion = true;
+        if (this.mode === 'quali') {
+          car.lapCuts++;
+        } else {
+          car.trackLimitStrikes++;
+          this.applyTrackLimitRuling(car);
+        }
+      }
+    } else if (Math.abs(car.d) < this.track.halfWidth - 0.25) {
+      car.offtrackTime = 0;
+      car.offtrackExcursion = false;
+    }
+  }
+
+  private applyTrackLimitRuling(car: CarState): void {
+    const n = car.trackLimitStrikes;
+    const limit = this.rules.trackWarnLimit;
+    if (n <= limit) {
+      this.addMessage(`TRACK LIMITS: ${n}/${limit} — WARNING`, 'warn');
+    } else if (this.rules.trackPenalty > 0) {
+      this.addPenalty(car, this.rules.trackPenalty, 'Track limits');
+      this.callbacks.onFx?.('penalty');
+    } else {
+      this.addMessage('TRACK LIMITS — RACE DIRECTOR ISSUES FINAL WARNING', 'warn');
+    }
+  }
+
+  // ─────────────────────────────── AI ───────────────────────────────
+
+  private stepGhost(car: CarState, dt: number): void {
+    const s = mod(car.dist, this.track.L);
+    const target = this.track.speedAt(s) * car.ghostFactor * 0.95;
+    car.v = approach(car.v, target, dt * (target > car.v ? 8 : 25));
+    car.dist += car.v * dt;
+    const ns = mod(car.dist, this.track.L);
+    const d = this.track.racingOffsetAt(ns);
+    const pos = this.track.posAt(ns, d);
+    car.s = ns;
+    car.d = d;
+    car.x = pos.x;
+    car.y = pos.y;
+    car.angle = pos.angle;
+  }
+
+  private stepAI(car: CarState, dt: number): void {
+    const now = this.raceTime;
+    if (car.finished) {
+      this.stepCoolDown(car, dt);
+      return;
+    }
+    if (this.mode === 'race' && now < car.launchDelay) return;
+
+    if (car.inPit) {
+      this.stepPit(car, dt);
+      return;
+    }
+
+    const prevBefore = car.dist;
+    const s = mod(car.dist, this.track.L);
+    car.s = s;
+    const inZone = this.track.zoneAtS(s);
+    this.trackZoneState(car, inZone);
+    const eligible = this.overtakeEligibility(car, inZone);
+    car.overtakeEligible = eligible;
+    const active = eligible && car.ers > 0.14 && car.v > 14;
+    car.overtakeActive = active;
+    this.updateERS(car, dt, active, car.v > 1 && car.v > this.track.speedAt(s) * car.aiPaceFactor * 0.93 ? 0.5 : 0.0);
+
+    const baseLine = this.track.racingOffsetAt(s);
+    // Start phase: stay in the grid lane, then blend onto the racing line.
+    const launchK = this.mode === 'race' && car.dist < 520 ? clamp((now - 4.4) / 2.4, 0, 1) : 1;
+    // Pit strategy trigger: box at the end of the planned lap.
+    if (this.mode === 'race' && !car.boxRequested && car.nextPitLap !== Infinity && car.lapsCompleted + 1 >= car.nextPitLap && s < this.track.pitEntryS - 8) {
+      car.boxRequested = true;
+      car.nextTyre = this.suggestNextTyre(car, car.tyre, false);
+    }
+
+    // Target speed for this point of the track.
+    const progressFrac = clamp(car.dist / (this.totalLaps * this.track.L), 0, 1);
+    const fuelMult = 0.992 + 0.008 * progressFrac;
+    const tyreMult = this.mode === 'race' ? tyrePaceMultiplier(car.tyre, car.tyreWear, this.wetness) : tyrePaceMultiplier(car.tyre, 0, this.wetness);
+    let target = this.track.speedAt(s) * car.aiPaceFactor * fuelMult * tyreMult;
+    if (active) target *= 1.032;
+
+    // Traffic awareness: find the closest car physically ahead in our lane.
+    let ahead: CarState | null = null;
+    let aheadGap = Infinity;
+    for (const other of this.cars) {
+      if (other === car || other.ghost || other.inPit || other.finished) continue;
+      const gap = other.dist - car.dist;
+      if (gap <= 0.5 || gap > 65) continue;
+      const lat = Math.abs(other.d - car.d);
+      if (lat < (launchK < 1 ? 5.4 : 3.0) && gap < aheadGap) {
+        ahead = other;
+        aheadGap = gap;
+      }
+    }
+    if (ahead) {
+      const desiredGap = 7.0 + car.v * 0.095;
+      const blockedDist = desiredGap * 1.25;
+      const faster = car.v > ahead.v + 0.4;
+      // Try to pass slower cars on the side opposite to where they are running.
+      if (launchK >= 1 && faster && aheadGap < 27 && car.v > 20) {
+        if (car.passTimer <= 0) {
+          const side = ahead.d >= 0 ? -1 : 1;
+          const passD = clamp(side * this.track.halfWidth * 0.62, -this.track.halfWidth * 0.72, this.track.halfWidth * 0.72);
+          let pathBlocked = false;
+          for (const other of this.cars) {
+            if (other === car || other === ahead || other.ghost || other.inPit) continue;
+            const g = Math.abs(other.dist - car.dist);
+            if (g < 11 && Math.abs(other.d - passD) < 2.65) {
+              pathBlocked = true;
+              break;
+            }
+          }
+          if (!pathBlocked && Math.abs(passD - car.d) > 1.4) {
+            car.passOffsetTarget = clamp(passD - baseLine, -this.track.halfWidth * 1.2, this.track.halfWidth * 1.2);
+            car.passTimer = 1.35;
+          }
+        }
+      }
+      if (car.passTimer <= 0 && aheadGap < blockedDist) {
+        // Gentle following: never brake hard unless the gap is really closing.
+        const follow = ahead.v + clamp((aheadGap - desiredGap) * 0.85, -11, 4);
+        if (follow < target) target = follow;
+      }
+    }
+    // Gentle lift when the battery is empty after heavy deployment (keeps AI energy sensible).
+    if (car.ers < 0.03) target *= 0.997;
+
+    // Lateral target: racing line + personal bias + pass offset.
+    if (car.passTimer > 0) {
+      car.passTimer -= dt;
+      if (car.passTimer <= 0) car.passOffsetTarget = 0;
+    } else {
+      car.passOffsetTarget = 0;
+    }
+    car.passOffset = approach(car.passOffset, car.passOffsetTarget, dt * 3.4);
+    const maxD = this.track.halfWidth * 0.72;
+    let desiredD = clamp(baseLine + car.aiLineBias + car.passOffset, -maxD, maxD);
+    // Widen slightly if still overlapping a car alongside.
+    for (const other of this.cars) {
+      if (other === car || other.ghost || other.inPit || other.finished) continue;
+      const gap = other.dist - car.dist;
+      if (Math.abs(gap) < 6 && Math.abs(other.d - desiredD) < 2.45) {
+        const pushSide = other.d >= desiredD ? -1 : 1;
+        desiredD = clamp(other.d + pushSide * 2.7, -maxD, maxD);
+      }
+    }
+    if (launchK < 1) {
+      const laneD = (car.gridPosition % 2 === 1 ? -1 : 1) * this.track.halfWidth * 0.32;
+      desiredD = laneD + (desiredD - laneD) * launchK;
+    }
+    const dBefore = car.d;
+    const lateralRate = 1 - Math.exp(-2.2 * dt);
+    car.d = clamp(car.d + (desiredD - car.d) * lateralRate, -this.track.limit + 1.3, this.track.limit - 1.3);
+    const lateralSpeed = (car.d - dBefore) / dt;
+
+    // Longitudinal step.
+    if (car.v < target) {
+      const aero = inZone !== null ? 1.06 : 1;
+      let a = ENGINE_POWER * teamPaceFactor(car.team.id) * (1 - 0.02 * car.damage) * aero * Math.max(0, 1 - car.v / TOP_REF) - (0.25 + (inZone ? 0.000065 : 0.00013) * car.v * car.v);
+      if (active) a += 2.8 * teamPaceFactor(car.team.id);
+      a = Math.max(0.25, a);
+      car.v = Math.min(target, car.v + a * dt);
+    } else {
+      car.v = Math.max(target, car.v - 30 * dt);
+    }
+    if (car.v > car.topSpeed) car.topSpeed = car.v;
+
+    // Integrate along the centreline.
+    const move = car.v * dt;
+    car.dist += move;
+    const newS = mod(car.dist, this.track.L);
+    car.s = newS;
+    const pos = this.track.posAt(newS, car.d);
+    car.x = pos.x;
+    car.y = pos.y;
+    car.angle = pos.angle + Math.atan2(lateralSpeed, Math.max(car.v, 8));
+
+    if (this.mode === 'race') {
+      const rate = wearPerLap(car.tyre, this.track.def.abrasion, this.wetness) * (move / this.track.L);
+      car.tyreWear = clamp(car.tyreWear + rate, 0, 100);
+    }
+    car.straightMode = inZone !== null && car.v > 12;
+
+    // Pit entry when requested and crossing the entry line.
+    const prevS = mod(prevBefore, this.track.L);
+    if (this.mode === 'race' && car.boxRequested && this.track.crossed(prevS, newS, this.track.pitEntryS)) {
+      const entryDist = prevBefore + mod(this.track.pitEntryS - prevS, this.track.L);
+      this.updateTiming(car, prevBefore, Math.min(entryDist, car.dist), now);
+      car.dist = entryDist;
+      this.enterPit(car);
+      return;
+    }
+    this.updateTiming(car, prevBefore, car.dist, now);
+    if (!car.finished) this.checkOvertakeDetection(car, prevS, newS);
+  }
+
+  private stepCoolDown(car: CarState, dt: number): void {
+    if (car.inPit) return;
+    const s = mod(car.dist, this.track.L);
+    const target = this.track.speedAt(s) * car.aiPaceFactor * 0.55;
+    car.v = approach(car.v, target, dt * (target > car.v ? 6 : 18));
+    car.dist += car.v * dt;
+    const ns = mod(car.dist, this.track.L);
+    const pos = this.track.posAt(ns, clamp(car.d, -this.track.halfWidth * 0.5, this.track.halfWidth * 0.5));
+    car.s = ns;
+    car.x = pos.x;
+    car.y = pos.y;
+    car.angle = pos.angle;
+    car.overtakeActive = false;
+    car.overtakeEligible = false;
+    car.straightMode = false;
+  }
+
+  // ─────────────────────────────── Pit lane ───────────────────────────────
+
+  private enterPit(car: CarState): void {
+    car.inPit = true;
+    car.pitState = 'entering';
+    car.pitEntryDist = car.dist;
+    car.pitU = 0;
+    car.boxRequested = false;
+    car.overtakeActive = false;
+    car.overtakeEligible = false;
+    car.straightMode = false;
+    car.v = Math.min(car.v, PIT_LIMIT);
+    if (car.isPlayer) {
+      this.addMessage('PIT LANE — SPEED LIMIT 80 KM/H', 'info');
+      this.callbacks.onFx?.('pit');
+    }
+  }
+
+  private stepPit(car: CarState, dt: number): void {
+    const prevVirtual = car.pitEntryDist + car.pitU;
+    const toBox = this.track.pitBoxU - car.pitU;
+    if (car.pitState === 'entering') {
+      const reqSpeed = Math.sqrt(2 * 25 * Math.max(0, toBox - 0.05));
+      const target = Math.min(PIT_LIMIT, reqSpeed);
+      if (car.v < target) car.v = Math.min(target, car.v + 9 * dt);
+      else car.v = Math.max(target, car.v - 32 * dt);
+      car.pitU = Math.min(this.track.pitBoxU, car.pitU + car.v * dt);
+      if (this.track.pitBoxU - car.pitU <= 0.06) {
+        car.pitU = this.track.pitBoxU;
+        car.v = 0;
+        car.pitState = 'stationary';
+        car.pitStopTotal = car.isPlayer ? 2.18 + this.rng() * 0.32 : 2.05 + this.rng() * 0.48;
+        car.pitStopTimer = car.pitStopTotal;
+        if (car.isPlayer) {
+          this.addMessage('BOX BOX — CREW ON THE CAR', 'info');
+          this.callbacks.onFx?.('pit');
+        }
+      }
+    } else if (car.pitState === 'stationary') {
+      car.v = 0;
+      car.pitStopTimer -= dt;
+      if (car.pitStopTimer <= 0) {
+        car.pitStopTimer = 0;
+        car.tyre = car.nextTyre;
+        car.tyreWear = 0;
+        car.stintStartLap = car.lapsCompleted;
+        car.stops += 1;
+        car.compoundsUsed.add(car.nextTyre);
+        car.pitState = 'exiting';
+        if (car.isPlayer) {
+          this.addMessage(`STOP ${car.pitStopTotal.toFixed(1)}s — ${TYRES[car.tyre].name.toUpperCase()} FITTED`, 'good');
+          this.callbacks.onFx?.('pit');
+        } else {
+          this.planAfterStop(car);
+        }
+      }
+    } else if (car.pitState === 'exiting') {
+      car.v = Math.min(PIT_LIMIT, car.v + 8.5 * dt);
+      car.pitU += car.v * dt;
+      if (car.pitU >= this.track.pitLength) {
+        car.pitU = this.track.pitLength;
+        car.inPit = false;
+        car.pitState = 'none';
+        car.dist = car.pitEntryDist + this.track.pitLength;
+        car.s = mod(car.dist, this.track.L);
+        car.d = 0;
+        car.idxHint = Math.floor(car.s / this.track.ds) % this.track.N;
+        const pos = this.track.posAt(car.s, 0);
+        car.x = pos.x;
+        car.y = pos.y;
+        car.angle = pos.angle;
+        this.checkUnsafeRelease(car);
+      }
+    }
+    const sample = this.track.pitPosAtU(car.pitU);
+    car.x = sample.x;
+    car.y = sample.y;
+    car.angle = sample.angle;
+    if (!car.inPit) {
+      car.s = mod(car.dist, this.track.L);
+      const pos = this.track.posAt(car.s, 0);
+      car.x = pos.x;
+      car.y = pos.y;
+      car.angle = pos.angle;
+    } else {
+      car.s = sample.s;
+      car.d = 0;
+    }
+    const newVirtual = car.inPit ? car.pitEntryDist + car.pitU : car.dist;
+    if (car.inPit) car.dist = newVirtual;
+    if (car.inPit || newVirtual > prevVirtual) this.updateTiming(car, prevVirtual, newVirtual, this.raceTime);
+  }
+
+  private checkUnsafeRelease(car: CarState): void {
+    // Released into the path of a car approaching the pit-exit merge.
+    let unsafe = false;
+    for (const other of this.cars) {
+      if (other === car || other.ghost || other.inPit || other.finished) continue;
+      const toExit = mod(this.track.pitExitS - other.s, this.track.L);
+      if (toExit > 0.5 && toExit < 6.5 && other.v > 14) {
+        unsafe = true;
+        break;
+      }
+    }
+    if (!unsafe) return;
+    if (car.isPlayer) {
+      const pen = this.rules.unsafeReleasePenalty;
+      if (pen > 0) {
+        this.addPenalty(car, pen, 'Unsafe release');
+        this.callbacks.onFx?.('penalty');
+      } else {
+        this.addMessage('UNSAFE RELEASE — WARNING ONLY', 'warn');
+      }
+    } else if (!this.player.finished) {
+      // AI yields rather than taking a penalty.
+      car.v = Math.min(car.v, 12);
+    }
+  }
+
+  private planAfterStop(car: CarState): void {
+    if (car.lapsCompleted >= this.totalLaps) {
+      car.nextPitLap = Infinity;
+      return;
+    }
+    const remaining = this.totalLaps - car.lapsCompleted;
+    const rate = wearPerLap(car.tyre, this.track.def.abrasion, this.wetness);
+    const life = Math.max(2, Math.floor(88 / rate));
+    const needsMore = remaining > life + 1;
+    car.nextPitLap = needsMore ? clamp(car.lapsCompleted + Math.min(life, remaining - 1), car.lapsCompleted + 2, Math.max(car.lapsCompleted + 2, this.totalLaps - 1)) : Infinity;
+  }
+
+  private suggestNextTyre(car: CarState, current: Compound, isInitial: boolean): Compound {
+    if (this.wetness > 0.4) {
+      return this.wetness > 0.7 ? 'I' : 'W';
+    }
+    const remaining = Math.max(1, this.totalLaps - car.lapsCompleted);
+    const rateFor = (c: Compound) => wearPerLap(c, this.track.def.abrasion, this.wetness);
+    const life = (c: Compound) => 86 / rateFor(c);
+    const options: Compound[] = ['S', 'M', 'H'];
+    let pick: Compound;
+    if (remaining <= life('S') * 0.92) pick = 'S';
+    else if (remaining <= life('M') * 0.94) pick = 'M';
+    else pick = 'H';
+    const needsDifferent = this.mandatoryPit && !isInitial;
+    const usedDry = [...car.compoundsUsed].filter((c) => TYRES[c].dry);
+    if (usedDry.length === 0 || (usedDry.length < 2 && (pick === usedDry[0] || pick === current))) {
+      if (needsDifferent || this.mandatoryPit) {
+        const alt = options
+          .filter((c) => c !== current && !usedDry.includes(c))
+          .sort((a, b) => Math.abs(life(a) - remaining) - Math.abs(life(b) - remaining));
+        if (alt.length) pick = alt[0];
+        else if (pick === current) pick = options.find((c) => c !== current) ?? pick;
+      }
+    }
+    if (isInitial && this.mandatoryPit && pick === current) {
+      pick = options.find((c) => c !== current) ?? pick;
+    }
+    return pick;
+  }
+
+  // ─────────────────────────────── Modes, energy, flags ───────────────────────────────
+
+  private trackZoneState(car: CarState, inZone: AeroZone | null): void {
+    if (car.overtakeZone >= 0) {
+      if (inZone && inZone.index === car.overtakeZone) {
+        car.overtakeInZone = true;
+      } else if (car.overtakeInZone) {
+        car.overtakeZone = -1;
+        car.overtakeInZone = false;
+      }
+    }
+  }
+
+  private overtakeEligibility(car: CarState, inZone: AeroZone | null): boolean {
+    if (this.wetness >= 0.5) return false;
+    if (this.mode === 'quali') return true;
+    if (car.lapsCompleted < 1) return false;
+    return inZone !== null && car.overtakeZone === inZone.index && car.overtakeInZone;
+  }
+
+  private checkOvertakeDetection(car: CarState, prevS: number, newS: number): void {
+    if (this.mode !== 'race' || this.wetness >= 0.5) return;
+    for (const z of this.track.zones) {
+      if (!this.track.crossed(prevS, newS, z.detectS)) continue;
+      let eligible = false;
+      const idx = this.order.indexOf(car);
+      if (idx > 0) {
+        const ahead = this.order[idx - 1];
+        const gap = ahead.dist - car.dist;
+        if (gap > 0 && gap < this.track.L * 0.5) {
+          const gapTime = gap / Math.max(18, car.v);
+          if (gapTime <= 1.0) eligible = true;
+        }
+      }
+      car.overtakeZone = eligible ? z.index : -1;
+      car.overtakeInZone = false;
+      if (car.isPlayer && eligible) {
+        if (this.lastOvertakeMsgZone !== z.index || this.raceTime - this.lastOvertakeMsgAt > 4) {
+          this.lastOvertakeMsgZone = z.index;
+          this.lastOvertakeMsgAt = this.raceTime;
+          this.addMessage(`OVERTAKE MODE ARMED — ZONE ${z.index + 1}`, 'good');
+          this.callbacks.onFx?.('radio');
+        }
+      }
+    }
+  }
+
+  private updateERS(car: CarState, dt: number, active: boolean, brake: number): void {
+    if (this.mode === 'quali') {
+      if (active) car.ers = Math.max(0.1, car.ers - dt * 0.045);
+      else car.ers = Math.min(1, car.ers + dt * 0.03 + brake * dt * 0.06);
+      return;
+    }
+    if (active) car.ers = Math.max(0, car.ers - dt * 0.034);
+    else car.ers = Math.min(1, car.ers + dt * 0.012 + brake * dt * 0.075);
+  }
+
+  private updateBlueFlag(dt: number): void {
+    const p = this.player;
+    if (this.mode !== 'race' || p.finished || p.inPit) {
+      p.blueFlagActive = false;
+      p.blueFlagTime = 0;
+      return;
+    }
+    let active = false;
+    for (const other of this.cars) {
+      if (other === p || other.ghost || other.inPit || other.finished) continue;
+      const diff = other.dist - p.dist;
+      if (diff < this.track.L - 170) continue;
+      const r = mod(diff, this.track.L);
+      if (r > this.track.L - 170) {
+        active = true;
+        break;
+      }
+    }
+    if (active) {
+      if (!p.blueFlagActive) {
+        p.blueFlagTime = 0;
+        p.blueFlagDone = false;
+        this.addMessage('BLUE FLAG — LET THE LEADING CAR THROUGH', 'flag');
+        this.callbacks.onFx?.('radio');
+      }
+      p.blueFlagActive = true;
+      if (!p.blueFlagDone) {
+        p.blueFlagTime += dt;
+        if (p.blueFlagTime > this.rules.blueFlagGrace && this.rules.blueFlagPenalty > 0) {
+          p.blueFlagDone = true;
+          this.addPenalty(p, this.rules.blueFlagPenalty, 'Ignoring blue flags');
+          this.callbacks.onFx?.('penalty');
+        }
+      }
+    } else if (p.blueFlagActive) {
+      p.blueFlagActive = false;
+      p.blueFlagTime = 0;
+      p.blueFlagDone = false;
+    }
+  }
+
+  // ─────────────────────────────── Timing ───────────────────────────────
+
+  private updateTiming(car: CarState, prevDist: number, newDist: number, now: number): void {
+    if (car.ghost) return;
+    if (newDist <= prevDist) return;
+    const L = this.track.L;
+    let guard = 0;
+    while (guard++ < 6) {
+      const boundary = car.lapsCompleted * L + ((car.sectorIndex + 1) * L) / 3;
+      if (newDist + 1e-6 < boundary) break;
+      const si = car.sectorIndex;
+      const rawSector = Math.max(0, now - car.sectorStartTime);
+      car.tentativeSectors[si] = rawSector;
+
+      if (si < 2) {
+        const global = this.bestSectors[si];
+        const personal = car.bestSectors[si];
+        let status = 0;
+        if (global == null || rawSector <= global) status = 2;
+        else if (personal == null || rawSector < personal) status = 1;
+        car.sectors[si] = status;
+        car.sectorIndex = si + 1;
+        car.sectorStartTime = now;
+        continue;
+      }
+
+      // Lap completed.
+      const lapTime = now - car.lapStartTime;
+      const lapNumber = car.lapsCompleted + 1;
+      let valid = true;
+      if (this.mode === 'quali' && car.isPlayer && car.lapCuts >= this.rules.qualiCuts) valid = false;
+
+      if (valid) {
+        const statuses = [0, 0, 0];
+        for (let s = 0; s < 3; s++) {
+          const t = car.tentativeSectors[s] ?? 0;
+          const global = this.bestSectors[s];
+          const personal = car.bestSectors[s];
+          if (global == null || t <= global) {
+            this.bestSectors[s] = t;
+            car.bestSectors[s] = t;
+            statuses[s] = 2;
+          } else if (personal == null || t < personal) {
+            car.bestSectors[s] = t;
+            statuses[s] = 1;
+          }
+        }
+        car.sectors = statuses;
+        car.lastLap = lapTime;
+        car.lapTimes.push(lapTime);
+        const isBest = car.bestLap == null || lapTime < car.bestLap;
+        if (isBest) car.bestLap = lapTime;
+        if (this.fastestLap == null || lapTime < this.fastestLap.time) {
+          this.fastestLap = { driverId: car.driver.id, time: lapTime };
+          if (car.isPlayer) {
+            this.addMessage(`FASTEST LAP — ${formatLapTime(lapTime)}`, 'purple');
+          } else if (this.mode === 'race') {
+            this.addMessage(`FASTEST LAP: ${car.driver.code} ${formatLapTime(lapTime)}`, 'purple');
+          }
+        }
+        if (this.mode === 'quali' && car.isPlayer) {
+          if (isBest) this.addMessage(`PERSONAL BEST — ${formatLapTime(lapTime)}`, 'good');
+          else this.addMessage(`LAP TIME — ${formatLapTime(lapTime)}`, 'info');
+          this.callbacks.onFx?.('lap');
+        } else if (this.mode === 'race' && car.isPlayer) {
+          if (this.fastestLap?.driverId === car.driver.id && this.fastestLap.time === lapTime) {
+            // already announced as fastest
+          } else if (isBest) {
+            this.addMessage(`PERSONAL BEST — ${formatLapTime(lapTime)}`, 'good');
+          }
+          this.callbacks.onFx?.('lap');
+        }
+      } else if (this.mode === 'quali' && car.isPlayer) {
+        car.sectors = [5, 5, 5];
+        car.lastLap = null;
+        this.addMessage('LAP DELETED — TRACK LIMITS', 'warn');
+        this.callbacks.onFx?.('penalty');
+      }
+
+      // Reset for the next lap.
+      if (this.mode === 'quali') car.lapCuts = 0;
+      car.lapsCompleted += 1;
+      car.sectorIndex = 0;
+      car.sectorStartTime = now;
+      car.lapStartTime = now;
+      car.tentativeSectors = [null, null, null];
+
+      if (this.mode === 'race' && car.lapsCompleted >= this.totalLaps) {
+        car.finished = true;
+        // Interpolate the exact crossing moment within this step.
+        const targetDist = this.totalLaps * L;
+        const overshoot = Math.max(0, newDist - targetDist);
+        car.finishTime = now - overshoot / Math.max(car.v, 15);
+        if (car.isPlayer) {
+          car.lapStartTime = now;
+          // finishRace() runs at the end of this step and shows the results.
+          this.addMessage('CHEQUERED FLAG — RACE COMPLETE!', 'flag');
+          this.callbacks.onFx?.('radio');
+        }
+        break;
+      }
+      if (this.mode === 'race' && car.isPlayer && lapNumber === this.totalLaps - 1 && !car.finished) {
+        this.addMessage('FINAL LAP — PUSH NOW!', 'flag');
+        this.callbacks.onFx?.('radio');
+      }
+    }
+  }
+
+  private revealQualiAttempts(): void {
+    const elapsed = (this.config.quali?.duration ?? 0) - this.remainingTime;
+    for (const [driverId, state] of this.qualiPlanByDriver) {
+      while (state.next < state.attempts.length && elapsed >= state.attempts[state.next].at) {
+        const t = state.attempts[state.next].time;
+        state.next++;
+        this.qualiLaps[driverId] = (this.qualiLaps[driverId] ?? 0) + 1;
+        if (t < state.best) state.best = t;
+        const car = this.cars.find((c) => c.driver.id === driverId);
+        if (car) {
+          car.bestLap = state.best;
+          car.lastLap = t;
+        }
+      }
+    }
+  }
+
+  private computeOrder(): void {
+    const cars = this.cars;
+    if (this.mode === 'quali') {
+      cars.sort((a, b) => {
+        if (a.isPlayer === b.isPlayer) {
+          const ta = a.bestLap ?? Infinity;
+          const tb = b.bestLap ?? Infinity;
+          if (ta !== tb) return ta - tb;
+          return a.driver.id.localeCompare(b.driver.id);
+        }
+        // Stable tie-breaker when neither has a time.
+        const ta = a.bestLap ?? Infinity;
+        const tb = b.bestLap ?? Infinity;
+        if (ta !== tb) return ta - tb;
+        return a.driver.id.localeCompare(b.driver.id);
+      });
+    } else {
+      cars.sort((a, b) => {
+        if (a.finished && b.finished) return (a.finishTime ?? 0) - (b.finishTime ?? 0);
+        if (a.finished) return -1;
+        if (b.finished) return 1;
+        return b.dist - a.dist;
+      });
+    }
+    cars.forEach((c, i) => {
+      c.position = i + 1;
+    });
+    this.order = cars;
+  }
+
+  private computeGaps(): void {
+    const order = this.order;
+    const L = this.track.L;
+    if (this.mode === 'quali') {
+      const best = order[0]?.bestLap ?? null;
+      order.forEach((car, i) => {
+        if (i === 0) {
+          car.intervalText = car.bestLap != null ? '—' : '—';
+          car.interval = null;
+          car.intervalLaps = 0;
+        } else if (car.bestLap != null && best != null) {
+          const gap = car.bestLap - best;
+          car.interval = gap;
+          car.intervalText = `+${gap.toFixed(3)}`;
+          car.intervalLaps = 0;
+        } else {
+          car.interval = null;
+          car.intervalText = '—';
+          car.intervalLaps = 0;
+        }
+        car.gapAheadText = car.intervalText;
+        car.gapBehindText = '—';
+      });
+      // Player gap behind.
+      const pi = this.player.position - 1;
+      if (pi >= 0 && pi < order.length - 1) {
+        const behind = order[pi + 1];
+        if (behind.bestLap != null && this.player.bestLap != null) {
+          const gap = behind.bestLap - this.player.bestLap;
+          this.player.gapBehindText = gap > 0.0005 ? `+${gap.toFixed(3)}` : '—';
+        } else {
+          this.player.gapBehindText = '—';
+        }
+      }
+      return;
+    }
+    order.forEach((car, i) => {
+      if (i === 0) {
+        car.intervalText = 'LEADER';
+        car.interval = 0;
+        car.intervalLaps = 0;
+        car.gapAheadText = 'LEADER';
+        return;
+      }
+      const ahead = order[i - 1];
+      if (car.finished && ahead.finished && car.finishTime != null && ahead.finishTime != null) {
+        const gap = Math.max(0, car.finishTime + car.penaltySeconds - (ahead.finishTime + ahead.penaltySeconds));
+        car.interval = gap;
+        car.intervalText = gap > 0 ? `+${gap.toFixed(3)}` : '—';
+        car.intervalLaps = 0;
+        car.gapAheadText = car.intervalText;
+        return;
+      }
+      const gapMeters = Math.max(0, ahead.dist - car.dist);
+      if (gapMeters >= L * 0.98) {
+        const laps = Math.max(1, Math.floor(gapMeters / L + 0.02));
+        car.intervalLaps = laps;
+        car.interval = gapMeters / Math.max(25, car.v);
+        car.intervalText = `+${laps} LAP${laps > 1 ? 'S' : ''}`;
+        car.gapAheadText = car.intervalText;
+      } else {
+        const avgSpeed = Math.max(26, (ahead.v + car.v) / 2 + 2);
+        const gap = gapMeters / avgSpeed;
+        car.intervalLaps = 0;
+        car.interval = gap;
+        car.intervalText = `+${gap.toFixed(3)}`;
+        car.gapAheadText = car.intervalText;
+      }
+    });
+    const pi = this.player.position - 1;
+    if (pi >= 0 && pi < order.length - 1) {
+      const behind = order[pi + 1];
+      const gapMeters = Math.max(0, this.player.dist - behind.dist);
+      if (gapMeters >= L * 0.98) {
+        const laps = Math.max(1, Math.floor(gapMeters / L + 0.02));
+        this.player.gapBehindText = `+${laps} LAP${laps > 1 ? 'S' : ''}`;
+      } else {
+        const gap = gapMeters / Math.max(26, (this.player.v + behind.v) / 2 + 2);
+        this.player.gapBehindText = `+${gap.toFixed(3)}`;
+      }
+    } else {
+      this.player.gapBehindText = '—';
+    }
+  }
+
+  private addPenalty(car: CarState, seconds: number, reason: string): void {
+    car.penaltySeconds += seconds;
+    car.penaltyLog.push(`+${seconds}s ${reason}`);
+    this.addMessage(`+${seconds}s TIME PENALTY — ${reason.toUpperCase()}`, 'penalty');
+  }
+
+  // ─────────────────────────────── Collisions ───────────────────────────────
+
+  private resolveCollisions(dt: number): void {
+    const cars = this.cars.filter((c) => !c.ghost && !c.inPit && !c.finished);
+    const R = 1.16;
+    const OFFSET = 1.42;
+    const MIN_D = R * 2;
+    for (let i = 0; i < cars.length; i++) {
+      for (let j = i + 1; j < cars.length; j++) {
+        const a = cars[i];
+        const b = cars[j];
+        // Quick broad-phase.
+        const dxc = a.x - b.x;
+        const dyc = a.y - b.y;
+        if (dxc * dxc + dyc * dyc > 49) continue;
+        let hit: { nx: number; ny: number; overlap: number } | null = null;
+        for (const oa of [-OFFSET, OFFSET]) {
+          const ax = a.x + Math.cos(a.angle) * oa;
+          const ay = a.y + Math.sin(a.angle) * oa;
+          for (const ob of [-OFFSET, OFFSET]) {
+            const bx = b.x + Math.cos(b.angle) * ob;
+            const by = b.y + Math.sin(b.angle) * ob;
+            const dx = bx - ax;
+            const dy = by - ay;
+            const dist = Math.hypot(dx, dy);
+            if (dist < MIN_D && dist > 1e-5) {
+              const overlap = MIN_D - dist;
+              if (!hit || overlap > hit.overlap) hit = { nx: dx / dist, ny: dy / dist, overlap };
+            }
+          }
+        }
+        if (!hit) continue;
+        // Separate: push b along +n and a along -n.
+        const push = hit.overlap * 0.52;
+        const va = { x: Math.cos(a.angle) * a.v, y: Math.sin(a.angle) * a.v };
+        const vb = { x: Math.cos(b.angle) * b.v, y: Math.sin(b.angle) * b.v };
+        const relN = (vb.x - va.x) * hit.nx + (vb.y - va.y) * hit.ny;
+        const approachSpeed = Math.max(0, -relN);
+        this.pushCar(a, -hit.nx * push, -hit.ny * push);
+        this.pushCar(b, hit.nx * push, hit.ny * push);
+        if (approachSpeed > 2.5) {
+          let fresh = false;
+          if (a.bumpCooldown <= 0) {
+            a.bumpCooldown = 0.28;
+            fresh = true;
+            a.v *= 1 - Math.min(0.2, approachSpeed * 0.01);
+            if (approachSpeed > 6 && (a.isPlayer || b.isPlayer || this.raceTime > 15)) a.damage = clamp(a.damage + approachSpeed * 0.0025, 0, 1);
+          }
+          if (b.bumpCooldown <= 0) {
+            b.bumpCooldown = 0.28;
+            fresh = true;
+            b.v *= 1 - Math.min(0.2, approachSpeed * 0.01);
+            if (approachSpeed > 6 && (a.isPlayer || b.isPlayer || this.raceTime > 15)) b.damage = clamp(b.damage + approachSpeed * 0.0025, 0, 1);
+          }
+          const mx = (a.x + b.x) / 2;
+          const my = (a.y + b.y) / 2;
+          if (fresh) this.fxQueue.push({ type: 'sparks', x: mx, y: my, strength: clamp(approachSpeed / 12, 0.3, 1) });
+          if (fresh && (a.isPlayer || b.isPlayer)) {
+            this.shake = Math.max(this.shake, clamp(approachSpeed * 0.055, 0.25, 1.1));
+            this.callbacks.onFx?.('impact', clamp(approachSpeed / 15, 0.25, 1));
+          }
+          // Player contact ruling.
+          if (a.isPlayer || b.isPlayer) {
+            const playerCar = a.isPlayer ? a : b;
+            const other = a.isPlayer ? b : a;
+            // Closing speed of each car toward the other.
+            const nPlayerToOther = a.isPlayer ? { x: hit.nx, y: hit.ny } : { x: -hit.nx, y: -hit.ny };
+            const vPlayer = { x: Math.cos(playerCar.angle) * playerCar.v, y: Math.sin(playerCar.angle) * playerCar.v };
+            const vOther = { x: Math.cos(other.angle) * other.v, y: Math.sin(other.angle) * other.v };
+            const closingPlayer = vPlayer.x * nPlayerToOther.x + vPlayer.y * nPlayerToOther.y;
+            const closingOther = -(vOther.x * nPlayerToOther.x + vOther.y * nPlayerToOther.y);
+            const fault = closingPlayer > closingOther + 0.4;
+            this.registerContact(playerCar, other, approachSpeed, fault);
+          }
+        }
+        void dt;
+      }
+    }
+  }
+
+  private pushCar(car: CarState, dx: number, dy: number): void {
+    if (car.isPlayer) {
+      const prevS = mod(car.dist, this.track.L);
+      car.x += dx;
+      car.y += dy;
+      const info = this.track.nearest(car.x, car.y, car.idxHint);
+      car.idxHint = info.idx;
+      car.s = info.s;
+      car.d = info.d;
+      const dsMove = mod(car.s - prevS + this.track.L / 2, this.track.L) - this.track.L / 2;
+      if (Math.abs(dsMove) < this.track.L * 0.1 && car.dist > -500) {
+        car.dist += dsMove * 0.35;
+      }
+    } else {
+      const along = dx * this.track.tx[car.idxHint] + dy * this.track.ty[car.idxHint];
+      const lateral = dx * this.track.nx[car.idxHint] + dy * this.track.ny[car.idxHint];
+      car.dist += along * 0.5;
+      car.d = clamp(car.d + lateral, -this.track.halfWidth - 1.2, this.track.halfWidth + 1.2);
+      const ns = mod(car.dist, this.track.L);
+      car.s = ns;
+      const pos = this.track.posAt(ns, car.d);
+      car.x = pos.x;
+      car.y = pos.y;
+      car.angle = pos.angle + Math.atan2(lateral, Math.max(8, car.v)) * 0.4;
+    }
+  }
+
+  private registerContact(player: CarState, other: CarState, impact: number, fault: boolean): void {
+    if (!fault) return;
+    if (impact < this.rules.contactThreshold) {
+      return;
+    }
+    if (player.contactCooldown > 0 || other.contactCooldown > 0) return;
+    player.contactCooldown = 2.2;
+    other.contactCooldown = 2.2;
+    void other;
+    if (this.mode === 'quali') {
+      return;
+    }
+    const rules = this.rules;
+    const heavy = impact > rules.contactThreshold * 1.8;
+    if (rules.collisionFirstWarning && !this.contactWarned) {
+      this.contactWarned = true;
+      this.addMessage('INCIDENT NOTED — BLACK AND WHITE FLAG WARNING', 'warn');
+      this.callbacks.onFx?.('penalty');
+      return;
+    }
+    const pen = heavy ? rules.heavyCollisionPenalty : rules.collisionPenalty;
+    if (pen > 0) {
+      this.addPenalty(player, pen, heavy ? 'Causing a heavy collision' : 'Causing a collision');
+      this.callbacks.onFx?.('penalty');
+    } else {
+      this.addMessage('CONTACT — RACE DIRECTOR ISSUES A WARNING', 'warn');
+    }
+  }
+
+  private contactWarned = false;
+
+  // ─────────────────────────────── End of session ───────────────────────────────
+
+  private dryRuleMet(car: CarState): boolean {
+    let dryCount = 0;
+    let wetUsed = false;
+    for (const c of car.compoundsUsed) {
+      if (TYRES[c].dry) dryCount++;
+      else wetUsed = true;
+    }
+    return wetUsed || dryCount >= 2;
+  }
+
+  private finishRace(): void {
+    if (this.finishHandled) return;
+    this.finishHandled = true;
+    this.phase = 'finished';
+    const L = this.track.L;
+    const entries = this.cars.filter((c) => !c.ghost).map((car) => {
+      let ft = car.finishTime;
+      if (ft == null) {
+        const remaining = Math.max(0, this.totalLaps * L - car.dist);
+        ft = this.raceTime + remaining / Math.max(30, car.v || 42);
+        car.finishTime = ft;
+      }
+      car.dsq = false;
+      car.dsqReason = null;
+      if (car.isPlayer && this.mandatoryPit && !this.dryRuleMet(car)) {
+        car.dsq = true;
+        car.dsqReason = 'Did not use two dry tyre compounds';
+      }
+      return { car, total: ft + car.penaltySeconds };
+    });
+    entries.sort((a, b) => {
+      if (a.car.dsq !== b.car.dsq) return a.car.dsq ? 1 : -1;
+      return a.total - b.total;
+    });
+    const winnerTotal = entries.find((e) => !e.car.dsq)?.total ?? entries[0].total;
+    const avgLap = Math.max(30, winnerTotal / Math.max(1, this.totalLaps));
+    const scoring = this.config.scoring ?? 'points';
+    const rows: SessionClassificationRow[] = entries.map((e, idx) => {
+      const { car } = e;
+      const position = idx + 1;
+      let gap: string;
+      let time: number | null;
+      if (car.dsq) {
+        gap = 'DSQ';
+        time = null;
+      } else if (idx === 0) {
+        gap = 'WINNER';
+        time = e.total;
+      } else {
+        const diff = Math.max(0, e.total - winnerTotal);
+        const lapsDown = Math.floor(diff / (avgLap * 1.08));
+        gap = lapsDown >= 1 ? `+${lapsDown} LAP${lapsDown > 1 ? 'S' : ''}` : `+${diff.toFixed(3)}`;
+        time = e.total;
+      }
+      const points = car.dsq || scoring === 'none' ? 0 : pointsForPosition(position, !!this.config.isSprintRace);
+      return {
+        driverId: car.driver.id,
+        teamId: car.team.id,
+        position,
+        points,
+        time,
+        gap,
+        bestLap: car.bestLap,
+        laps: this.totalLaps,
+        stops: car.stops,
+        penalties: car.penaltySeconds,
+        status: car.dsq ? 'dsq' : 'finished',
+        note: car.dsqReason ?? (car.penaltySeconds > 0 ? car.penaltyLog.join(', ') : undefined),
+      };
+    });
+    const playerRow = rows.find((r) => r.driverId === this.config.playerDriverId);
+    const winnerRow = rows[0];
+    const result: SessionResult = {
+      mode: 'race',
+      trackId: this.config.trackId,
+      laps: this.totalLaps,
+      weather: this.weather,
+      isSprint: !!this.config.isSprintRace,
+      classification: rows,
+      fastestLap: this.fastestLap,
+      playerDriverId: this.config.playerDriverId,
+      playerPosition: playerRow?.position ?? this.player.position,
+      playerPoints: playerRow?.points ?? 0,
+      winnerDriverId: winnerRow.driverId,
+      winnerTime: winnerRow.time ?? winnerTotal,
+      raceTime: this.raceTime,
+      dsq: !!this.player.dsq,
+      sessionLabel: this.config.sessionLabel ?? 'RACE',
+    };
+    this.alive = false;
+    cancelAnimationFrame(this.raf);
+    this.callbacks.onFx?.('finish');
+    this.callbacks.onRaceFinish(result);
+  }
+
+  private endQuali(): void {
+    if (this.phase === 'finished') return;
+    this.phase = 'finished';
+    const q = this.config.quali!;
+    const rows = rankQualiRows(q.activeDrivers, q.plan, this.config.playerDriverId, this.player.bestLap, this.qualiLaps);
+    // Replace the plan times with what was actually revealed (handles odd configs).
+    for (const row of rows) {
+      if (row.driverId !== this.config.playerDriverId) {
+        const state = this.qualiPlanByDriver.get(row.driverId);
+        if (state && Number.isFinite(state.best)) row.bestLap = state.best;
+      }
+    }
+    // Re-rank after applying revealed times.
+    rows.sort((a, b) => {
+      if (a.bestLap == null && b.bestLap == null) return a.position - b.position;
+      if (a.bestLap == null) return 1;
+      if (b.bestLap == null) return -1;
+      return a.bestLap - b.bestLap;
+    });
+    const best = rows[0]?.bestLap ?? null;
+    rows.forEach((r, i) => {
+      r.position = i + 1;
+      r.gap = r.bestLap != null && best != null ? r.bestLap - best : null;
+    });
+    const cutLine = q.segment === 2 ? null : QUALI_CUT_LINES[q.segment];
+    const playerPosition = rows.find((r) => r.driverId === this.config.playerDriverId)?.position ?? rows.length;
+    const times: Record<string, number | null> = {};
+    for (const r of rows) times[r.driverId] = r.bestLap;
+    const advanced = cutLine == null || playerPosition <= cutLine;
+    const eliminatedDriverIds = cutLine == null ? [] : rows.slice(cutLine).map((r) => r.driverId);
+    const advancingDriverIds = cutLine == null ? rows.map((r) => r.driverId) : rows.slice(0, cutLine).map((r) => r.driverId);
+    const result: QualiSegmentResult = {
+      segment: q.segment,
+      rows,
+      playerPosition,
+      playerBest: this.player.bestLap,
+      cutLine,
+      advanced,
+      eliminatedDriverIds,
+      advancingDriverIds,
+      times,
+    };
+    this.alive = false;
+    cancelAnimationFrame(this.raf);
+    this.callbacks.onFx?.('finish');
+    this.callbacks.onQualiEnd(result);
+  }
+
+  // ─────────────────────────────── Snapshots ───────────────────────────────
+
+  addMessage(text: string, tone: SessionMessage['tone']): void {
+    this.messages.push({ id: this.messageId++, text, tone, time: this.raceTime });
+    if (this.messages.length > 8) this.messages = this.messages.slice(-8);
+  }
+
+  private overtakeText(): { text: string; upcoming: number | null } {
+    const p = this.player;
+    if (this.mode === 'quali') {
+      return { text: this.wetness >= 0.5 ? 'OVERTAKE UNAVAILABLE — WET' : 'OVERTAKE ENABLED', upcoming: null };
+    }
+    if (this.wetness >= 0.5) return { text: 'OVERTAKE UNAVAILABLE — WET', upcoming: null };
+    const s = mod(p.dist, this.track.L);
+    const inZone = this.track.zoneAtS(s);
+    if (inZone) {
+      if (p.overtakeEligible) return { text: `OVERTAKE MODE ARMED — ZONE ${inZone.index + 1}`, upcoming: 0 };
+      return { text: `OVERTAKE ZONE ${inZone.index + 1} — GET WITHIN 1.0s`, upcoming: 0 };
+    }
+    let bestDist = Infinity;
+    let bestIdx = -1;
+    for (const z of this.track.zones) {
+      const d = mod(z.startS - s, this.track.L);
+      if (d < bestDist) { bestDist = d; bestIdx = z.index; }
+    }
+    if (bestIdx >= 0 && bestDist < 650) {
+      return { text: `OVERTAKE ZONE ${bestIdx + 1} IN ${Math.max(10, Math.round(bestDist / 10) * 10)}m`, upcoming: bestDist };
+    }
+    return { text: 'STRAIGHT MODE READY', upcoming: null };
+  }
+
+  private carSnapshot(car: CarState, fastestId: string | null): CarSnapshot {
+    return {
+      driverId: car.driver.id,
+      code: car.driver.code,
+      name: car.driver.name,
+      shortName: car.driver.lastName,
+      teamId: car.team.id,
+      teamName: car.team.shortName,
+      teamColor: car.team.color,
+      teamColor2: car.team.color2,
+      number: car.driver.number,
+      isPlayer: car.isPlayer,
+      position: car.position,
+      prevPosition: car.gridPosition || car.position,
+      positionChange: car.gridPosition ? car.gridPosition - car.position : 0,
+      bestLap: car.bestLap,
+      lastLap: car.lastLap,
+      intervalText: car.intervalText,
+      interval: car.interval,
+      intervalLaps: car.intervalLaps,
+      tyre: car.tyre,
+      tyreAgeLaps: Math.max(0, car.lapsCompleted - car.stintStartLap),
+      tyreWear: car.tyreWear,
+      stops: car.stops,
+      lapsCompleted: car.lapsCompleted,
+      finished: car.finished,
+      penaltySeconds: car.penaltySeconds,
+      inPit: car.inPit,
+      sectors: [...car.sectors],
+      fastest: fastestId === car.driver.id,
+      status: car.dsq ? 'dsq' : car.finished ? 'finished' : 'running',
+      x: car.x,
+      y: car.y,
+      angle: car.angle,
+      isGhost: car.ghost,
+    };
+  }
+
+  private playerSnapshot(): PlayerSnapshot {
+    const p = this.player;
+    const lapTime = this.phase === 'racing' ? Math.max(0, this.raceTime - p.lapStartTime) : 0;
+    const speed = p.v * 3.6;
+    const gear = speed < 1 ? 0 : speed < 85 ? 1 : speed < 125 ? 2 : speed < 165 ? 3 : speed < 200 ? 4 : speed < 235 ? 5 : speed < 270 ? 6 : speed < 305 ? 7 : 8;
+    const currentLap = this.mode === 'race' ? Math.min(this.totalLaps, p.lapsCompleted + 1) : 1;
+    return {
+      position: p.position,
+      speedKmh: speed,
+      gear,
+      throttle: this.smooth.throttle,
+      brake: this.smooth.brake,
+      steer: this.smooth.steer,
+      ers: p.ers,
+      overtakeEligible: p.overtakeEligible,
+      overtakeActive: p.overtakeActive,
+      straightMode: p.straightMode,
+      inAeroZone: this.track.zoneAtS(mod(p.dist, this.track.L)) !== null,
+      tyre: p.tyre,
+      tyreWear: p.tyreWear,
+      tyreAgeLaps: Math.max(0, p.lapsCompleted - p.stintStartLap),
+      lapTime,
+      lastLap: p.lastLap,
+      bestLap: p.bestLap,
+      gapAheadText: p.gapAheadText,
+      gapBehindText: p.gapBehindText,
+      penaltySeconds: p.penaltySeconds,
+      pitRequested: p.boxRequested,
+      pitTyreNext: p.nextTyre,
+      inPit: p.inPit,
+      pitState: p.pitState,
+      pitTimer: p.pitStopTimer,
+      pitStopTotal: p.pitStopTotal,
+      mandatoryPit: this.mandatoryPit,
+      compoundsUsed: [...p.compoundsUsed],
+      dryRuleMet: this.dryRuleMet(p),
+      lapsCompleted: p.lapsCompleted,
+      currentLap,
+      sector: p.sectorIndex,
+      sectors: [...p.sectors],
+      trackLimitCuts: p.trackLimitStrikes,
+      trackLimitWarnLimit: this.rules.trackWarnLimit,
+      blueFlag: p.blueFlagActive,
+      offTrack: !p.inPit && Math.abs(p.d) > this.track.halfWidth + 0.15,
+      damage: p.damage,
+      lapsTotal: this.totalLaps,
+    };
+  }
+
+  emitSnapshot(): void {
+    const fastestId = this.fastestLap?.driverId ?? null;
+    const order = this.order.length ? this.order : this.cars;
+    const carsSnap = order.map((c) => this.carSnapshot(c, fastestId));
+    const leader = order[0];
+    const leaderLap = this.mode === 'race' ? Math.min(this.totalLaps, (leader?.lapsCompleted ?? 0) + 1) : 1;
+    const oz = this.overtakeText();
+    const playerSnap = this.playerSnapshot();
+    const manageableFastest = this.mode === 'quali'
+      ? (order[0]?.bestLap != null ? { driverId: order[0].driver.id, time: order[0].bestLap } : null)
+      : this.fastestLap;
+    const sessionBest = this.mode === 'quali' ? (order[0]?.bestLap ?? null) : (this.fastestLap?.time ?? null);
+    let flag: SessionSnapshot['flag'] = 'none';
+    if (this.phase === 'racing') flag = playerSnap.blueFlag ? 'blue' : 'green';
+    else if (this.phase === 'finished') flag = 'chequered';
+    const snapshot: SessionSnapshot = {
+      mode: this.mode,
+      phase: this.phase,
+      trackId: this.config.trackId,
+      raceTime: this.raceTime,
+      remainingTime: this.remainingTime,
+      lightsOn: this.lightsOn,
+      lightsOut: this.lightsOut,
+      totalLaps: this.totalLaps,
+      currentLap: playerSnap.currentLap,
+      leaderLap,
+      totalCars: this.cars.length,
+      playerPosition: this.player.position,
+      player: playerSnap,
+      cars: carsSnap,
+      messages: this.messages.slice(-4),
+      fastestLap: manageableFastest,
+      sessionBestLap: sessionBest,
+      bestSectors: [...this.bestSectors],
+      paused: this.paused,
+      flag,
+      sessionLabel: this.config.sessionLabel ?? (this.mode === 'quali' ? `QUALIFYING Q${(this.config.quali?.segment ?? 0) + 1}` : 'RACE'),
+      sector: this.player.sectorIndex,
+      overtakeZoneText: oz.text,
+      wetness: this.wetness,
+      upcomingZoneDistance: oz.upcoming,
+    };
+    this.callbacks.onSnapshot(snapshot);
+  }
+}
+

@@ -1,0 +1,213 @@
+import type { Compound } from './tyres';
+import type { SessionClassificationRow } from '../core/storage';
+
+export type Weather = 'dry' | 'wet';
+export type SessionMode = 'race' | 'quali';
+export type SessionPhase = 'prestart' | 'lights' | 'racing' | 'finished';
+export type MessageTone = 'info' | 'good' | 'warn' | 'penalty' | 'purple' | 'flag';
+
+export interface SessionMessage {
+  id: number;
+  text: string;
+  tone: MessageTone;
+  time: number;
+}
+
+export interface QualiPlanAttempt {
+  at: number;
+  time: number;
+}
+
+export interface QualiPlanEntry {
+  driverId: string;
+  attempts: QualiPlanAttempt[];
+  best: number;
+}
+
+export interface QualiSessionConfig {
+  segment: 0 | 1 | 2;
+  duration: number;
+  activeDrivers: string[];
+  plan: QualiPlanEntry[];
+}
+
+export interface EngineConfig {
+  mode: SessionMode;
+  trackId: string;
+  playerDriverId: string;
+  weather: Weather;
+  strictness: import('./rules').Strictness;
+  difficulty: import('../core/storage').Difficulty;
+  totalLaps: number;
+  /** Driver IDs in grid order (race only). */
+  grid?: string[];
+  /** Enforce the two-compound rule in a dry race. */
+  mandatoryPit?: boolean;
+  startTyre?: Compound;
+  scoring?: 'points' | 'sprint' | 'none';
+  isSprintRace?: boolean;
+  sessionLabel?: string;
+  seed?: string;
+  quali?: QualiSessionConfig;
+  camera?: import('../core/storage').CameraMode;
+  racingLine?: boolean;
+}
+
+export interface Controls {
+  throttle: number;
+  brake: number;
+  steer: number;
+  overtake: boolean;
+}
+
+export interface CarSnapshot {
+  driverId: string;
+  code: string;
+  name: string;
+  shortName: string;
+  teamId: string;
+  teamName: string;
+  teamColor: string;
+  teamColor2: string;
+  number: number;
+  isPlayer: boolean;
+  position: number;
+  prevPosition: number;
+  positionChange: number;
+  bestLap: number | null;
+  lastLap: number | null;
+  intervalText: string;
+  interval: number | null;
+  intervalLaps: number;
+  tyre: Compound;
+  tyreAgeLaps: number;
+  tyreWear: number;
+  stops: number;
+  lapsCompleted: number;
+  finished: boolean;
+  penaltySeconds: number;
+  inPit: boolean;
+  sectors: number[];
+  fastest: boolean;
+  status: 'running' | 'finished' | 'dsq';
+  x: number;
+  y: number;
+  angle: number;
+  isGhost: boolean;
+}
+
+export interface PlayerSnapshot {
+  position: number;
+  speedKmh: number;
+  gear: number;
+  throttle: number;
+  brake: number;
+  steer: number;
+  ers: number;
+  overtakeEligible: boolean;
+  overtakeActive: boolean;
+  straightMode: boolean;
+  inAeroZone: boolean;
+  tyre: Compound;
+  tyreWear: number;
+  tyreAgeLaps: number;
+  lapTime: number;
+  lastLap: number | null;
+  bestLap: number | null;
+  gapAheadText: string;
+  gapBehindText: string;
+  penaltySeconds: number;
+  pitRequested: boolean;
+  pitTyreNext: Compound;
+  inPit: boolean;
+  pitState: 'none' | 'entering' | 'stationary' | 'exiting';
+  pitTimer: number;
+  pitStopTotal: number;
+  mandatoryPit: boolean;
+  compoundsUsed: Compound[];
+  dryRuleMet: boolean;
+  lapsCompleted: number;
+  currentLap: number;
+  sector: number;
+  sectors: number[];
+  trackLimitCuts: number;
+  trackLimitWarnLimit: number;
+  blueFlag: boolean;
+  offTrack: boolean;
+  damage: number;
+  lapsTotal: number;
+}
+
+export interface SessionSnapshot {
+  mode: SessionMode;
+  phase: SessionPhase;
+  trackId: string;
+  raceTime: number;
+  remainingTime: number;
+  lightsOn: number;
+  lightsOut: boolean;
+  totalLaps: number;
+  currentLap: number; // player's display lap
+  leaderLap: number;
+  totalCars: number;
+  playerPosition: number;
+  player: PlayerSnapshot;
+  cars: CarSnapshot[];
+  messages: SessionMessage[];
+  fastestLap: { driverId: string; time: number } | null;
+  sessionBestLap: number | null;
+  bestSectors: [number | null, number | null, number | null];
+  paused: boolean;
+  flag: 'none' | 'green' | 'chequered' | 'blue' | 'yellow';
+  sessionLabel: string;
+  sector: number;
+  overtakeZoneText: string;
+  wetness: number;
+  upcomingZoneDistance: number | null;
+}
+
+export interface QualiRow {
+  driverId: string;
+  teamId: string;
+  position: number;
+  bestLap: number | null;
+  gap: number | null;
+  laps: number;
+}
+
+export interface QualiSegmentResult {
+  segment: 0 | 1 | 2;
+  rows: QualiRow[];
+  playerPosition: number;
+  playerBest: number | null;
+  cutLine: number | null;
+  advanced: boolean;
+  eliminatedDriverIds: string[];
+  advancingDriverIds: string[];
+  times: Record<string, number | null>;
+}
+
+export interface PodiumInfo {
+  driverId: string;
+  teamId: string;
+  position: number;
+  points: number;
+}
+
+export interface SessionResult {
+  mode: 'race';
+  trackId: string;
+  laps: number;
+  weather: Weather;
+  isSprint: boolean;
+  classification: SessionClassificationRow[];
+  fastestLap: { driverId: string; time: number } | null;
+  playerDriverId: string;
+  playerPosition: number;
+  playerPoints: number;
+  winnerDriverId: string;
+  winnerTime: number;
+  raceTime: number;
+  dsq: boolean;
+  sessionLabel: string;
+}

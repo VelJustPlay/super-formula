@@ -1,0 +1,707 @@
+import geo from '../data/circuits.geo.json';
+import { getTrack, type TrackDef } from '../data/tracks';
+import { clamp, mod, smoothstep, wrapAngle } from '../core/format';
+
+export interface AeroZone {
+  index: number;
+  startS: number;
+  endS: number;
+  len: number;
+  startIdx: number;
+  endIdx: number;
+  detectS: number;
+}
+
+export interface PitSample {
+  u: number;
+  s: number;
+  x: number;
+  y: number;
+  angle: number;
+}
+
+export interface GridSlot {
+  x: number;
+  y: number;
+  angle: number;
+  s: number;
+  d: number;
+  dist: number;
+}
+
+export interface CurbQuad {
+  pts: [number, number, number, number, number, number, number, number];
+  color: 'a' | 'b';
+}
+
+export interface NearestInfo {
+  idx: number;
+  d: number;
+  along: number;
+  s: number;
+  distSq: number;
+}
+
+interface GeoFile {
+  tracks: Record<string, { coords: number[][] }>;
+}
+
+const GEO = (geo as unknown as GeoFile).tracks;
+const SPEED_TOP = 101;
+const LAT_A = 19.5;
+const LAT_B = 0.00175;
+
+export class Track {
+  readonly def: TrackDef;
+  readonly L: number;
+  readonly ds: number;
+  readonly N: number;
+  readonly halfWidth: number;
+  readonly runoff: number;
+  readonly limit: number;
+  readonly x: Float64Array;
+  readonly y: Float64Array;
+  readonly tx: Float64Array;
+  readonly ty: Float64Array;
+  readonly nx: Float64Array;
+  readonly ny: Float64Array;
+  readonly angle: Float64Array;
+  readonly kappa: Float64Array;
+  readonly kappaSmooth: Float64Array;
+  readonly racingD: Float64Array;
+  readonly speedBase: Float64Array;
+  readonly zones: AeroZone[] = [];
+  readonly zoneMask: Uint8Array;
+  readonly edgeLeft: [number, number][];
+  readonly edgeRight: [number, number][];
+  readonly centerLine: [number, number][];
+  readonly racingLine: [number, number][];
+  readonly curbs: CurbQuad[] = [];
+  readonly grid: GridSlot[] = [];
+  readonly sectorS: [number, number] = [0, 0];
+  bounds!: { minX: number; maxX: number; minY: number; maxY: number; width: number; height: number };
+  readonly pitSide: 1 | -1;
+  readonly pitEntryS: number;
+  readonly pitExitS: number;
+  readonly pitBoxS: number;
+  readonly pitLaneOffset: number;
+  readonly pitWallOffset: number;
+  readonly pitLength: number;
+  readonly pitBoxU: number;
+  readonly pitPath: PitSample[] = [];
+
+  constructor(def: TrackDef) {
+    this.def = def;
+    this.L = def.length;
+    this.halfWidth = def.halfWidth;
+    this.runoff = def.runoff;
+    this.limit = def.halfWidth + def.runoff;
+
+    const built = this.buildCenterline(def);
+    this.N = built.x.length;
+    this.ds = this.L / this.N;
+    this.x = built.x;
+    this.y = built.y;
+    this.tx = new Float64Array(this.N);
+    this.ty = new Float64Array(this.N);
+    this.nx = new Float64Array(this.N);
+    this.ny = new Float64Array(this.N);
+    this.angle = new Float64Array(this.N);
+    this.kappa = new Float64Array(this.N);
+    this.kappaSmooth = new Float64Array(this.N);
+    this.racingD = new Float64Array(this.N);
+    this.speedBase = new Float64Array(this.N);
+    this.zoneMask = new Uint8Array(this.N);
+
+    this.computeFrames();
+    this.computeCurvature();
+    this.computeRacingLine();
+    this.computeZones();
+    this.computeSpeedProfile();
+    this.computeBounds();
+
+    // Pit lane geometry. Entry and exit distances scale with lap length.
+    const entryLen = clamp(this.L * 0.075, 180, 420);
+    const exitLen = clamp(this.L * 0.045, 120, 260);
+    this.pitEntryS = mod(this.L - entryLen, this.L);
+    this.pitExitS = exitLen;
+    this.pitBoxS = mod(this.L - 42, this.L);
+    this.pitLaneOffset = this.halfWidth + 5.2;
+    this.pitWallOffset = this.halfWidth + 1.3;
+    this.pitLength = this.L - this.pitEntryS + this.pitExitS;
+    this.pitBoxU = (this.L - 42) - this.pitEntryS;
+    this.pitSide = this.choosePitSide();
+    this.buildPitPath();
+
+    this.centerLine = this.makeCenterLine(0);
+    this.edgeLeft = this.makeCenterLine(-this.halfWidth + 0.28);
+    this.edgeRight = this.makeCenterLine(this.halfWidth - 0.28);
+    this.racingLine = this.makeOffsetLine((i) => this.racingD[i]);
+    this.buildCurbs();
+    this.buildGrid();
+    this.sectorS = [this.L / 3, (this.L * 2) / 3];
+  }
+
+  private buildCenterline(def: TrackDef): { x: Float64Array; y: Float64Array } {
+    const entry = GEO[def.id];
+    const coords = entry?.coords ?? [];
+    if (coords.length < 4) {
+      // Extremely defensive fallback: an oval.
+      const N = 800;
+      const x = new Float64Array(N);
+      const y = new Float64Array(N);
+      for (let i = 0; i < N; i++) {
+        const a = (i / N) * Math.PI * 2;
+        x[i] = Math.cos(a) * 500;
+        y[i] = Math.sin(a) * 300;
+      }
+      return { x, y };
+    }
+
+    let lon0 = 0;
+    let lat0 = 0;
+    for (const [lon, lat] of coords) {
+      lon0 += lon;
+      lat0 += lat;
+    }
+    lon0 /= coords.length;
+    lat0 /= coords.length;
+    const cosLat = Math.cos((lat0 * Math.PI) / 180);
+    let pts: [number, number][] = coords.map(([lon, lat]) => [
+      (lon - lon0) * 111320 * cosLat,
+      -(lat - lat0) * 110540,
+    ]);
+
+    // Remove duplicate closing point, then smooth with Chaikin (two passes).
+    if (pts.length > 3 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 0.05) {
+      pts.pop();
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      const out: [number, number][] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        out.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
+        out.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+      }
+      pts = out;
+    }
+
+    const cum: number[] = [0];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      cum.push(cum[i] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+    }
+    const rawLen = cum[cum.length - 1];
+    const scale = def.length / rawLen;
+    pts = pts.map((p) => [p[0] * scale, p[1] * scale]);
+
+    const N = Math.round(def.length / 3);
+    const step = def.length / N;
+    const x = new Float64Array(N);
+    const y = new Float64Array(N);
+    let j = 0;
+    for (let n = 0; n < N; n++) {
+      const target = n * step;
+      while (j < pts.length - 1 && cum[j + 1] < target) j++;
+      const a = pts[j];
+      const b = pts[(j + 1) % pts.length];
+      const segLen = cum[j + 1] - cum[j];
+      const t = segLen > 1e-9 ? (target - cum[j]) / segLen : 0;
+      x[n] = a[0] + (b[0] - a[0]) * t;
+      y[n] = a[1] + (b[1] - a[1]) * t;
+    }
+
+    // Centre on the bounding box so world coordinates are compact and cache-friendly.
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < N; i++) {
+      minX = Math.min(minX, x[i]); maxX = Math.max(maxX, x[i]);
+      minY = Math.min(minY, y[i]); maxY = Math.max(maxY, y[i]);
+    }
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    for (let i = 0; i < N; i++) {
+      x[i] -= cx;
+      y[i] -= cy;
+    }
+    return { x, y };
+  }
+
+  private computeFrames(): void {
+    const { N, x, y } = this;
+    for (let i = 0; i < N; i++) {
+      const a = (i - 1 + N) % N;
+      const b = (i + 1) % N;
+      const dx = x[b] - x[a];
+      const dy = y[b] - y[a];
+      const len = Math.hypot(dx, dy) || 1;
+      const tx = dx / len;
+      const ty = dy / len;
+      this.tx[i] = tx;
+      this.ty[i] = ty;
+      // Right-hand normal in screen/world coordinates (x right, y down).
+      this.nx[i] = -ty;
+      this.ny[i] = tx;
+      this.angle[i] = Math.atan2(ty, tx);
+    }
+  }
+
+  private computeCurvature(): void {
+    const { N, angle, ds } = this;
+    for (let i = 0; i < N; i++) {
+      const a = angle[(i - 1 + N) % N];
+      const b = angle[(i + 1) % N];
+      this.kappa[i] = wrapAngle(b - a) / (2 * ds);
+    }
+    // Smooth curvature: cyclic box blur, three passes, radius 7 nodes (~21 m).
+    let src = Float64Array.from(this.kappa);
+    const radius = 8;
+    for (let pass = 0; pass < 3; pass++) {
+      const dst = new Float64Array(N);
+      let sum = 0;
+      for (let k = -radius; k <= radius; k++) sum += src[(k + N) % N];
+      for (let i = 0; i < N; i++) {
+        dst[i] = sum / (radius * 2 + 1);
+        sum += src[(i + radius + 1) % N] - src[(i - radius + N) % N];
+      }
+      src = dst;
+    }
+    this.kappaSmooth.set(src);
+  }
+
+  private computeRacingLine(): void {
+    const { N, kappaSmooth, halfWidth } = this;
+    let off = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      // Inside of a right-hand corner is a positive offset.
+      const t = clamp(kappaSmooth[i] * 34, -0.64, 0.64);
+      off[i] = t * halfWidth;
+    }
+    const radius = 26;
+    for (let pass = 0; pass < 5; pass++) {
+      const dst = new Float64Array(N);
+      let sum = 0;
+      for (let k = -radius; k <= radius; k++) sum += off[(k + N) % N];
+      for (let i = 0; i < N; i++) {
+        dst[i] = sum / (radius * 2 + 1);
+        sum += off[(i + radius + 1) % N] - off[(i - radius + N) % N];
+      }
+      off = dst;
+    }
+    const maxOff = halfWidth * 0.68;
+    for (let i = 0; i < N; i++) this.racingD[i] = clamp(off[i], -maxOff, maxOff);
+  }
+
+  private computeZones(): void {
+    const { N, kappaSmooth, ds, L, angle } = this;
+    const threshold = 0.0029; // radius > ~345 m counts as straight
+    const straight = new Uint8Array(N);
+    let straightCount = 0;
+    for (let i = 0; i < N; i++) {
+      if (Math.abs(kappaSmooth[i]) < threshold) {
+        straight[i] = 1;
+        straightCount++;
+      }
+    }
+    if (straightCount < N * 0.08) {
+      // Very twisty circuit: still create one zone, on the straightest quarter.
+      let best = 0;
+      let bestK = Infinity;
+      for (let i = 0; i < N; i++) {
+        let k = 0;
+        for (let w = -20; w <= 20; w++) k += Math.abs(kappaSmooth[(i + w + N) % N]);
+        if (k < bestK) { bestK = k; best = i; }
+      }
+      const startIdx = (best - 20 + N) % N;
+      const endIdx = (best + 20) % N;
+      this.zones.push({ index: 0, startS: startIdx * ds, endS: ((endIdx + 1) * ds) % L, len: 123, startIdx, endIdx, detectS: mod(startIdx * ds - 90, L) });
+    } else {
+      // Start scanning at a non-straight node so wraps across s=0 are handled.
+      let anchor = 0;
+      for (let i = 0; i < N; i++) {
+        if (!straight[i]) { anchor = i; break; }
+      }
+      interface Seg { start: number; end: number; len: number; }
+      const segs: Seg[] = [];
+      let cur: { start: number; end: number } | null = null;
+      let gap = 0;
+      for (let k = 0; k < N; k++) {
+        const i = (anchor + k) % N;
+        if (straight[i]) {
+          if (!cur) cur = { start: i, end: i };
+          else cur.end = i;
+          gap = 0;
+        } else if (cur) {
+          gap++;
+          if (gap > 4) {
+            segs.push({ ...cur, len: ((cur.end - cur.start + N) % N + 1) * ds });
+            cur = null;
+            gap = 0;
+          }
+        }
+      }
+      if (cur) segs.push({ ...cur, len: ((cur.end - cur.start + N) % N + 1) * ds });
+      segs.sort((a, b) => b.len - a.len);
+      const wanted = this.def.id === 'monaco' ? 1 : 2;
+      const picked: Seg[] = [];
+      for (const s of segs) {
+        if (s.len < 185) continue;
+        // Trim a small margin off each end so activation starts on the straight.
+        const trim = Math.min(3, Math.floor(s.len / ds / 8));
+        const startIdx = (s.start + trim) % N;
+        const endIdx = (s.end - trim + N) % N;
+        const len = ((endIdx - startIdx + N) % N + 1) * ds;
+        if (len < 150) continue;
+        picked.push({ start: startIdx, end: endIdx, len });
+        if (picked.length >= wanted) break;
+      }
+      void angle;
+      picked.sort((a, b) => a.start - b.start);
+      picked.forEach((s, index) => {
+        const startS = s.start * ds;
+        const endS = mod((s.end + 1) * ds, L);
+        this.zones.push({ index, startS, endS, len: s.len, startIdx: s.start, endIdx: s.end, detectS: mod(startS - 95, L) });
+      });
+    }
+    // Mark nodes in zones for O(1) lookup.
+    for (const z of this.zones) {
+      let i = z.startIdx;
+      let guard = 0;
+      while (guard++ < N) {
+        this.zoneMask[i] = 1;
+        if (i === z.endIdx) break;
+        i = (i + 1) % N;
+      }
+    }
+  }
+
+  private accelBase(v: number, inZone: boolean): number {
+    const engine = 15.5 * (inZone ? 1.06 : 1) * (1 - v / SPEED_TOP);
+    const drag = 0.25 + (inZone ? 0.000065 : 0.00013) * v * v;
+    return engine - drag;
+  }
+
+  private computeSpeedProfile(): void {
+    const { N, ds, kappaSmooth } = this;
+    const v = new Float64Array(N);
+    const brakeDecel = 31;
+    for (let i = 0; i < N; i++) {
+      const absK = Math.abs(kappaSmooth[i]);
+      const R = clamp(1 / Math.max(absK, 1e-4), 15, 4000);
+      const denom = 1 - LAT_B * R;
+      let lim = SPEED_TOP;
+      if (denom > 0.12) lim = Math.min(SPEED_TOP, Math.sqrt((LAT_A * R) / denom));
+      v[i] = lim;
+    }
+    for (let iter = 0; iter < 5; iter++) {
+      // Backward braking pass (two laps worth to settle wrap-around).
+      for (let k = N * 2 - 1; k >= 0; k--) {
+        const i = k % N;
+        const next = (i + 1) % N;
+        const allowed = Math.sqrt(v[next] * v[next] + 2 * brakeDecel * ds);
+        if (v[i] > allowed) v[i] = allowed;
+      }
+      // Forward acceleration pass.
+      for (let k = 0; k < N * 2; k++) {
+        const i = k % N;
+        const next = (i + 1) % N;
+        const a = Math.max(0.04, this.accelBase(v[i], this.zoneMask[i] === 1));
+        const allowed = Math.sqrt(v[i] * v[i] + 2 * a * ds);
+        if (v[next] > allowed) v[next] = allowed;
+      }
+    }
+    this.speedBase.set(v);
+  }
+
+  private computeBounds(): void {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < this.N; i++) {
+      minX = Math.min(minX, this.x[i]); maxX = Math.max(maxX, this.x[i]);
+      minY = Math.min(minY, this.y[i]); maxY = Math.max(maxY, this.y[i]);
+    }
+    const pad = this.limit + 16;
+    this.bounds = { minX: minX - pad, maxX: maxX + pad, minY: minY - pad, maxY: maxY + pad, width: maxX - minX + pad * 2, height: maxY - minY + pad * 2 };
+  }
+
+  private pitOffsetForP(p: number): number {
+    const shiftIn = Math.min(115, (this.pitLength - 30) * 0.35);
+    const shiftOut = Math.min(100, (this.pitLength - 30) * 0.3);
+    const endP = this.L + this.pitExitS;
+    let k: number;
+    if (p <= this.pitEntryS + shiftIn) k = smoothstep((p - this.pitEntryS) / shiftIn);
+    else if (p >= endP - shiftOut) k = smoothstep((endP - p) / shiftOut);
+    else k = 1;
+    return this.pitSide * this.pitLaneOffset * k;
+  }
+
+  private choosePitSide(): 1 | -1 {
+    const test = (side: 1 | -1): number => {
+      const local = Math.max(110, (this.pitLength - 30) * 0.35);
+      const endP = this.L + this.pitExitS;
+      let minClear = Infinity;
+      for (let k = 0; k <= 36; k++) {
+        const p = this.pitEntryS + (this.pitLength * k) / 36;
+        const s = mod(p, this.L);
+        let offK: number;
+        if (p <= this.pitEntryS + 115) offK = smoothstep((p - this.pitEntryS) / 115);
+        else if (p >= endP - 100) offK = smoothstep((endP - p) / 100);
+        else offK = 1;
+        const d = side * this.pitLaneOffset * offK;
+        const pos = this.posAt(s, d);
+        // Compare against track nodes not on the main straight section.
+        const idx = Math.floor(s / this.ds) % this.N;
+        const skip = Math.ceil((this.L - this.pitEntryS + this.pitExitS + local) / this.ds);
+        for (let i = 0; i < this.N; i += 2) {
+          let diff = Math.abs(i - idx);
+          diff = Math.min(diff, this.N - diff);
+          if (diff < skip) continue;
+          const dist = Math.hypot(pos.x - this.x[i], pos.y - this.y[i]);
+          if (dist < minClear) minClear = dist;
+        }
+      }
+      return minClear;
+    };
+    const right = test(1);
+    const left = test(-1);
+    return right >= left ? 1 : -1;
+  }
+
+  private buildPitPath(): void {
+    const step = 4;
+    const total = this.pitLength;
+    const count = Math.round(total / step);
+    for (let i = 0; i <= count; i++) {
+      const u = (total * i) / count;
+      this.pitPath.push(this.pitSampleAtU(u));
+    }
+  }
+
+  private pitSampleAtU(u: number): PitSample {
+    const p = this.pitEntryS + clamp(u, 0, this.pitLength);
+    const s = mod(p, this.L);
+    const d = this.pitOffsetForP(p);
+    const pos = this.posAt(s, d);
+    const eps = 2.5;
+    const p2 = p + eps;
+    const s2 = mod(p2, this.L);
+    const pos2 = this.posAt(s2, this.pitOffsetForP(p2));
+    const epsBack = p - 2.5 < this.pitEntryS ? 0 : 2.5;
+    const posBack = epsBack > 0 ? this.posAt(mod(p - epsBack, this.L), this.pitOffsetForP(p - epsBack)) : pos;
+    const dx = pos2.x - posBack.x;
+    const dy = pos2.y - posBack.y;
+    const angle = Math.atan2(dy, dx);
+    return { u, s, x: pos.x, y: pos.y, angle };
+  }
+
+  pitPosAtU(u: number): PitSample {
+    const count = this.pitPath.length - 1;
+    const f = clamp(u / this.pitLength, 0, 1) * count;
+    const i0 = Math.floor(f);
+    const i1 = Math.min(count, i0 + 1);
+    const t = f - i0;
+    const a = this.pitPath[i0];
+    const b = this.pitPath[i1];
+    return {
+      u,
+      s: mod(this.pitEntryS + u, this.L),
+      x: a.x + (b.x - a.x) * t,
+      y: a.y + (b.y - a.y) * t,
+      angle: a.angle + wrapAngle(b.angle - a.angle) * t,
+    };
+  }
+
+  private makeCenterLine(offset: number): [number, number][] {
+    const line: [number, number][] = [];
+    for (let i = 0; i < this.N; i += 2) {
+      line.push([this.x[i] + this.nx[i] * offset, this.y[i] + this.ny[i] * offset]);
+    }
+    line.push(line[0]);
+    return line;
+  }
+
+  private makeOffsetLine(offsetAt: (i: number) => number): [number, number][] {
+    const line: [number, number][] = [];
+    const step = 3;
+    for (let i = 0; i < this.N; i += step) {
+      const d = offsetAt(i);
+      line.push([this.x[i] + this.nx[i] * d, this.y[i] + this.ny[i] * d]);
+    }
+    line.push(line[0]);
+    return line;
+  }
+
+  private buildCurbs(): void {
+    const { N, kappaSmooth, ds } = this;
+    const corner = new Uint8Array(N);
+    for (let i = 0; i < N; i++) corner[i] = Math.abs(kappaSmooth[i]) > 0.0065 ? 1 : 0;
+    // Dilate corner zones by 5 nodes.
+    const zone = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      if (!corner[i]) continue;
+      for (let k = -5; k <= 5; k++) zone[(i + k + N) % N] = 1;
+    }
+    const inner = this.halfWidth + 0.08;
+    const outer = this.halfWidth + 0.95;
+    const quadFor = (i: number, side: -1 | 1): CurbQuad => {
+      const j = (i + 1) % N;
+      const oi = inner * side;
+      const oo = outer * side;
+      void ds;
+      return {
+        pts: [
+          this.x[i] + this.nx[i] * oi, this.y[i] + this.ny[i] * oi,
+          this.x[j] + this.nx[j] * oi, this.y[j] + this.ny[j] * oi,
+          this.x[j] + this.nx[j] * oo, this.y[j] + this.ny[j] * oo,
+          this.x[i] + this.nx[i] * oo, this.y[i] + this.ny[i] * oo,
+        ],
+        color: Math.floor(i / 2) % 2 === 0 ? 'a' : 'b',
+      };
+    };
+    for (let i = 0; i < N; i++) {
+      if (!zone[i] && !zone[(i + 1) % N]) continue;
+      if (!zone[i] && zone[(i + 1) % N]) continue;
+      this.curbs.push(quadFor(i, 1), quadFor(i, -1));
+    }
+  }
+
+  private buildGrid(): void {
+    for (let i = 0; i < 24; i++) {
+      const row = Math.floor(i / 2);
+      // F1 grid: cars alternate left/right every slot (P1 left, P2 right, P3 left ...).
+      const left = i % 2 === 0;
+      const dist = -(20 + row * 12);
+      const s = mod(dist, this.L);
+      const d = (left ? -1 : 1) * this.halfWidth * 0.32;
+      const pos = this.posAt(s, d);
+      this.grid.push({ x: pos.x, y: pos.y, angle: pos.angle, s, d, dist });
+    }
+  }
+
+  /** Find the closest centreline node and signed lateral offset. */
+  nearest(px: number, py: number, hint = -1): NearestInfo {
+    const { N, x, y } = this;
+    let best = -1;
+    let bestD2 = Infinity;
+    if (hint >= 0 && hint < N) {
+      for (let k = -34; k <= 34; k++) {
+        const i = (hint + k + N) % N;
+        const dx = px - x[i];
+        const dy = py - y[i];
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) { bestD2 = d2; best = i; }
+      }
+    } else {
+      for (let i = 0; i < N; i++) {
+        const dx = px - x[i];
+        const dy = py - y[i];
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) { bestD2 = d2; best = i; }
+      }
+    }
+    const dx = px - x[best];
+    const dy = py - y[best];
+    const along = dx * this.tx[best] + dy * this.ty[best];
+    const d = dx * this.nx[best] + dy * this.ny[best];
+    const s = mod(best * this.ds + along, this.L);
+    return { idx: best, d, along, s, distSq: bestD2 };
+  }
+
+  posAt(s: number, d = 0): { x: number; y: number; angle: number } {
+    const u = mod(s, this.L) / this.ds;
+    const i0 = Math.floor(u) % this.N;
+    const i1 = (i0 + 1) % this.N;
+    const t = u - Math.floor(u);
+    const cx = this.x[i0] + (this.x[i1] - this.x[i0]) * t;
+    const cy = this.y[i0] + (this.y[i1] - this.y[i0]) * t;
+    const nx = this.nx[i0] + (this.nx[i1] - this.nx[i0]) * t;
+    const ny = this.ny[i0] + (this.ny[i1] - this.ny[i0]) * t;
+    const ang = this.angle[i0] + wrapAngle(this.angle[i1] - this.angle[i0]) * t;
+    return { x: cx + nx * d, y: cy + ny * d, angle: ang };
+  }
+
+  sampleAtS(s: number, out: { tx: number; ty: number; nx: number; ny: number; angle: number; kappa: number }): void {
+    const u = mod(s, this.L) / this.ds;
+    const i0 = Math.floor(u) % this.N;
+    const i1 = (i0 + 1) % this.N;
+    const t = u - Math.floor(u);
+    out.tx = this.tx[i0] + (this.tx[i1] - this.tx[i0]) * t;
+    out.ty = this.ty[i0] + (this.ty[i1] - this.ty[i0]) * t;
+    out.nx = this.nx[i0] + (this.nx[i1] - this.nx[i0]) * t;
+    out.ny = this.ny[i0] + (this.ny[i1] - this.ny[i0]) * t;
+    out.angle = this.angle[i0] + wrapAngle(this.angle[i1] - this.angle[i0]) * t;
+    out.kappa = this.kappaSmooth[i0] + (this.kappaSmooth[i1] - this.kappaSmooth[i0]) * t;
+  }
+
+  speedAt(s: number): number {
+    const u = mod(s, this.L) / this.ds;
+    const i0 = Math.floor(u) % this.N;
+    const i1 = (i0 + 1) % this.N;
+    const t = u - Math.floor(u);
+    return this.speedBase[i0] + (this.speedBase[i1] - this.speedBase[i0]) * t;
+  }
+
+  racingOffsetAt(s: number): number {
+    const u = mod(s, this.L) / this.ds;
+    const i0 = Math.floor(u) % this.N;
+    const i1 = (i0 + 1) % this.N;
+    const t = u - Math.floor(u);
+    return this.racingD[i0] + (this.racingD[i1] - this.racingD[i0]) * t;
+  }
+
+  zoneAtS(s: number): AeroZone | null {
+    const u = mod(s, this.L) / this.ds;
+    const i = Math.round(u) % this.N;
+    if (!this.zoneMask[i]) return null;
+    for (const z of this.zones) {
+      if (z.startIdx <= z.endIdx) {
+        if (i >= z.startIdx && i <= z.endIdx) return z;
+      } else if (i >= z.startIdx || i <= z.endIdx) return z;
+    }
+    return null;
+  }
+
+  /** True when a forward-moving car at prevS crossed pointS on its way to newS. */
+  crossed(prevS: number, newS: number, pointS: number): boolean {
+    const travel = mod(newS - prevS, this.L);
+    const toPoint = mod(pointS - prevS, this.L);
+    return toPoint > 1e-6 && toPoint <= travel + 1e-6 && travel < this.L * 0.5;
+  }
+
+  /** Distance from a point to the track centreline (brute force; used for scenery placement). */
+  distanceToCenterline(px: number, py: number): number {
+    let best = Infinity;
+    for (let i = 0; i < this.N; i += 2) {
+      const dx = px - this.x[i];
+      const dy = py - this.y[i];
+      const d = dx * dx + dy * dy;
+      if (d < best) best = d;
+    }
+    return Math.sqrt(best);
+  }
+
+  /** Predicted base lap time at pace factors, used for simulated sessions and tests. */
+  predictLapTime(paceFactor: number): number {
+    let t = 0;
+    const factor = Math.max(0.5, paceFactor);
+    for (let i = 0; i < this.N; i++) {
+      t += this.ds / (this.speedBase[i] * factor);
+    }
+    return t;
+  }
+}
+
+const trackCache = new Map<string, Track>();
+
+export function buildTrack(id: string): Track {
+  let t = trackCache.get(id);
+  if (!t) {
+    t = new Track(getTrack(id));
+    trackCache.set(id, t);
+  }
+  return t;
+}
+
+export function clearTrackCache(): void {
+  trackCache.clear();
+}

@@ -1,0 +1,160 @@
+/* ───────────────────────── Compact HUD (phone, small windows) ───────────────────────── */
+@media (max-width: 900px), (max-height: 759px) {
+  .hud-topleft { top: calc(8px + var(--safe-top)); left: calc(8px + var(--safe-left)); }
+  .pos-card { min-width: 128px; padding: 6px 9px 7px; border-radius: 12px; }
+  .pos-card .pos-row { gap: 6px; }
+  .pos-label { font-size: 0.52rem; letter-spacing: 0.1em; margin-right: 1px; }
+  #hud-pos { font-size: 1.68rem; }
+  .pos-total { font-size: 0.58rem; }
+  .flag-chip { font-size: 0.48rem; padding: 3px 5px; letter-spacing: 0.06em; border-radius: 5px; }
+  .pos-team-bar { height: 2px; margin: 4px 0 4px; }
+  .lap-wrap { font-size: 0.64rem; }
+  .lap-wrap b { font-size: 1.02rem; }
+  .pos-clock { font-size: 0.66rem; }
+  .penalty-badge { margin-top: 4px; font-size: 0.48rem; padding: 2px 4px; }
+
+  .hud-topcenter { top: calc(8px + var(--safe-top)); gap: 5px; max-width: 38vw; }
+  .start-lights-panel { padding: 5px 8px; gap: 5px; border-radius: 12px; }
+  .start-light { width: 23px; height: 23px; border-width: 2px; }
+  .start-light i { width: 14px; height: 14px; }
+  .lights-label { font-size: 0.54rem; margin-left: 2px; }
+  .zone-hint { font-size: 0.58rem; padding: 4px 8px; letter-spacing: 0.08em; }
+  .pit-banner { min-width: 210px; padding: 6px 9px 8px; border-radius: 12px; }
+  .pit-banner-row { font-size: 0.68rem; gap: 6px; }
+  .pit-banner-row b { font-size: 0.66rem; }
+
+  .hud-topright { top: calc(8px + var(--safe-top)); right: calc(8px + var(--safe-right)); width: 172px; max-width: 42vw; }
+  .tower { border-radius: 12px; }
+  .tower-head { padding: 4px 5px 4px 8px; min-height: 31px; gap: 4px; }
+  .tower-title { font-size: 0.76rem; }
+  .tower-sub { font-size: 0.42rem; letter-spacing: 0.1em; }
+  .tower-actions { gap: 3px; }
+  .tower-icon { width: 24px; height: 24px; border-radius: 6px; }
+  .tower-icon .ico { width: 13px; height: 13px; }
+  #hud-camera { display: none; }
+  .tower-btn { font-size: 0.5rem; padding: 4px 5px; border-radius: 5px; }
+
+  .leaderboard.is-compact { --lb-row: 20px; }
+  .leaderboard.is-compact .lb-row { grid-template-columns: 17px 3px 32px 27px minmax(0, 1fr); gap: 3px; padding: 0 6px 0 4px; font-size: 0.64rem; }
+  .leaderboard.is-compact .lb-sectors, .leaderboard.is-compact .lb-delta, .leaderboard.is-compact .lb-note { display: none; }
+  .leaderboard.is-compact .lb-pos, .leaderboard.is-compact .lb-code { font-size: 0.58rem; }
+  .leaderboard.is-compact .lb-tyre small { display: none; }
+  .leaderboard.is-compact .lb-tyre b { width: 15px; height: 15px; font-size: 0.54rem; border-width: 1.5px; }
+  .leaderboard.is-compact .lb-gap { font-size: 0.58rem; }
+  .leaderboard.is-compact .lb-bar { height: 12px; }
+
+  .hud-minimap { width: 152px; padding: 5px 6px 6px; border-radius: 12px; left: calc(8px + var(--safe-left)); bottom: calc(8px + var(--safe-bottom)); }
+  .minimap-head { padding: 0 1px 4px; }
+  .minimap-title { font-size: 0.72rem; }
+  .minimap-lap { font-size: 0.46rem; }
+  .minimap-badge { display: none; }
+  .minimap-wrap { border-radius: 8px; }
+  .minimap-legend { display: none; }
+
+  .telemetry { width: 222px; padding: 6px 8px 7px; gap: 4px; border-radius: 12px; right: calc(8px + var(--safe-right)); bottom: calc(8px + var(--safe-bottom)); }
+  .tele-main { gap: 4px; }
+  .speed-block { min-width: 66px; gap: 2px; }
+  .speed-val { font-size: 1.86rem; min-width: 44px; }
+  .speed-unit { font-size: 0.44rem; }
+  .gear-block { width: 30px; height: 35px; border-radius: 7px; }
+  .gear-val { font-size: 1.32rem; }
+  .gear-label { font-size: 0.34rem; }
+  .pedals { height: 35px; padding-bottom: 8px; }
+  .pedal-labels { font-size: 0.32rem; }
+  .aero-chip { font-size: 0.46rem; padding: 4px 4px; min-width: 0; letter-spacing: 0.05em; }
+  .tele-grid { gap: 7px; padding: 5px 0; }
+  .tele-cell { gap: 2px; }
+  .cell-label { font-size: 0.42rem; letter-spacing: 0.08em; }
+  .tyre-row { gap: 5px; }
+  .tyre-ring { width: 24px; height: 24px; border-width: 2px; }
+  .tyre-ring b { font-size: 0.86rem; }
+  .tyre-name { font-size: 0.68rem; }
+  .tyre-age, .tyre-wear-text { display: none; }
+  .wear-track { height: 3px; margin-top: 1px; }
+  .ers-head b { font-size: 0.54rem; }
+  .ers-track { height: 5px; }
+  .limits-row { margin-top: 1px; }
+  .limits-row .cell-label { display: none; }
+  .limits-row b { font-size: 0.48rem; }
+  .gaps { display: none; }
+  .tele-times { grid-template-columns: 1.15fr 1fr; gap: 5px; }
+  .time-cell:nth-child(2) { display: none; }
+  .time-cell span { font-size: 0.4rem; letter-spacing: 0.08em; }
+  .time-cell b { font-size: 0.62rem; }
+  .tele-strategy { display: none; }
+
+  .radio-stack { width: min(300px, 46vw); bottom: 82px; gap: 4px; }
+  .radio-msg { padding: 5px 8px; border-radius: 10px; gap: 6px; }
+  .radio-ico { width: 20px; height: 20px; border-radius: 6px; }
+  .radio-ico .ico { width: 12px; height: 12px; }
+  .radio-src { font-size: 0.4rem; }
+  .radio-body p { font-size: 0.62rem; }
+
+  /* On touch screens, lift the panels above the controls */
+  body.touch-device .hud-minimap { bottom: calc(78px + var(--safe-bottom)); left: calc(8px + var(--safe-left)); width: 146px; }
+  body.touch-device .telemetry { bottom: calc(78px + var(--safe-bottom)); right: calc(8px + var(--safe-right)); width: 214px; }
+  body.touch-device .radio-stack { bottom: auto; top: calc(82px + var(--safe-top)); left: 50%; width: min(260px, 34vw); }
+
+  .tc-steer { left: calc(10px + var(--safe-left)); bottom: calc(10px + var(--safe-bottom)); gap: 8px; }
+  .tc-steer-btn { width: 64px; height: 58px; border-radius: 16px; }
+  .tc-steer-btn .ico { width: 26px; height: 26px; }
+  .tc-pedals { right: calc(10px + var(--safe-right)); bottom: calc(10px + var(--safe-bottom)); gap: 8px; }
+  .tc-pedal { width: 66px; height: 58px; border-radius: 16px; font-size: 0.72rem; }
+  .tc-actions { bottom: calc(10px + var(--safe-bottom)); gap: 5px; }
+  .tc-action { height: 40px; padding: 0 8px; border-radius: 12px; font-size: 0.58rem; }
+  .tc-boost { min-width: 92px; }
+  .tc-tyre, .tc-pit { min-width: 54px; }
+  .tc-action small { font-size: 0.42rem; }
+}
+
+/* ───────────────────────── Phone portrait refinement ───────────────────────── */
+@media (max-width: 640px) {
+  .hud-topcenter {
+    top: calc(84px + var(--safe-top)); left: calc(8px + var(--safe-left)); transform: none;
+    align-items: flex-start; max-width: 176px;
+  }
+  .start-lights-panel { padding: 4px 6px; gap: 4px; }
+  .start-light { width: 19px; height: 19px; }
+  .start-light i { width: 11px; height: 11px; }
+  .lights-label { display: none; }
+  .zone-hint { white-space: normal; text-align: left; font-size: 0.56rem; padding: 4px 7px; border-radius: 9px; }
+  .pit-banner { min-width: 0; width: 174px; }
+  .pit-banner-row { font-size: 0.58rem; white-space: normal; }
+  .pit-banner-row b { font-size: 0.58rem; }
+  .hud-topright { width: 156px; max-width: 44vw; }
+
+  body.touch-device .hud-minimap { top: calc(162px + var(--safe-top)); bottom: auto; left: calc(8px + var(--safe-left)); width: 136px; }
+  body.touch-device .telemetry { bottom: calc(132px + var(--safe-bottom)); right: calc(8px + var(--safe-right)); width: 208px; }
+  body.touch-device .radio-stack { top: auto; bottom: calc(276px + var(--safe-bottom)); width: calc(100% - 28px); max-width: 330px; }
+
+  .tc-actions { bottom: calc(80px + var(--safe-bottom)); left: 50%; gap: 7px; }
+  .tc-action { height: 40px; padding: 0 10px; font-size: 0.62rem; }
+  .tc-boost { min-width: 102px; }
+  .tc-tyre, .tc-pit { min-width: 60px; }
+  .tc-steer-btn { width: 66px; height: 60px; }
+  .tc-pedal { width: 68px; height: 60px; }
+}
+
+/* ───────────────────────── Short landscape phones ───────────────────────── */
+@media (max-height: 430px) and (orientation: landscape) {
+  .tower-head { min-height: 28px; padding: 3px 5px 3px 7px; }
+  .tower-sub { display: none; }
+  .hud-topright { width: 162px; }
+  .hud-minimap { width: 138px; }
+  body.touch-device .hud-minimap { width: 134px; bottom: calc(74px + var(--safe-bottom)); }
+  body.touch-device .telemetry { width: 204px; bottom: calc(74px + var(--safe-bottom)); }
+  body.touch-device .radio-stack { top: calc(72px + var(--safe-top)); width: min(236px, 32vw); }
+  .tc-steer-btn { width: 58px; height: 52px; border-radius: 14px; }
+  .tc-pedal { width: 60px; height: 52px; border-radius: 14px; }
+  .tc-action { height: 36px; }
+  .tc-steer, .tc-pedals { bottom: calc(8px + var(--safe-bottom)); }
+  .tc-actions { bottom: calc(8px + var(--safe-bottom)); }
+  .minimap-wrap { aspect-ratio: 2.3 / 1; }
+}
+
+/* ───────────────────────── Very small windows ───────────────────────── */
+@media (max-width: 520px) and (orientation: landscape) {
+  .hud-minimap { display: none; }
+  body.touch-device .telemetry { width: 190px; right: 6px; bottom: calc(70px + var(--safe-bottom)); }
+  body.touch-device .radio-stack { display: none; }
+}

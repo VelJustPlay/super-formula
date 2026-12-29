@@ -1,0 +1,8 @@
+@import './styles/tokens.css';
+@import './styles/menu.css';
+@import './styles/setup.css';
+@import './styles/season.css';
+@import './styles/overlays.css';
+@import './styles/results.css';
+@import './styles/hud.css';
+@import './styles/hud-responsive.css';
