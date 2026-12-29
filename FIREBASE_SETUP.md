@@ -86,18 +86,20 @@ These rules:
 
 ## Step 6 — Put the five values into the game
 
-Create or edit the `.env` file in the project folder (copy `.env.example`). Fill in:
+The game reads five values at build time. Copy each value from the Firebase console into the `.env` file (copy `.env.example`):
 
 ```env
-VITE_FIREBASE_API_KEY=your apiKey
-VITE_FIREBASE_AUTH_DOMAIN=your authDomain
-VITE_FIREBASE_DATABASE_URL=your databaseURL
-VITE_FIREBASE_PROJECT_ID=your projectId
-VITE_FIREBASE_APP_ID=your appId
+VITE_FIREBASE_API_KEY=YOUR_API_KEY
+VITE_FIREBASE_AUTH_DOMAIN=YOUR_PROJECT.firebaseapp.com
+VITE_FIREBASE_DATABASE_URL=https://YOUR_PROJECT-default-rtdb.firebaseio.com
+VITE_FIREBASE_PROJECT_ID=YOUR_PROJECT_ID
+VITE_FIREBASE_APP_ID=YOUR_APP_ID
 VITE_APP_NAME=Super Formula
 VITE_APP_VERSION=1.0.0
 ```
 
+- In Freebuff, save the five values in **Settings → Project settings → Secrets** with the exact variable names above. Then tell the agent they are saved. The agent writes them into `.env` and rebuilds, without showing the values.
+- If you run the game on your own computer, copy `.env.example` to `.env` and fill in the values there.
 - `.env` is ignored by git. Do not commit it and do not paste the values in chat.
 - These values are the public web-app settings. They are safe in a browser build; the database rules protect the data.
 - For local testing, run `npm run dev` and open `http://localhost:3000`.
@@ -110,7 +112,9 @@ The live site loads the files in `docs/`. They must be built after the values ar
 npm run build
 ```
 
-Then publish again (ask the agent to publish, or use your normal release flow). Open the game menu. The account page and online race page should now show the login form instead of “Not available right now”.
+Then publish again. In Freebuff, ask the agent to publish. The agent builds the site, deploys it, and starts the GitHub Pages publish workflow. Open the live game menu. The account page and online race page should now show the login form instead of “Not available right now”.
+
+If the site still shows “Not available right now”, the build ran before the values were saved. Tell the agent to rebuild and publish again.
 
 ## Step 8 — Test everything
 
@@ -145,7 +149,29 @@ Use two browsers, or one normal window and one private window, with two differen
 - **Account:** email and password hash (Firebase Authentication), username (public profile), account id.
 - **Verification window:** email and send time in `verifications/<uid>`. The game uses it for the 10-minute rule.
 - **Track Time:** your user id, circuit, fastest lap time, chosen driver, assists setting and date. Your username is shown on the public board.
-- **Online races:** usernames, chosen drivers, live car positions, race start time and finish results are stored under `rooms/<CODE>` while you are in a room. The room is removed when the last player leaves. Race results are not added to the Track Time leaderboard.
+- **Online races:** usernames, chosen drivers, live car positions, race start time and finish results are stored under `rooms/<CODE>` while you are in a room. The room is removed when the last player leaves. A room can stay in the database if every player disconnects without leaving; delete `rooms/<CODE>` in the Firebase console if that happens. Race results are not added to the Track Time leaderboard.
 - **On your device:** settings, best laps and championship progress stay in your browser's local storage under `superformula.save.v1`. The verification countdown uses `superformula.verify.v1`. Firebase keeps the login session in local storage.
 
 You can delete your own Track Time lap with the Firebase console if needed: open **Realtime Database → Data**, find `trackTime/<circuit>/<your uid>`, and delete that entry.
+
+## Legal and privacy duties of the project owner
+
+The game includes a **Legal & Privacy** page in the main menu. It is in [`src/ui/legal.ts`](src/ui/legal.ts) and is mirrored in [`LEGAL.md`](LEGAL.md). Version 1.3 covers:
+
+- Fan-made notice and trademarks (not affiliated with Formula 1, the FIA, teams, drivers or circuits).
+- Terms of use, fair play, no warranty, consumer rights, source and contact.
+- Privacy policy: what is stored in Firebase Authentication and Realtime Database, why, who processes it (Google Firebase / Google LLC), sharing, retention, security and your rights.
+- Children’s age limits, cookies (none) and browser storage, third-party credits, and contact.
+
+As the project owner, you are the **data controller**. Before you open the online features to other players:
+
+1. Make sure the contact in `LEGAL.md` and `src/ui/legal.ts` works for you. It is currently the GitHub issue tracker at `https://github.com/VelJustPlay/super-formula/issues`. Do not ask players to post private data in a public issue.
+2. When a player asks for deletion, delete their data in the Firebase console:
+   - **Authentication → Users:** delete the user account (removes the email, password hash and sign-in).
+   - **Realtime Database → Data:** delete `profiles/<uid>`, `usernames/<username in lower case>`, `verifications/<uid>` and every `trackTime/<circuit>/<uid>`.
+   - Do this promptly, and within the time the law requires (normally 1 month under the GDPR).
+3. Delete old room data under `rooms/<CODE>` when asked, or when players report a room that did not close.
+4. If you change the provider, the data you store, or the contact method, update `src/ui/legal.ts`, `LEGAL.md` and the version date, then rebuild and publish.
+5. Snapshots of the database and Authentication user list are the only places account data is kept, so keep your Google account and Firebase project secure (use 2-step verification and do not share owner access).
+
+The legal text is written for transparency and is not legal advice. If you run the game commercially or for a large audience, check your local rules (for example the GDPR, UK GDPR, US state privacy laws, or consumer law) with a qualified person.

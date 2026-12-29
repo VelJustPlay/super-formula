@@ -136,6 +136,7 @@ export class AccountPage {
         <p class="account-foot">${isSignup
           ? `Already have an account? <button class="link-btn" type="button" data-action="mode-login">Log in</button>`
           : `New here? <button class="link-btn" type="button" data-action="mode-signup">Create an account</button>`}</p>
+        ${isSignup ? '<p class="account-foot">By creating an account you accept the Terms of Use and Privacy Policy in the game menu under <b>Legal &amp; Privacy</b>.</p>' : ''}
       </div>`;
   }
 
