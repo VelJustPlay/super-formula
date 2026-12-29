@@ -27,7 +27,7 @@ export function trackTimeResultMarkup(a: TrackTimeResultArgs): string {
   } else if (!a.loggedIn) {
     status = `${icon('lock')}<span>Log in to post this lap on the Track Time leaderboard.</span><button class="btn btn-ghost btn-sm" type="button" data-action="tt-login">LOG IN</button>`;
   } else if (a.bestLap == null) {
-    status = `${icon('info')}<span>No clean lap to post. Every lap had too many track-limit cuts.</span>`;
+    status = `${icon('info')}<span>No clean lap to post. Every lap was not valid.</span>`;
   } else {
     status = `${icon('clock')}<span>Saving your best lap to the Track Time leaderboard…</span>`;
   }
@@ -45,7 +45,7 @@ export function trackTimeResultMarkup(a: TrackTimeResultArgs): string {
         <div class="tt-res-main">
           <span class="eyebrow">${driver ? `${escapeHtml(driver.name)} · ${escapeHtml(team?.shortName ?? '')}` : 'YOUR RUN'}</span>
           <b class="tt-res-time">${best}</b>
-          <em>${a.bestLap != null ? (a.newPersonalBest ? 'NEW PERSONAL BEST · CLEAN LAP' : 'BEST CLEAN LAP') : 'ALL LAPS DELETED FOR TRACK LIMITS'}</em>
+          <em>${a.bestLap != null ? (a.newPersonalBest ? 'NEW PERSONAL BEST · VALID LAP' : 'BEST VALID LAP') : 'NO VALID LAP'}</em>
         </div>
         <div class="tt-res-stats">
           <span>Total run time <b>${formatClock(Math.floor(a.raceTime))}</b></span>

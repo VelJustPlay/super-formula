@@ -1,5 +1,6 @@
 import { DRIVERS, DRIVER_MAP, TEAM_MAP, teamPaceFactor, type Driver, type Team } from '../data/teams';
 import { buildTrack, Track, type AeroZone } from './track';
+import { ENGINE_TOP_SPEED, lapSpeedOk, lapTimeOk, stepDistanceOk } from './antiCheat';
 import { Renderer } from './renderer';
 import {
   baseTyreGrip,
@@ -63,6 +64,10 @@ export interface CarState {
   sectorStartTime: number;
   lapStartTime: number;
   lapCuts: number;
+  /** Fastest speed seen during this lap (m/s), for the speed anti-cheat check. */
+  lapMaxSpeed: number;
+  /** Set when a step moved an impossible distance (teleport or progress jump). */
+  lapCheat: boolean;
   tentativeSectors: [number | null, number | null, number | null];
   sectors: number[];
   bestSectors: [number | null, number | null, number | null];
@@ -151,7 +156,7 @@ const TOP_REF = 112;
 const LAT_A = 26;
 const LAT_B = 0.0024;
 const BRAKE_DECEL = 36;
-const TOP_SPEED = 116;
+const TOP_SPEED = ENGINE_TOP_SPEED;
 
 export class RaceEngine {
   readonly config: EngineConfig;
@@ -264,7 +269,7 @@ export class RaceEngine {
     return {
       driver, team, isPlayer, ghost,
       x: 0, y: 0, angle: 0, v: 0, steer: 0, idxHint: 0, s: 0, d: 0, dist: 0,
-      lapsCompleted: 0, sectorIndex: 0, sectorStartTime: 0, lapStartTime: 0, lapCuts: 0,
+      lapsCompleted: 0, sectorIndex: 0, sectorStartTime: 0, lapStartTime: 0, lapCuts: 0, lapMaxSpeed: 0, lapCheat: false,
       tentativeSectors: [null, null, null], sectors: [0, 0, 0], bestSectors: [null, null, null],
       lastLap: null, bestLap: null, lapTimes: [],
       tyre: this.wetness > 0.4 ? 'I' : 'M', tyreWear: 0, stintStartLap: 0, stops: 0, compoundsUsed: new Set(),
@@ -542,6 +547,8 @@ export class RaceEngine {
       this.raceTime = 0;
       this.player.lapStartTime = 0;
       this.player.sectorStartTime = 0;
+      this.player.lapMaxSpeed = 0;
+      this.player.lapCheat = false;
       this.addMessage(`QUALIFYING Q${(this.config.quali?.segment ?? 0) + 1} — GREEN LIGHT`, 'flag');
       this.callbacks.onFx?.('lights');
     }
@@ -713,7 +720,8 @@ export class RaceEngine {
     }
     this.phaseTime += dt;
     // FIA jump start rule: any throttle before lights out is a false start under every rule set.
-    if (!this.falseStartRecorded && this.phaseTime > 0.45 && this.controls.throttle > 0.55) {
+    // Track Time is free driving: no jump-start penalty there.
+    if (!this.config.freeDrive && !this.falseStartRecorded && this.phaseTime > 0.45 && this.controls.throttle > 0.55) {
       this.falseStartRecorded = true;
       this.registerFalseStart();
     }
@@ -744,6 +752,8 @@ export class RaceEngine {
     for (const car of this.cars) {
       car.lapStartTime = 0;
       car.sectorStartTime = 0;
+      car.lapMaxSpeed = 0;
+      car.lapCheat = false;
     }
     this.addMessage('LIGHTS OUT — GO, GO, GO!', 'flag', 'mechanic');
     this.addMessage('GREEN FLAG — LAP 1', 'info', 'control');
@@ -752,6 +762,7 @@ export class RaceEngine {
   }
 
   private registerFalseStart(): void {
+    if (this.config.freeDrive) return;
     const p = this.player;
     const pen = this.rules.falseStartPenalty;
     this.addPenalty(p, pen, 'Jump start (FIA rulebook)');
@@ -768,7 +779,7 @@ export class RaceEngine {
     const steerTarget = raw.steer;
     const reversing = steerTarget !== 0 && this.smooth.steer !== 0 && Math.sign(steerTarget) !== Math.sign(this.smooth.steer);
     // Faster steering response: the wheel reaches the input quicker, and returns to centre quicker.
-    this.smooth.steer = approach(this.smooth.steer, steerTarget, dt * (reversing ? 24 : steerTarget === 0 ? 18 : 16));
+    this.smooth.steer = approach(this.smooth.steer, steerTarget, dt * (reversing ? 26 : steerTarget === 0 ? 20 : 18));
     this.smooth.overtake = raw.overtake;
   }
 
@@ -880,7 +891,8 @@ export class RaceEngine {
     const maxLat = (LAT_A + LAT_B * v * v) * gripMult * surfaceGrip;
     // Less steering lock at high speed: full lock still corners at the grip limit, but
     // small inputs are calmer at 300 km/h.
-    const maxSteerAngle = 0.62 / (1 + v * 0.05);
+    // More steering lock: the car can turn its wheels further at every speed.
+    const maxSteerAngle = 0.80 / (1 + v * 0.045);
     const desiredYaw = (v / 3.6) * Math.tan(steerInput * maxSteerAngle);
     const gripYaw = maxLat / Math.max(v, 5);
     const yawRate = clamp(desiredYaw, -gripYaw, gripYaw);
@@ -910,6 +922,9 @@ export class RaceEngine {
     let accel = engine - drag - brakeDecel;
     if (ratio > 1.08) accel -= Math.min(8, (ratio - 1.08) * 2.2) * (1 + 0.9 * wet);
     const newV = clamp(v + accel * dt, 0, TOP_SPEED);
+    // Anti-cheat: remember the fastest speed of this lap. The speed before the step
+    // is included, so a speed injected from outside the physics is also caught.
+    car.lapMaxSpeed = Math.max(car.lapMaxSpeed, v, newV);
     car.v = newV;
     if (newV > car.topSpeed) car.topSpeed = newV;
 
@@ -928,6 +943,8 @@ export class RaceEngine {
     car.s = info.s;
     car.d = info.d;
     const dsMove = mod(car.s - prevS + this.track.L / 2, this.track.L) - this.track.L / 2;
+    // Anti-cheat: a jump in track progress (teleport) makes this lap invalid.
+    if (car.isPlayer && !stepDistanceOk(dsMove, dt)) car.lapCheat = true;
     let newDist = prevDist + dsMove;
     if (Math.abs(dsMove) > this.track.L * 0.25) newDist = prevDist;
 
@@ -989,6 +1006,8 @@ export class RaceEngine {
   }
 
   private updateTrackLimits(car: CarState, offTrack: boolean, dt: number): void {
+    // Track Time is free driving: no cuts, no warnings and no penalties.
+    if (this.config.freeDrive) return;
     // Full assists: the auto-driver is never given track-limit warnings or lap deletions.
     if (car.isPlayer && this.fullAssist) return;
     // Rival cars, retired cars and a car in a spin are not judged.
@@ -1745,7 +1764,26 @@ export class RaceEngine {
       const lapNumber = car.lapsCompleted + 1;
       const cutRules = this.mode === 'quali' || this.config.timeTrial;
       let valid = true;
-      if (cutRules && car.isPlayer && car.lapCuts >= this.rules.qualiCuts) valid = false;
+      let invalidReason: 'cut' | 'speed' | 'track' | 'time' | '' = '';
+      if (car.isPlayer) {
+        // Track limits only apply to qualifying and online time trials; Track Time
+        // free driving has no cuts and no penalties.
+        if (cutRules && !this.config.freeDrive && car.lapCuts >= this.rules.qualiCuts) {
+          valid = false;
+          invalidReason = 'cut';
+        } else if (!lapSpeedOk(car.lapMaxSpeed, TOP_SPEED)) {
+          // More than 10 km/h faster than the car can really go.
+          valid = false;
+          invalidReason = 'speed';
+        } else if (car.lapCheat) {
+          valid = false;
+          invalidReason = 'track';
+        } else if (!lapTimeOk(lapTime, this.track, TOP_SPEED)) {
+          // A lap time that is not possible on this circuit.
+          valid = false;
+          invalidReason = 'time';
+        }
+      }
 
       if (valid) {
         const statuses = [0, 0, 0];
@@ -1787,15 +1825,25 @@ export class RaceEngine {
           }
           this.callbacks.onFx?.('lap');
         }
-      } else if (cutRules && car.isPlayer) {
+      } else if (car.isPlayer) {
         car.sectors = [5, 5, 5];
         car.lastLap = null;
-        this.addMessage('LAP DELETED — TRACK LIMITS', 'warn', 'control');
-        this.callbacks.onFx?.('penalty');
+        if (invalidReason === 'cut') {
+          this.addMessage('LAP DELETED — TRACK LIMITS', 'warn', 'control');
+          this.callbacks.onFx?.('penalty');
+        } else if (invalidReason === 'speed') {
+          this.addMessage('LAP NOT COUNTED — SPEED ABOVE THE CAR LIMIT', 'warn', 'control');
+        } else if (invalidReason === 'track') {
+          this.addMessage('LAP NOT COUNTED — INVALID MOVEMENT', 'warn', 'control');
+        } else {
+          this.addMessage('LAP NOT COUNTED — LAP TIME NOT POSSIBLE', 'warn', 'control');
+        }
       }
 
       // Reset for the next lap.
       if (cutRules) car.lapCuts = 0;
+      car.lapMaxSpeed = car.v;
+      car.lapCheat = false;
       car.lapsCompleted += 1;
       car.sectorIndex = 0;
       car.sectorStartTime = now;

@@ -47,6 +47,7 @@ import { drawCarPreview } from '../game/carArt';
 import { formatLapTime, escapeHtml } from '../core/format';
 import { AuthManager } from '../net/auth';
 import { submitTrackTimeLap, fetchTrackTimeRank } from '../net/leaderboard';
+import { minimumLapTimeForCircuit } from '../game/antiCheat';
 import type { RaceStart, OnlineRoom, RivalState, RivalFinish } from '../net/online';
 import { AccountPage } from './accountPage';
 import { TrackTimePage } from './trackTimePage';
@@ -1124,13 +1125,22 @@ export class App {
       return;
     }
 
+    // Anti-cheat: a lap time that is not possible on this circuit is never saved.
+    let validBestLap: number | null = null;
+    if (playerRow?.bestLap != null) {
+      try {
+        validBestLap = playerRow.bestLap >= minimumLapTimeForCircuit(flow.trackId) ? playerRow.bestLap : null;
+      } catch {
+        validBestLap = null;
+      }
+    }
     let newBest = false;
-    if (playerRow?.bestLap != null && playerRow.status !== 'dsq') {
+    if (validBestLap != null && playerRow?.status !== 'dsq') {
       const prev = this.save.bestLaps[flow.trackId];
-      if (!prev || playerRow.bestLap < prev.time) {
+      if (!prev || validBestLap < prev.time) {
         const snap = flow.latest;
         const compound: Compound = snap?.player.tyre ?? flow.startTyre;
-        this.save.bestLaps[flow.trackId] = { time: playerRow.bestLap, driverId: flow.playerDriverId, compound };
+        this.save.bestLaps[flow.trackId] = { time: validBestLap, driverId: flow.playerDriverId, compound };
         newBest = true;
       }
     }
@@ -1140,7 +1150,7 @@ export class App {
     if (flow.kind === 'timetrial') {
       this.ttResultToken += 1;
       const token = this.ttResultToken;
-      const bestLap = playerRow?.bestLap ?? null;
+      const bestLap = validBestLap;
       this.setOverlay('tracktime-result', trackTimeResultMarkup({
         track,
         driverId: flow.playerDriverId,

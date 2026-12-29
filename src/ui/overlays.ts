@@ -67,7 +67,7 @@ export function preRaceMarkup(a: PreRaceArgs): string {
     </button>`;
   }).join('');
   const pitNote = a.freeDrive
-    ? 'Soft tyres only. They do not wear out in Track Time. Free driving: no lap limit and no rain.'
+    ? 'Soft tyres only. They do not wear out in Track Time. Free driving: no lap limit, no cuts, no penalties and no rain.'
     : a.mandatoryPit
       ? `You must use two dry tyre compounds. Press <kbd>P</kbd> before the pit lane to come in.`
       : a.weather === 'wet'

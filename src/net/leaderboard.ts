@@ -1,5 +1,6 @@
 import { get, limitToFirst, orderByChild, query, ref, runTransaction, type DataSnapshot } from 'firebase/database';
 import { dbError, firebaseDb } from './firebase';
+import { minimumLapTimeForCircuit } from '../game/antiCheat';
 
 /** One row of the public Track Time leaderboard (best lap per player, per circuit). */
 export interface LeaderboardRow {
@@ -76,6 +77,15 @@ export async function submitTrackTimeLap(input: {
 }): Promise<{ improved: boolean }> {
   if (!firebaseDb) throw new Error('Firebase is not configured.');
   const ms = Math.round(input.lapTimeMs);
+  // Anti-cheat: refuse impossible times before they reach the public leaderboard.
+  if (!Number.isFinite(ms) || ms <= 0 || ms > 30 * 60 * 1000) throw new Error('This lap time is not valid, so it was not saved.');
+  let floorMs = Infinity;
+  try {
+    floorMs = minimumLapTimeForCircuit(input.trackId) * 1000;
+  } catch {
+    floorMs = Infinity;
+  }
+  if (!(ms >= floorMs - 1)) throw new Error('This lap time is not possible on this circuit, so it was not saved.');
   try {
     const result = await runTransaction(ref(firebaseDb, `trackTime/${input.trackId}/${input.userId}`), (current) => {
       const prev = current as { lapTimeMs?: unknown } | null;

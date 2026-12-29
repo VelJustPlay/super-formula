@@ -53,7 +53,7 @@
             ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 32"
           },
           "lapTimeMs": {
-            ".validate": "newData.isNumber() && newData.val() >= 20000 && newData.val() <= 1800000"
+            ".validate": "newData.isNumber() && newData.val() >= 45000 && newData.val() <= 1800000"
           },
           "driverId": {
             ".validate": "newData.isString() && newData.val().length <= 64"

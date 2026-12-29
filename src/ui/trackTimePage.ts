@@ -182,8 +182,9 @@ export class TrackTimePage {
               <ul class="tt-rules">
                 <li>${icon('flag')}<span><b>Free driving:</b> no lap limit. Drive as many laps as you want on the circuit.</span></li>
                 <li>${icon('tire')}<span><b>Soft tyres only.</b> They do not wear out in Track Time. The track is dry: no rain.</span></li>
-                <li>${icon('warning')}<span>Two cuts in one lap delete that lap. Only clear cuts count.</span></li>
-                <li>${icon('trophy')}<span>When you are done, open the pause menu and press <b>End run &amp; save lap</b>. Your fastest clean lap goes on the leaderboard when you are logged in.</span></li>
+                <li>${icon('warning')}<span><b>No penalties.</b> No cuts, no lap limits and no track-limit rules. It is just normal driving.</span></li>
+                <li>${icon('check')}<span><b>Valid laps only.</b> A lap counts only if the car stays within its real speed limit (10 km/h tolerance) and the lap time is possible for this circuit.</span></li>
+                <li>${icon('trophy')}<span>When you are done, open the pause menu and press <b>End run &amp; save lap</b>. Your fastest valid lap goes on the leaderboard when you are logged in.</span></li>
               </ul>
               ${accountLine}
               <button class="btn btn-primary btn-lg btn-block" type="button" data-action="tt-start">${icon('play')}START DRIVING</button>
