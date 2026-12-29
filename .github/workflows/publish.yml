@@ -1,0 +1,49 @@
+name: Publish game to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch game build and source
+        run: |
+          BASE="https://super-formula-o421x6-preview.freebuff.site"
+          curl -fsSL "$BASE/source.zip" -o /tmp/source.zip
+          unzip -q -o /tmp/source.zip -d .
+          mkdir -p docs/assets
+          for f in \
+            assets/barlow-condensed-latin-600-normal-BFJEwTuo.woff assets/barlow-condensed-latin-600-normal-DepVgxBB.woff2 assets/barlow-condensed-latin-700-italic-B90Hg2GM.woff \
+            assets/barlow-condensed-latin-700-italic-DjyOzRJ7.woff2 assets/barlow-condensed-latin-700-normal-Dmwat-ge.woff assets/barlow-condensed-latin-700-normal-v1xN8_Wq.woff2 assets/barlow-condensed-latin-800-italic-B5BpsPSY.woff \
+            assets/barlow-condensed-latin-800-italic-Cnej2eWp.woff2 assets/barlow-condensed-latin-800-normal-BKzMuPgK.woff2 assets/barlow-condensed-latin-800-normal-e9GbPXiK.woff assets/barlow-condensed-latin-900-italic-BRE8F-lA.woff2 \
+            assets/barlow-condensed-latin-900-italic-CRRJoTIA.woff assets/barlow-condensed-latin-900-normal-Bz1RFETY.woff assets/barlow-condensed-latin-900-normal-SFh9ViAc.woff2 assets/barlow-condensed-latin-ext-600-normal-18ESti3H.woff2 \
+            assets/barlow-condensed-latin-ext-600-normal-Clv9cIcR.woff assets/barlow-condensed-latin-ext-700-italic-BL4pfkGS.woff assets/barlow-condensed-latin-ext-700-italic-CbhzQEkf.woff2 assets/barlow-condensed-latin-ext-700-normal-BIHFfxf0.woff \
+            assets/barlow-condensed-latin-ext-700-normal-CwuXbfVR.woff2 assets/barlow-condensed-latin-ext-800-italic-BbzArEj4.woff2 assets/barlow-condensed-latin-ext-800-italic-Ca7Cun8E.woff assets/barlow-condensed-latin-ext-800-normal-DGNyg4u8.woff2 \
+            assets/barlow-condensed-latin-ext-800-normal-gY_0Gifi.woff assets/barlow-condensed-latin-ext-900-italic-Cy3mWZLr.woff assets/barlow-condensed-latin-ext-900-italic-OCLYmYcb.woff2 assets/barlow-condensed-latin-ext-900-normal-BgjSW1bu.woff2 \
+            assets/barlow-condensed-latin-ext-900-normal-CoV-fQpy.woff assets/barlow-condensed-vietnamese-600-normal-A5AYRdjN.woff2 assets/barlow-condensed-vietnamese-600-normal-CNlPk46_.woff assets/barlow-condensed-vietnamese-700-italic-5nF77AAc.woff \
+            assets/barlow-condensed-vietnamese-700-italic-CIM4raJp.woff2 assets/barlow-condensed-vietnamese-700-normal-DYeBwlKR.woff2 assets/barlow-condensed-vietnamese-700-normal-DhIzd8Tb.woff assets/barlow-condensed-vietnamese-800-italic-DdsBx9lY.woff2 \
+            assets/barlow-condensed-vietnamese-800-italic-aDhyDJMT.woff assets/barlow-condensed-vietnamese-800-normal-BZxKbt5V.woff assets/barlow-condensed-vietnamese-800-normal-CpjukuLw.woff2 assets/barlow-condensed-vietnamese-900-italic-BnvR5tNv.woff \
+            assets/barlow-condensed-vietnamese-900-italic-Pw11u57-.woff2 assets/barlow-condensed-vietnamese-900-normal-Dt_hWMjt.woff2 assets/barlow-condensed-vietnamese-900-normal-swJS2L_Y.woff assets/index-B1Qu9uce.css \
+            assets/index-_CwbKjVq.js assets/inter-cyrillic-ext-wght-normal-msQlbvh4.woff2 assets/inter-cyrillic-wght-normal-2agz58b6.woff2 assets/inter-greek-ext-wght-normal-B3KD7d9_.woff2 \
+            assets/inter-greek-wght-normal-Cya7PFu9.woff2 assets/inter-latin-ext-wght-normal-D1UEuuI2.woff2 assets/inter-latin-wght-normal-B-_oQOMI.woff2 assets/inter-vietnamese-wght-normal-DhWuCktV.woff2 \
+            assets/jetbrains-mono-cyrillic-500-normal-DJqRU3vO.woff assets/jetbrains-mono-cyrillic-500-normal-DmUKJPL_.woff2 assets/jetbrains-mono-cyrillic-700-normal-BWTpRfYl.woff2 assets/jetbrains-mono-cyrillic-700-normal-CEoEElIJ.woff \
+            assets/jetbrains-mono-greek-500-normal-D7SFKleX.woff assets/jetbrains-mono-greek-500-normal-JpySY46c.woff2 assets/jetbrains-mono-greek-700-normal-C6CZE3T8.woff2 assets/jetbrains-mono-greek-700-normal-DEigVDxa.woff \
+            assets/jetbrains-mono-latin-500-normal-BWZEU5yA.woff2 assets/jetbrains-mono-latin-500-normal-CJOVTJB7.woff assets/jetbrains-mono-latin-700-normal-BYuf6tUa.woff2 assets/jetbrains-mono-latin-700-normal-D3wTyLJW.woff \
+            assets/jetbrains-mono-latin-ext-500-normal-Cut-4mMH.woff2 assets/jetbrains-mono-latin-ext-500-normal-ckzbgY84.woff assets/jetbrains-mono-latin-ext-700-normal-CZipNAKV.woff2 assets/jetbrains-mono-latin-ext-700-normal-CxPITLHs.woff \
+            assets/jetbrains-mono-vietnamese-500-normal-DNRqzVM1.woff assets/jetbrains-mono-vietnamese-700-normal-BDLVIk2r.woff favicon.svg index.html; do
+            curl -fsSL "$BASE/$f" -o "docs/$f"
+          done
+          touch docs/.nojekyll
+      - name: Commit published files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || (git commit -m "Publish Super Formula game build and source" && git push)
