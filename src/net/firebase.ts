@@ -14,12 +14,24 @@ const env = import.meta.env as unknown as {
   VITE_FIREBASE_APP_ID?: string;
 };
 
+/**
+ * Values are sometimes copied straight from the Firebase config box, for example
+ * `apiKey: "AIza...",`. Keep only the real value so pasting a full line still works.
+ */
+function cleanValue(value: string | undefined, label: string): string {
+  let v = (value ?? '').trim();
+  const match = v.match(new RegExp(`(?:^|[\\s,{])(?:${label})\\s*:\\s*["']([^"']+)["']`));
+  if (match) v = match[1].trim();
+  else v = v.replace(/^["']+/, '').replace(/["',;}\s]+$/, '').trim();
+  return v;
+}
+
 const config = {
-  apiKey: (env.VITE_FIREBASE_API_KEY ?? '').trim(),
-  authDomain: (env.VITE_FIREBASE_AUTH_DOMAIN ?? '').trim(),
-  databaseURL: (env.VITE_FIREBASE_DATABASE_URL ?? '').trim(),
-  projectId: (env.VITE_FIREBASE_PROJECT_ID ?? '').trim(),
-  appId: (env.VITE_FIREBASE_APP_ID ?? '').trim(),
+  apiKey: cleanValue(env.VITE_FIREBASE_API_KEY, 'apiKey'),
+  authDomain: cleanValue(env.VITE_FIREBASE_AUTH_DOMAIN, 'authDomain'),
+  databaseURL: cleanValue(env.VITE_FIREBASE_DATABASE_URL, 'databaseURL'),
+  projectId: cleanValue(env.VITE_FIREBASE_PROJECT_ID, 'projectId'),
+  appId: cleanValue(env.VITE_FIREBASE_APP_ID, 'appId'),
 };
 
 const valuesPresent = Object.values(config).every((v) => v.length > 0 && !v.includes('YOUR_'));
