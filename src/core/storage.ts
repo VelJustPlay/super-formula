@@ -67,12 +67,26 @@ export interface ChampionshipState {
   createdAt: number;
 }
 
+/** A saved Track Time best-lap ghost: positions around the lap at a fixed sample rate. */
+export interface LapGhost {
+  /** Lap time in seconds. */
+  time: number;
+  /** Samples per second. */
+  hz: number;
+  /** Track progress in metres for each sample. */
+  s: number[];
+  /** Lateral offset from the track centre in metres for each sample. */
+  d: number[];
+}
+
 export interface SaveData {
   version: 1;
   settings: Settings;
   favouriteTrackId: string;
   favouriteDriverId: string;
   bestLaps: Record<string, { time: number; driverId: string; compound: Compound }>;
+  /** Best clean Track Time lap as a ghost car, saved on this device for each circuit. */
+  trackGhosts: Record<string, LapGhost>;
   championship: ChampionshipState | null;
 }
 
@@ -93,6 +107,7 @@ export const DEFAULT_SAVE: SaveData = {
   favouriteTrackId: 'australia',
   favouriteDriverId: 'antonelli',
   bestLaps: {},
+  trackGhosts: {},
   championship: null,
 };
 
@@ -124,6 +139,7 @@ export function loadSave(): SaveData {
       ...parsed,
       settings: merged,
       bestLaps: parsed.bestLaps ?? {},
+      trackGhosts: parsed.trackGhosts && typeof parsed.trackGhosts === 'object' ? parsed.trackGhosts : {},
       championship: parsed.championship ?? null,
     };
   } catch {

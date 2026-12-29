@@ -66,6 +66,8 @@ export interface EngineConfig {
   timeTrial?: boolean;
   /** Track Time free driving: no lap limit, soft tyres only, no tyre wear, no rain and no radio talk. */
   freeDrive?: boolean;
+  /** Track Time: the saved best clean lap, replayed as a faint ghost car. */
+  bestLapGhost?: import('../core/storage').LapGhost | null;
 }
 
 export interface Controls {

@@ -1,6 +1,7 @@
 import { DRIVERS, DRIVER_MAP, TEAM_MAP, teamPaceFactor, type Driver, type Team } from '../data/teams';
 import { buildTrack, Track, type AeroZone } from './track';
 import { ENGINE_TOP_SPEED, lapSpeedOk, lapTimeOk, stepDistanceOk } from './antiCheat';
+import { GHOST_HZ, MAX_GHOST_LAP, ghostPoseAt, isUsableGhost, packLapGhost } from './ghost';
 import { Renderer } from './renderer';
 import {
   baseTyreGrip,
@@ -14,7 +15,7 @@ import { getRules, type RuleSet } from './rules';
 import { paceFactor, QUALI_CUT_LINES, rankQualiRows } from './qualifying';
 import { seededRng } from '../core/rng';
 import { clamp, approach, formatLapTime, mod, smoothstep, wrapAngle } from '../core/format';
-import { pointsForPosition, type Assists, type Pace, type SessionClassificationRow } from '../core/storage';
+import { pointsForPosition, type Assists, type LapGhost, type Pace, type SessionClassificationRow } from '../core/storage';
 import type {
   CarSnapshot,
   Controls,
@@ -44,6 +45,8 @@ export interface EngineCallbacks {
   onRaceFinish: (result: SessionResult) => void;
   onQualiEnd: (result: QualiSegmentResult) => void;
   onFx?: (kind: FxKind, strength?: number) => void;
+  /** Track Time: a clean lap was completed and recorded as a ghost candidate. */
+  onGhostLap?: (ghost: LapGhost) => void;
 }
 
 export interface CarState {
@@ -175,6 +178,13 @@ export class RaceEngine {
   messages: SessionMessage[] = [];
   /** Track Time only: lap history for the HUD and the result screen. */
   private lapLog: LapLogEntry[] = [];
+  /** Track Time ghost car: replays the saved best clean lap. It is drawn only and is not in the race order. */
+  ghostCar: CarState | null = null;
+  private bestGhost: LapGhost | null = null;
+  private lapGhostS: number[] = [];
+  private lapGhostD: number[] = [];
+  private lapGhostNext = 0;
+  private lapGhostStartDist = 0;
 
   phase: 'prestart' | 'lights' | 'racing' | 'finished' = 'prestart';
   paused = false;
@@ -421,6 +431,11 @@ export class RaceEngine {
       car.nextTyre = car.tyre;
       this.cars.push(car);
     });
+    // Track Time: create the faint ghost car of the saved best clean lap for this circuit.
+    if (this.config.freeDrive && isUsableGhost(this.config.bestLapGhost)) {
+      this.bestGhost = this.config.bestLapGhost;
+      this.ensureBestGhostCar();
+    }
   }
 
   private initQuali(): void {
@@ -692,6 +707,7 @@ export class RaceEngine {
     this.computeOrder();
 
     this.stepPlayer(dt);
+    this.updateBestGhostCar();
     for (const car of this.cars) {
       if (car.isPlayer || car.external) continue;
       if (car.ghost) this.stepGhost(car, dt);
@@ -768,6 +784,10 @@ export class RaceEngine {
       car.lapCheat = false;
     }
     this.lapLog = [];
+    if (this.config.freeDrive) {
+      this.resetLapGhostCapture(this.player.dist);
+      this.updateBestGhostCar();
+    }
     this.addMessage('LIGHTS OUT — GO, GO, GO!', 'flag', 'mechanic');
     this.addMessage('GREEN FLAG — LAP 1', 'info', 'control');
     this.callbacks.onFx?.('lights');
@@ -980,6 +1000,8 @@ export class RaceEngine {
     }
 
     car.dist = newDist;
+    // Track Time: record the clean-lap ghost trace (distance along the lap and lateral offset).
+    if (this.config.freeDrive) this.captureLapGhost(now - car.lapStartTime, car.dist - this.lapGhostStartDist, car.d);
     if (newDist > prevDist) this.updateTiming(car, prevDist, newDist, now);
     this.checkOvertakeDetection(car, prevS, car.s);
   }
@@ -1865,6 +1887,16 @@ export class RaceEngine {
           ? { lap: lapNumber, time: lapTime, valid: true, note: '' }
           : { lap: lapNumber, time: null, valid: false, note: notes[invalidReason] || 'NOT COUNTED' });
         if (this.lapLog.length > 30) this.lapLog = this.lapLog.slice(-30);
+        // A clean lap becomes the ghost car when it is the fastest clean lap so far.
+        if (valid && lapTime <= MAX_GHOST_LAP) {
+          const ghost = this.finishLapGhost(lapTime, newDist - this.lapGhostStartDist);
+          if (!this.bestGhost || ghost.time < this.bestGhost.time) {
+            this.bestGhost = ghost;
+            this.ensureBestGhostCar();
+          }
+          this.callbacks.onGhostLap?.(ghost);
+        }
+        this.resetLapGhostCapture(car.dist);
       }
 
       // Reset for the next lap.
@@ -1944,6 +1976,77 @@ export class RaceEngine {
       car.dist = car.lapsCompleted * L + car.s;
     }
     car.v = 45;
+  }
+
+  // ─────────────────────────────── Track Time ghost ───────────────────────────────
+
+  private resetLapGhostCapture(startDist: number): void {
+    this.lapGhostStartDist = startDist;
+    this.lapGhostS = [];
+    this.lapGhostD = [];
+    this.lapGhostNext = 0;
+  }
+
+  /** Save one ghost sample each 1/GHOST_HZ seconds of the current Track Time lap. */
+  private captureLapGhost(elapsed: number, progress: number, d: number): void {
+    if (elapsed < 0 || elapsed > MAX_GHOST_LAP) return;
+    while (this.lapGhostNext <= elapsed + 1e-9) {
+      this.lapGhostS.push(Math.max(0, progress));
+      this.lapGhostD.push(d);
+      this.lapGhostNext += 1 / GHOST_HZ;
+    }
+  }
+
+  /** Close the ghost trace at the finish line and make it compact for storage. */
+  private finishLapGhost(lapTime: number, endProgress: number): LapGhost {
+    const lastD = this.lapGhostD[this.lapGhostD.length - 1] ?? this.track.racingOffsetAt(0);
+    this.lapGhostS.push(Math.max(endProgress, this.lapGhostS[this.lapGhostS.length - 1] ?? 0));
+    this.lapGhostD.push(clamp(lastD, -this.track.limit, this.track.limit));
+    return packLapGhost(lapTime, GHOST_HZ, this.lapGhostS, this.lapGhostD);
+  }
+
+  private placeGhost(car: CarState, sRaw: number, dRaw: number): void {
+    const L = this.track.L;
+    const s = mod(sRaw, L);
+    const d = clamp(dRaw, -this.track.limit, this.track.limit);
+    const pos = this.track.posAt(s, d);
+    car.s = s;
+    car.d = d;
+    car.x = pos.x;
+    car.y = pos.y;
+    car.angle = pos.angle;
+    car.idxHint = Math.floor(s / this.track.ds) % this.track.N;
+    car.dist = sRaw;
+    car.v = 45;
+  }
+
+  /** Make the ghost car when a saved ghost or a new best clean lap exists. */
+  private ensureBestGhostCar(): void {
+    const g = this.bestGhost;
+    if (!g) return;
+    if (!this.ghostCar) {
+      const base = DRIVER_MAP[this.config.playerDriverId] ?? DRIVERS[0];
+      const ghostDriver: Driver = { ...base, id: 'ghost-best-lap', name: 'GHOST', firstName: 'GHOST', lastName: 'GHOST', code: 'GHO', number: 0 };
+      const ghostCar = this.makeCar(ghostDriver, true);
+      ghostCar.external = true;
+      ghostCar.onlineId = 'best-lap-ghost';
+      ghostCar.tyre = 'S';
+      this.ghostCar = ghostCar;
+      const pose = ghostPoseAt(g, 0);
+      this.placeGhost(ghostCar, pose.s, pose.d);
+    }
+    this.ghostCar.onlineName = `BEST ${formatLapTime(g.time)}`;
+  }
+
+  /** Put the ghost car on the track at the same point of the lap as the player. */
+  private updateBestGhostCar(): void {
+    const car = this.ghostCar;
+    const g = this.bestGhost;
+    if (!car || !g) return;
+    const elapsed = this.raceTime - this.player.lapStartTime;
+    if (elapsed < 0) return;
+    const pose = ghostPoseAt(g, elapsed);
+    this.placeGhost(car, pose.s, pose.d);
   }
 
   private computeOrder(): void {

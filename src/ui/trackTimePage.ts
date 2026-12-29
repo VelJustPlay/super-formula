@@ -119,6 +119,7 @@ export class TrackTimePage {
     const team = TEAM_MAP[driver.teamId];
     const state = this.auth.state;
     const best = this.save.bestLaps[track.id];
+    const ghost = this.save.trackGhosts[track.id];
     const trackOptions = TRACKS.map((t) => `<option value="${t.id}">R${String(t.round).padStart(2, '0')} · ${escapeHtml(t.shortName)} — ${escapeHtml(t.circuitName)}</option>`).join('');
     const driverOptions = TEAMS.map((t) => `<optgroup label="${escapeHtml(t.name)}">${teamDrivers(t.id).map((d) => `<option value="${d.id}">${escapeHtml(d.name)} · #${d.number}</option>`).join('')}</optgroup>`).join('');
     let accountLine: string;
@@ -186,6 +187,7 @@ export class TrackTimePage {
                 <li>${icon('check')}<span><b>Valid laps only.</b> A lap counts only if the car stays within its real speed limit (10 km/h tolerance) and the lap time is possible for this circuit.</span></li>
                 <li>${icon('trophy')}<span><b>Automatic save.</b> Every clean lap saves at once. Your fastest valid lap goes on the leaderboard as soon as you set it (when you are logged in). Cheated laps (too fast or impossible movement) never save.</span></li>
                 <li>${icon('clock')}<span><b>Lap list.</b> Your lap times show on screen and on the result page. Press <b>End run</b> in the pause menu to finish.</span></li>
+                <li>${icon('steer')}<span><b>Ghost car.</b> ${ghost ? `A faint ghost car races you every lap at your best clean lap on this device (${formatLapTime(ghost.time)}).` : 'Set a clean lap and a faint ghost car of your best clean lap races you on the next lap. The ghost is saved on this device.'}</span></li>
               </ul>
               ${accountLine}
               <button class="btn btn-primary btn-lg btn-block" type="button" data-action="tt-start">${icon('play')}START DRIVING</button>

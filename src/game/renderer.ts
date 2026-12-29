@@ -1496,6 +1496,23 @@ export class Renderer {
       if (car.onlineName) this.drawNameTag(car.x, car.y, car.onlineName, car.team.color);
     }
 
+    // Track Time ghost of your best clean lap: faint car, with a small label above it.
+    const ghostCar = eng.ghostCar;
+    if (ghostCar && this.visible(ghostCar.x, ghostCar.y, 18)) {
+      ctx.save();
+      ctx.translate(ghostCar.x, ghostCar.y);
+      ctx.rotate(ghostCar.angle);
+      ctx.globalAlpha = 0.3;
+      drawCar(ctx, carSpec(ghostCar));
+      ctx.restore();
+      if (ghostCar.onlineName) {
+        ctx.save();
+        ctx.globalAlpha = 0.7;
+        this.drawNameTag(ghostCar.x, ghostCar.y, ghostCar.onlineName, '#9fb4cc');
+        ctx.restore();
+      }
+    }
+
     // Player marker (ground ring + chevron).
     if (this.visible(p.x, p.y, 12)) {
       const pulse = 0.5 + 0.5 * Math.sin(this.time * 4.6);

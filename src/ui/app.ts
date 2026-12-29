@@ -1,4 +1,4 @@
-import { loadSave, persistSave, type SaveData, type RoundResult, type Pace, type Assists, type CameraMode, type SessionClassificationRow } from '../core/storage';
+import { loadSave, persistSave, type SaveData, type RoundResult, type Pace, type Assists, type CameraMode, type SessionClassificationRow, type LapGhost } from '../core/storage';
 import { DRIVERS, DRIVER_MAP, TEAM_MAP } from '../data/teams';
 import { TRACKS, TRACK_MAP } from '../data/tracks';
 import { TYRES, type Compound } from '../game/tyres';
@@ -735,6 +735,10 @@ export class App {
         if (this.session !== flow) return;
         this.handleRaceFinish(flow, result);
       },
+      onGhostLap: (ghost) => {
+        if (this.session !== flow || flow.kind !== 'timetrial') return;
+        this.saveTrackGhost(flow.trackId, ghost);
+      },
       onFx: (kind: FxKind, strength?: number) => {
         if (this.session !== flow) return;
         if (kind === 'countdown') {
@@ -793,6 +797,7 @@ export class App {
         ...base, grid: [flow.playerDriverId], totalLaps: flow.laps, mandatoryPit: false,
         scoring: 'none', isSprintRace: true, sessionLabel: 'TRACK TIME',
         strictness: 'standard', weather: 'dry', startTyre: 'S', timeTrial: true, freeDrive: true,
+        bestLapGhost: this.save.trackGhosts[flow.trackId] ?? null,
       };
     }
     if (flow.kind === 'online' && flow.online) {
@@ -825,6 +830,26 @@ export class App {
     if (flow.kind === 'timetrial') {
       this.hud?.setTrackTimeStatus(this.auth.state.user ? 'CLEAN LAPS SAVE AUTOMATICALLY' : 'LOG IN TO SAVE YOUR BEST LAP');
     }
+  }
+
+  /** Track Time: keep the fastest clean lap of this circuit as the saved ghost car. */
+  private saveTrackGhost(trackId: string, ghost: LapGhost): void {
+    if (!(ghost.time > 0) || ghost.s.length < 2 || ghost.s.length !== ghost.d.length) return;
+    // Anti-cheat: never keep a ghost lap that is not possible on this circuit.
+    try {
+      if (ghost.time < minimumLapTimeForCircuit(trackId) - 0.001) return;
+    } catch {
+      return;
+    }
+    const prev = this.save.trackGhosts[trackId];
+    if (prev && ghost.time >= prev.time) return;
+    this.save.trackGhosts[trackId] = {
+      time: Math.round(ghost.time * 1000) / 1000,
+      hz: ghost.hz,
+      s: ghost.s.map((v) => Math.round(v * 10) / 10),
+      d: ghost.d.map((v) => Math.round(v * 100) / 100),
+    };
+    persistSave(this.save);
   }
 
   /** Track Time: clean laps save automatically on the spot; cheated or invalid laps never save. */
@@ -1570,11 +1595,12 @@ export class App {
             this.settingsResetArmed = false;
             window.clearTimeout(this.settingsResetTimer);
             this.save.bestLaps = {};
+            this.save.trackGhosts = {};
             this.save.championship = null;
             persistSave(this.save);
             this.audio.uiBack();
             this.renderSettings();
-            this.toast('Saved laps and championship data cleared.');
+            this.toast('Saved laps, ghost laps and championship data cleared.');
           }
           break;
         }
