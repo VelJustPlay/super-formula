@@ -110,14 +110,8 @@ export class Minimap {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
-    // Background wash with a soft radial glow under the circuit.
+    // Flat background (no gradients).
     ctx.fillStyle = STATIC_BG;
-    ctx.fillRect(0, 0, w, h);
-    const grad = ctx.createRadialGradient(w / 2, h / 2, 8, w / 2, h / 2, Math.max(w, h) * 0.62);
-    grad.addColorStop(0, 'rgba(70, 110, 170, 0.16)');
-    grad.addColorStop(0.6, 'rgba(30, 55, 95, 0.06)');
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
     // Faint technical grid.

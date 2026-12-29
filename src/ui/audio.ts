@@ -19,6 +19,7 @@ export class GameAudio {
   private noiseSource: AudioBufferSourceNode | null = null;
   private noiseFilter: BiquadFilterNode | null = null;
   private enabled = true;
+  private voiceOn = true;
   private unlocked = false;
   private lastLights = 0;
 
@@ -26,6 +27,54 @@ export class GameAudio {
     this.enabled = on;
     if (this.master && this.ctx) {
       this.master.gain.setTargetAtTime(on ? 0.85 : 0, this.ctx.currentTime, 0.05);
+    }
+    if (!on) this.stopVoice();
+  }
+
+  /** Turn the pit wall mechanic's spoken voice on or off. */
+  setVoice(on: boolean): void {
+    this.voiceOn = on;
+    if (!on) this.stopVoice();
+  }
+
+  private stopVoice(): void {
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+    } catch {
+      // Speech is optional.
+    }
+  }
+
+  /**
+   * The mechanic reads a radio message aloud using the browser's built-in voice.
+   * No audio is downloaded and no text leaves the device.
+   */
+  speak(text: string): void {
+    if (!this.enabled || !this.voiceOn) return;
+    try {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
+      const synth = window.speechSynthesis;
+      // Do not let a backlog of calls build up: say only the newest message.
+      synth.cancel();
+      const clean = text
+        .replace(/\bP(\d+)\b/g, 'P $1')
+        .replace(/\bERS\b/g, 'E R S')
+        .replace(/\bFIA\b/g, 'F I A')
+        .replace(/\+/g, 'plus ')
+        .replace(/—/g, '. ')
+        .replace(/·/g, ', ');
+      const u = new SpeechSynthesisUtterance(clean);
+      u.lang = 'en-GB';
+      u.rate = 1.08;
+      u.pitch = 1;
+      u.volume = Math.min(1, Math.max(0.2, 0.85));
+      const voices = synth.getVoices();
+      const preferred = voices.find((v) => /^en[-_](GB|US|AU)/i.test(v.lang) && /google|daniel|kate|serena|samantha|natural/i.test(v.name))
+        ?? voices.find((v) => /^en[-_](GB|US|AU)/i.test(v.lang));
+      if (preferred) u.voice = preferred;
+      synth.speak(u);
+    } catch {
+      // Speech is optional. Ignore unsupported environments.
     }
   }
 

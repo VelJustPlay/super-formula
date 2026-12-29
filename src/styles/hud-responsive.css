@@ -17,7 +17,8 @@
   .start-lights-panel { padding: 5px 8px; gap: 5px; border-radius: 12px; }
   .start-light { width: 23px; height: 23px; border-width: 2px; }
   .start-light i { width: 14px; height: 14px; }
-  .lights-label { font-size: 0.54rem; margin-left: 2px; }
+  .lights-label { font-size: 0.54rem; margin-left: 0; }
+  .lights-sub { font-size: 0.42rem; }
   .zone-hint { font-size: 0.58rem; padding: 4px 8px; letter-spacing: 0.08em; }
   .pit-banner { min-width: 210px; padding: 6px 9px 8px; border-radius: 12px; }
   .pit-banner-row { font-size: 0.68rem; gap: 6px; }
@@ -83,23 +84,28 @@
   .time-cell b { font-size: 0.62rem; }
   .tele-strategy { display: none; }
 
-  .radio-stack { width: min(300px, 46vw); bottom: 82px; gap: 4px; }
-  .radio-msg { padding: 5px 8px; border-radius: 10px; gap: 6px; }
-  .radio-ico { width: 20px; height: 20px; border-radius: 6px; }
-  .radio-ico .ico { width: 12px; height: 12px; }
+  /* Pit wall, compact */
+  .pitwall { width: clamp(250px, 34vw, 340px); padding: 7px 9px 8px; gap: 4px; border-radius: 12px; }
+  .pw-avatar { width: 22px; height: 22px; font-size: 0.82rem; border-radius: 6px; }
+  .pw-id b { font-size: 0.8rem; }
+  .pw-id small { display: none; }
+  .pw-chips span { padding: 3px 5px; font-size: 0.38rem; }
+  .pw-chips b { font-size: 0.52rem; }
+  .radio-msg { padding: 5px 7px; border-radius: 9px; gap: 6px; }
+  .radio-ico { width: 19px; height: 19px; border-radius: 5px; }
+  .radio-ico .ico { width: 11px; height: 11px; }
   .radio-src { font-size: 0.4rem; }
   .radio-body p { font-size: 0.62rem; }
 
-  /* On touch screens, lift the panels above the controls */
-  body.touch-device .hud-minimap { bottom: calc(78px + var(--safe-bottom)); left: calc(8px + var(--safe-left)); width: 146px; }
-  body.touch-device .telemetry { bottom: calc(78px + var(--safe-bottom)); right: calc(8px + var(--safe-right)); width: 214px; }
-  body.touch-device .radio-stack { bottom: auto; top: calc(82px + var(--safe-top)); left: 50%; width: min(260px, 34vw); }
+  /* Touch layout on compact screens: controls sit in the bottom corners. */
+  body.touch-device .hud-minimap { bottom: calc(122px + var(--safe-bottom)); left: calc(8px + var(--safe-left)); width: 146px; }
+  body.touch-device .telemetry { bottom: calc(118px + var(--safe-bottom)); right: calc(8px + var(--safe-right)); width: 214px; }
+  body.touch-device .pitwall { top: calc(74px + var(--safe-top)); bottom: auto; left: 50%; transform: translateX(-50%); width: min(300px, 42vw); }
 
-  .tc-steer { left: calc(10px + var(--safe-left)); bottom: calc(10px + var(--safe-bottom)); gap: 8px; }
-  .tc-steer-btn { width: 64px; height: 58px; border-radius: 16px; }
-  .tc-steer-btn .ico { width: 26px; height: 26px; }
+  .tc-stick { left: calc(10px + var(--safe-left)); bottom: calc(10px + var(--safe-bottom)); width: 104px; height: 104px; }
+  .tc-stick-knob { width: 46px; height: 46px; }
   .tc-pedals { right: calc(10px + var(--safe-right)); bottom: calc(10px + var(--safe-bottom)); gap: 8px; }
-  .tc-pedal { width: 66px; height: 58px; border-radius: 16px; font-size: 0.72rem; }
+  .tc-pedal { width: 64px; height: 58px; border-radius: 16px; font-size: 0.72rem; }
   .tc-actions { bottom: calc(10px + var(--safe-bottom)); gap: 5px; }
   .tc-action { height: 40px; padding: 0 8px; border-radius: 12px; font-size: 0.58rem; }
   .tc-boost { min-width: 92px; }
@@ -111,28 +117,37 @@
 @media (max-width: 640px) {
   .hud-topcenter {
     top: calc(84px + var(--safe-top)); left: calc(8px + var(--safe-left)); transform: none;
-    align-items: flex-start; max-width: 176px;
+    align-items: flex-start; max-width: 200px;
   }
-  .start-lights-panel { padding: 4px 6px; gap: 4px; }
+  .start-lights-panel { padding: 4px 6px; gap: 4px; flex-wrap: wrap; max-width: 200px; border-radius: 10px; }
   .start-light { width: 19px; height: 19px; }
   .start-light i { width: 11px; height: 11px; }
-  .lights-label { display: none; }
+  .lights-text { margin-left: 0; }
+  .lights-label { font-size: 0.5rem; white-space: normal; line-height: 1.1; }
+  .lights-sub { font-size: 0.4rem; white-space: normal; }
   .zone-hint { white-space: normal; text-align: left; font-size: 0.56rem; padding: 4px 7px; border-radius: 9px; }
   .pit-banner { min-width: 0; width: 174px; }
   .pit-banner-row { font-size: 0.58rem; white-space: normal; }
   .pit-banner-row b { font-size: 0.58rem; }
   .hud-topright { width: 156px; max-width: 44vw; }
 
-  body.touch-device .hud-minimap { top: calc(162px + var(--safe-top)); bottom: auto; left: calc(8px + var(--safe-left)); width: 136px; }
-  body.touch-device .telemetry { bottom: calc(132px + var(--safe-bottom)); right: calc(8px + var(--safe-right)); width: 208px; }
-  body.touch-device .radio-stack { top: auto; bottom: calc(276px + var(--safe-bottom)); width: calc(100% - 28px); max-width: 330px; }
+  /* Phone: no minimap. Joystick and pedals at the bottom, actions above them, pit wall above that. */
+  body.touch-device .hud-minimap { display: none; }
+  body.touch-device .pitwall {
+    top: auto; bottom: calc(130px + var(--safe-bottom)); left: 50%; transform: translateX(-50%);
+    width: calc(100% - 16px); max-width: 374px;
+  }
+  .pitwall .radio-msg:not(:first-child) { display: none; }
+  body.touch-device .telemetry { bottom: calc(276px + var(--safe-bottom)); right: calc(8px + var(--safe-right)); width: 198px; }
 
-  .tc-actions { bottom: calc(80px + var(--safe-bottom)); left: 50%; gap: 7px; }
+  .tc-actions { bottom: calc(78px + var(--safe-bottom)); left: auto; right: calc(10px + var(--safe-right)); transform: none; gap: 6px; }
   .tc-action { height: 40px; padding: 0 10px; font-size: 0.62rem; }
-  .tc-boost { min-width: 102px; }
-  .tc-tyre, .tc-pit { min-width: 60px; }
-  .tc-steer-btn { width: 66px; height: 60px; }
-  .tc-pedal { width: 68px; height: 60px; }
+  .tc-boost { min-width: 98px; }
+  .tc-tyre, .tc-pit { min-width: 58px; }
+  .tc-stick { left: calc(10px + var(--safe-left)); bottom: calc(10px + var(--safe-bottom)); width: 108px; height: 108px; }
+  .tc-stick-knob { width: 48px; height: 48px; }
+  .tc-pedals { right: calc(10px + var(--safe-right)); bottom: calc(10px + var(--safe-bottom)); }
+  .tc-pedal { width: 64px; height: 58px; }
 }
 
 /* ───────────────────────── Short landscape phones ───────────────────────── */
@@ -141,20 +156,23 @@
   .tower-sub { display: none; }
   .hud-topright { width: 162px; }
   .hud-minimap { width: 138px; }
-  body.touch-device .hud-minimap { width: 134px; bottom: calc(74px + var(--safe-bottom)); }
+  .pitwall { width: min(256px, 34vw); bottom: calc(10px + var(--safe-bottom)); padding: 5px 7px 6px; gap: 3px; }
+  .pitwall .pw-chips { display: none; }
+  body.touch-device .hud-minimap { width: 134px; bottom: calc(108px + var(--safe-bottom)); }
   body.touch-device .telemetry { width: 204px; bottom: calc(74px + var(--safe-bottom)); }
-  body.touch-device .radio-stack { top: calc(72px + var(--safe-top)); width: min(236px, 32vw); }
-  .tc-steer-btn { width: 58px; height: 52px; border-radius: 14px; }
+  body.touch-device .pitwall { top: calc(62px + var(--safe-top)); bottom: auto; width: min(256px, 32vw); }
+  .tc-stick { width: 92px; height: 92px; left: calc(8px + var(--safe-left)); bottom: calc(8px + var(--safe-bottom)); }
+  .tc-stick-knob { width: 40px; height: 40px; }
   .tc-pedal { width: 60px; height: 52px; border-radius: 14px; }
   .tc-action { height: 36px; }
-  .tc-steer, .tc-pedals { bottom: calc(8px + var(--safe-bottom)); }
   .tc-actions { bottom: calc(8px + var(--safe-bottom)); }
+  .tc-pedals { bottom: calc(8px + var(--safe-bottom)); }
   .minimap-wrap { aspect-ratio: 2.3 / 1; }
 }
 
 /* ───────────────────────── Very small windows ───────────────────────── */
 @media (max-width: 520px) and (orientation: landscape) {
   .hud-minimap { display: none; }
-  body.touch-device .telemetry { width: 190px; right: 6px; bottom: calc(70px + var(--safe-bottom)); }
-  body.touch-device .radio-stack { display: none; }
+  body.touch-device .telemetry { width: 190px; right: 6px; bottom: calc(66px + var(--safe-bottom)); }
+  body.touch-device .pitwall { display: none; }
 }

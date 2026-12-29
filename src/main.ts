@@ -1,13 +1,6 @@
-import '@fontsource/barlow-condensed/600.css';
 import '@fontsource/barlow-condensed/700.css';
 import '@fontsource/barlow-condensed/800.css';
-import '@fontsource/barlow-condensed/900.css';
-import '@fontsource/barlow-condensed/700-italic.css';
-import '@fontsource/barlow-condensed/800-italic.css';
-import '@fontsource/barlow-condensed/900-italic.css';
 import '@fontsource-variable/inter';
-import '@fontsource/jetbrains-mono/500.css';
-import '@fontsource/jetbrains-mono/700.css';
 import './styles.css';
 import { App } from './ui/app';
 

@@ -5,6 +5,8 @@ import { buildTrack } from '../src/game/track';
 import { createQualiPlan, difficultyPaceFactor, simulateStartingGrid } from '../src/game/qualifying';
 import { DEFAULT_SETTINGS, pointsForPosition, type Difficulty } from '../src/core/storage';
 import { formatLapTime, mod } from '../src/core/format';
+import { RULES, STRICTNESS_ORDER } from '../src/game/rules';
+import { LEGAL_VERSION, legalMarkup } from '../src/ui/legal';
 
 const DIFFICULTIES: Difficulty[] = ['kids', 'rookie', 'pro', 'legend'];
 
@@ -99,5 +101,23 @@ describe('points and formatting', () => {
   it('formats lap times', () => {
     expect(formatLapTime(83.456)).toBe('1:23.456');
     expect(formatLapTime(null)).toBe('—');
+  });
+});
+
+describe('jump-start rulebook', () => {
+  it('gives a time penalty for an early start under every rule set', () => {
+    for (const id of STRICTNESS_ORDER) {
+      expect(RULES[id].falseStartPenalty).toBeGreaterThanOrEqual(5);
+    }
+  });
+});
+
+describe('legal notice', () => {
+  it('covers trademarks, privacy, storage and future Firebase data rules', () => {
+    const html = legalMarkup();
+    expect(LEGAL_VERSION).toBeTruthy();
+    for (const needle of ['not affiliated', 'Privacy', 'Firebase', 'superformula.save.v1', 'Cookies']) {
+      expect(html.toLowerCase()).toContain(needle.toLowerCase());
+    }
   });
 });

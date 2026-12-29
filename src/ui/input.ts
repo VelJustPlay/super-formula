@@ -1,6 +1,6 @@
 import type { RaceEngine } from '../game/engine';
 
-type TouchAction = 'left' | 'right' | 'throttle' | 'brake' | 'overtake' | 'tyre' | 'pit';
+type TouchAction = 'throttle' | 'brake' | 'overtake' | 'tyre' | 'pit';
 
 export interface InputHandlers {
   onPause: () => void;
@@ -10,9 +10,12 @@ export interface InputHandlers {
 }
 
 /**
- * Unified keyboard + multi-touch + gamepad input. Keyboard and touch are merged
- * so a tablet with a keyboard works, and each finger on the screen is tracked
- * independently by pointer id.
+ * Unified input for PC, phone and tablet.
+ * - PC and laptop: WASD (or arrow keys), E / Shift for Overtake Mode.
+ * - Phone and tablet: an on-screen joystick for steering, GAS and BRAKE pedals,
+ *   plus OVERTAKE, PIT and TYRES buttons.
+ * - Gamepads also work.
+ * Every finger is tracked by pointer id so pedals and joystick work together.
  */
 export class InputManager {
   private keys = new Set<string>();
@@ -24,6 +27,12 @@ export class InputManager {
   private root: HTMLElement;
   private padPrev: Record<string, boolean> = {};
 
+  // On-screen joystick state.
+  private stickId: number | null = null;
+  private stickSteer = 0;
+  private stickBase: HTMLElement | null = null;
+  private stickKnob: HTMLElement | null = null;
+
   constructor(root: HTMLElement, handlers: InputHandlers) {
     this.root = root;
     this.handlers = handlers;
@@ -31,6 +40,7 @@ export class InputManager {
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.clear);
     this.root.addEventListener('pointerdown', this.onPointerDown, { passive: false });
+    this.root.addEventListener('pointermove', this.onPointerMove, { passive: false });
     this.root.addEventListener('pointerup', this.onPointerUp);
     this.root.addEventListener('pointercancel', this.onPointerUp);
     this.root.addEventListener('lostpointercapture', this.onPointerUp);
@@ -66,6 +76,13 @@ export class InputManager {
     this.keys.clear();
     this.touchHeld.clear();
     this.pointers.clear();
+    this.stickId = null;
+    this.stickSteer = 0;
+    if (this.stickBase) {
+      this.stickBase.classList.remove('is-active');
+      const knob = this.stickBase.querySelector<HTMLElement>('.tc-stick-knob');
+      if (knob) knob.style.transform = '';
+    }
     this.root.querySelectorAll('.tc-btn.is-pressed').forEach((el) => el.classList.remove('is-pressed'));
   }
 
@@ -111,7 +128,55 @@ export class InputManager {
     return target.closest<HTMLButtonElement>('[data-touch]');
   }
 
+  // ───────────────────────────── On-screen joystick ─────────────────────────────
+
+  private stickFromEvent(e: PointerEvent): void {
+    const base = this.stickBase;
+    if (!base) return;
+    const rect = base.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const max = rect.width * 0.3;
+    let dx = e.clientX - cx;
+    let dy = e.clientY - cy;
+    const len = Math.hypot(dx, dy);
+    if (len > max) {
+      dx = (dx / len) * max;
+      dy = (dy / len) * max;
+    }
+    let steer = dx / max;
+    if (Math.abs(steer) < 0.08) steer = 0;
+    this.stickSteer = Math.max(-1, Math.min(1, steer));
+    if (this.stickKnob) this.stickKnob.style.transform = `translate(${dx.toFixed(1)}px, ${(dy * 0.35).toFixed(1)}px)`;
+    this.apply();
+  }
+
+  private releaseStick(e: PointerEvent): void {
+    if (this.stickId !== e.pointerId) return;
+    this.stickId = null;
+    this.stickSteer = 0;
+    if (this.stickBase) {
+      this.stickBase.classList.remove('is-active');
+      const knob = this.stickBase.querySelector<HTMLElement>('.tc-stick-knob');
+      if (knob) knob.style.transform = '';
+    }
+    this.apply();
+  }
+
   private onPointerDown = (e: PointerEvent): void => {
+    const target = e.target instanceof Element ? e.target : null;
+    const stick = target?.closest<HTMLElement>('#tc-stick') ?? null;
+    if (stick) {
+      if (!this.enabled) return;
+      e.preventDefault();
+      this.stickId = e.pointerId;
+      this.stickBase = stick;
+      this.stickKnob = stick.querySelector<HTMLElement>('.tc-stick-knob');
+      stick.classList.add('is-active');
+      stick.setPointerCapture?.(e.pointerId);
+      this.stickFromEvent(e);
+      return;
+    }
     const btn = this.findButton(e.target);
     if (!btn || !btn.closest('.touch-controls')) return;
     const action = btn.dataset.touch as TouchAction | undefined;
@@ -126,7 +191,14 @@ export class InputManager {
     this.apply();
   };
 
+  private onPointerMove = (e: PointerEvent): void => {
+    if (this.stickId !== e.pointerId) return;
+    e.preventDefault();
+    this.stickFromEvent(e);
+  };
+
   private onPointerUp = (e: PointerEvent): void => {
+    this.releaseStick(e);
     const action = this.pointers.get(e.pointerId);
     if (!action) return;
     this.pointers.delete(e.pointerId);
@@ -184,12 +256,12 @@ export class InputManager {
     if (pPit) this.handlers.onPit();
     if (pCam) this.handlers.onCamera();
     if (Math.abs(pad.steer) > 0.01 || pad.gas || pad.brake || pad.boost) {
-      const steer = (this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.touchHeld.has('right') ? 1 : 0)
-        - (this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.touchHeld.has('left') ? 1 : 0);
+      const steer = (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0)
+        - (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
       const gas = this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.touchHeld.has('throttle');
       const brake = this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.touchHeld.has('brake');
       this.engine.setControls({
-        steer: Math.max(-1, Math.min(1, steer + pad.steer)),
+        steer: Math.max(-1, Math.min(1, steer + pad.steer + this.stickSteer)),
         throttle: gas || pad.gas ? 1 : 0,
         brake: brake || pad.brake ? 1 : 0,
         overtake: pad.boost || this.keys.has('KeyE') || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchHeld.has('overtake'),
@@ -201,7 +273,8 @@ export class InputManager {
     if (!this.engine || !this.enabled) return;
     const k = this.keys;
     const t = this.touchHeld;
-    const steer = (k.has('KeyD') || k.has('ArrowRight') || t.has('right') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') || t.has('left') ? 1 : 0);
+    const keySteer = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    const steer = keySteer !== 0 ? keySteer : this.stickSteer;
     const throttle = k.has('KeyW') || k.has('ArrowUp') || k.has('Space') || t.has('throttle') ? 1 : 0;
     const brake = k.has('KeyS') || k.has('ArrowDown') || t.has('brake') ? 1 : 0;
     const overtake = k.has('KeyE') || k.has('ShiftLeft') || k.has('ShiftRight') || t.has('overtake');

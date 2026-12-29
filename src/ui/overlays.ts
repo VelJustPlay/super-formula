@@ -99,10 +99,10 @@ export function preRaceMarkup(a: PreRaceArgs): string {
           <div class="pre-race-block race-brief">
             <div class="option-label">RACE BRIEFING</div>
             <ul class="brief-list">
-              <li>${icon('flag')}<span>Five red lights, then lights out. Moving before lights out is a jump start under ${rules.label} FIA rules.</span></li>
-              <li>${icon('bolt')}<span>2026 Overtake Mode: get within 1.0 s of the car ahead at the detection line, then hold <kbd>E</kbd> in the zone. Straight Mode is automatic.</span></li>
+              <li>${icon('flag')}<span><b>Starting lights:</b> wait for all five red lights to go out. Move before lights out and the FIA rulebook applies: a +${rules.falseStartPenalty}s jump start penalty, on every difficulty.</span></li>
+              <li>${icon('bolt')}<span><b>Overtake Mode:</b> get within 1.0 s of the car ahead at the detection line, then hold <kbd>E</kbd> in the zone. Straight Mode is automatic.</span></li>
               <li>${icon('tire')}<span>${rulesNote}</span></li>
-              <li>${icon('steer')}<span><b>Drive:</b> <kbd>W</kbd>/<kbd>↑</kbd> throttle · <kbd>S</kbd>/<kbd>↓</kbd> brake · <kbd>A</kbd><kbd>D</kbd>/<kbd>←</kbd><kbd>→</kbd> steer · touch controls on mobile.</span></li>
+              <li>${icon('steer')}<span><b>PC / laptop:</b> <kbd>W</kbd> throttle · <kbd>S</kbd> brake · <kbd>A</kbd><kbd>D</kbd> steer · <kbd>E</kbd> overtake · <kbd>P</kbd> pit. <b>Phone / tablet:</b> on-screen joystick, GAS and BRAKE.</span></li>
             </ul>
           </div>
           <div class="overlay-actions">
@@ -154,13 +154,13 @@ export function qualiIntroMarkup(a: QualiIntroArgs): string {
           <ul class="brief-list">
             <li>${icon('clock')}<span>Set your fastest single lap before the clock reaches zero. Your fastest valid lap decides your position.</span></li>
             <li>${icon('warning')}<span>Track limits are live: put all four wheels beyond the white line${rules.qualiCuts > 1 ? ' twice' : ''} in a lap and that lap is deleted.</span></li>
-            <li>${icon('bolt')}<span>In qualifying, Overtake Mode is enabled all around the lap. Hold <kbd>E</kbd> on the straights to use the electrical boost.</span></li>
+            <li>${icon('bolt')}<span>In qualifying, Overtake Mode is enabled all around the lap. Hold <kbd>E</kbd> (or OVERTAKE on touch) on the straights to use the electrical boost.</span></li>
             <li>${icon('grid')}<span>You join the session on the start line. Rivals are ghost cars running simulated laps, and their times appear live on the timing tower.</span></li>
           </ul>
         </div>
         <div class="intro-driver-card" style="--team:${team.color};--team2:${team.color2}">
           <span class="eyebrow">YOUR CAR</span>
-          <div class="intro-driver-row"><span class="intro-helmet" style="background:linear-gradient(135deg, ${driver.helmet[0]} 0 42%, ${driver.helmet[1]} 42% 68%, ${driver.helmet[2]} 68% 100%)"></span><div><b>${flagBadge(driver.flag)} ${escapeHtml(driver.name)}</b><span>${escapeHtml(team.name)} · #${driver.number}</span></div></div>
+          <div class="intro-driver-row"><span class="intro-helmet" style="background:${driver.helmet[0]};border-bottom:5px solid ${driver.helmet[1]};border-right:5px solid ${driver.helmet[2]}"></span><div><b>${flagBadge(driver.flag)} ${escapeHtml(driver.name)}</b><span>${escapeHtml(team.name)} · #${driver.number}</span></div></div>
           <p>You start on the line when the session goes green. Press <kbd>Esc</kbd> to pause or restart the segment.</p>
         </div>
       </div>
@@ -273,67 +273,39 @@ export interface PauseArgs {
 }
 
 export function pauseMarkup(a: PauseArgs): string {
-  const sw = (on: boolean, label: string, desc: string, action: string, extra = ''): string => `
-    <button class="switch-row${on ? ' is-on' : ''}" type="button" data-action="${action}" ${extra} aria-pressed="${on}">
-      <span><b>${label}</b><small>${desc}</small></span>
-      <i class="switch"><em></em></i>
-    </button>`;
   const info = a.mode === 'quali'
     ? `Q${(a.sessionLabel.match(/Q(\d)/)?.[1] ?? '1')} · ${formatClock(Math.ceil(a.remainingTime))} remaining`
     : `Lap ${a.lap}/${a.lapsTotal} · P${a.position}`;
   const diff = DIFFICULTY_META.find((d) => d.id === a.settings.difficulty);
+  const rules = RULES[a.settings.strictness];
   return `
     <div class="overlay-card pause-overlay" role="dialog" aria-modal="true" aria-label="Paused">
       <header class="overlay-head">
         <div>
-          <span class="eyebrow">SESSION PAUSED · ${escapeHtml(a.track.countryCode)} · ${escapeHtml(info)}</span>
+          <span class="eyebrow">PAUSED · ${escapeHtml(a.track.countryCode)} · ${escapeHtml(info)}</span>
           <h2>${flagBadge(a.track.flag)} ${escapeHtml(a.track.gpName)}</h2>
           <p>${escapeHtml(a.sessionLabel)} · ${a.context === 'championship' ? '2026 Championship' : 'Single race'}</p>
         </div>
         <span class="overlay-round-badge">${icon('pause')}<small>PAUSED</small></span>
       </header>
-      <div class="pause-body">
+      <div class="pause-body pause-body-simple">
         <div class="pause-col">
-          <div class="option-label">QUICK SETTINGS</div>
-          ${sw(a.settings.sound, 'Sound', 'Engine, tyres and race control', 'pause-toggle-sound')}
-          ${sw(a.settings.racingLine, 'Racing line aid', 'Show the braking line on track', 'pause-toggle-line')}
-          <div class="pause-camera">
-            <span class="pause-camera-label"><b>Camera</b><small>Chase follows your car · North is fixed</small></span>
-            <div class="seg-control">
-              <button class="${a.settings.camera === 'chase' ? 'is-selected' : ''}" type="button" data-action="pause-set-camera" data-mode="chase">CHASE</button>
-              <button class="${a.settings.camera === 'north' ? 'is-selected' : ''}" type="button" data-action="pause-set-camera" data-mode="north">NORTH</button>
-            </div>
+          <div class="option-label">DIFFICULTY <em>· change it at any time</em></div>
+          <div class="diff-picks">
+            ${DIFFICULTY_META.map((d) => `<button class="diff-pick${a.settings.difficulty === d.id ? ' is-selected' : ''}" type="button" data-action="pause-difficulty" data-value="${d.id}" aria-pressed="${a.settings.difficulty === d.id}"><b>${d.label}</b><small>${escapeHtml(d.sub)}</small></button>`).join('')}
           </div>
-          <div class="pause-rules">
-            <div class="option-label">RACE CONTROL</div>
-            <p>${icon('flag')}<span><b>FIA strictness:</b> ${RULES[a.settings.strictness].label} — ${escapeHtml(RULES[a.settings.strictness].tag)}. Locked once a session has started.</span></p>
-            <div class="pause-diff">
-              <div class="option-label">DIFFICULTY <em>· change it at any time</em></div>
-              <div class="diff-picks">
-                ${DIFFICULTY_META.map((d) => `<button class="diff-pick${a.settings.difficulty === d.id ? ' is-selected' : ''}" type="button" data-action="pause-difficulty" data-value="${d.id}" aria-pressed="${a.settings.difficulty === d.id}"><b>${d.label}</b><small>${escapeHtml(d.sub)}</small></button>`).join('')}
-              </div>
-              <p class="diff-explain">${escapeHtml(diff?.desc ?? '')}</p>
-            </div>
-          </div>
+          <p class="diff-explain">${escapeHtml(diff?.desc ?? '')}</p>
         </div>
         <div class="pause-col">
-          <div class="option-label">CONTROLS</div>
-          <div class="controls-table">
-            <div><kbd>W</kbd><kbd>↑</kbd><span>Throttle</span></div>
-            <div><kbd>S</kbd><kbd>↓</kbd><span>Brake</span></div>
-            <div><kbd>A</kbd><kbd>D</kbd><kbd>←</kbd><kbd>→</kbd><span>Steer</span></div>
-            <div><kbd>E</kbd><kbd>Shift</kbd><span>Overtake Mode / ERS boost</span></div>
-            <div><kbd>P</kbd><span>Request or cancel a pit stop</span></div>
-            <div><kbd>T</kbd><span>Cycle next tyre compound</span></div>
-            <div><kbd>C</kbd><span>Switch camera (Chase / North)</span></div>
-            <div><kbd>Esc</kbd><span>Pause / resume</span></div>
-          </div>
-          <p class="pause-touch-note">${icon('info')} On a phone or tablet, use the on-screen steering, pedals, OVERTAKE, PIT and TYRES buttons. A connected gamepad also works.</p>
+          <div class="option-label">RACE CONTROL</div>
+          <p class="pause-rules-line">${icon('flag')}<span><b>FIA rules:</b> ${rules.label} — ${escapeHtml(rules.tag)}. Locked once the session has started.</span></p>
+          <p class="pause-rules-line">${icon('warning')}<span><b>Jump starts:</b> +${rules.falseStartPenalty}s in this session. Wait for lights out.</span></p>
+          <p class="pause-rules-line">${icon('steer')}<span><b>PC:</b> W A S D to drive, E overtake, P pit, T tyre, C camera. <b>Phone / tablet:</b> joystick to steer, GAS and BRAKE to drive.</span></p>
+          <p class="pause-rules-line">${icon('info')}<span>Sound, voice, camera and racing line are in Settings on the main menu.</span></p>
         </div>
       </div>
       <div class="overlay-actions pause-actions">
         <button class="btn btn-ghost btn-danger-ghost" type="button" data-action="quit-menu">${icon('home')}QUIT TO MENU</button>
-        <button class="btn btn-ghost" type="button" data-action="quit-setup">${icon('sliders')}QUIT TO SETUP</button>
         <button class="btn btn-ghost" type="button" data-action="restart-session">${icon('restart')}RESTART</button>
         <button class="btn btn-primary btn-lg" type="button" data-action="resume">${icon('play')}RESUME</button>
       </div>
@@ -504,16 +476,17 @@ export function settingsMarkup(settings: Settings, savedBestCount: number, champ
       <header class="overlay-head">
         <div>
           <span class="eyebrow">SETTINGS · SAVED ON THIS DEVICE</span>
-          <h2>${icon('settings')} RACE PREFERENCES</h2>
-          <p>Defaults for new sessions, plus audio, camera and driving assists.</p>
+          <h2>${icon('settings')} SETTINGS</h2>
+          <p>Sound, camera, driving help, rules and difficulty. You can raise difficulty at any time, even in a race.</p>
         </div>
         <button class="overlay-close icon-btn" type="button" data-action="close-settings" aria-label="Close settings">${icon('close')}</button>
       </header>
       <div class="settings-body">
         <div class="settings-col">
-          <div class="option-label">AUDIO &amp; ASSISTS</div>
-          ${sw(settings.sound, 'Sound', 'Procedural engine, tyre, ERS and race control audio', 'settings-sound')}
-          ${sw(settings.racingLine, 'Racing line aid', 'Show the dynamic braking and apex line on the track', 'settings-racing-line')}
+          <div class="option-label">SOUND &amp; HELP</div>
+          ${sw(settings.sound, 'Sound', 'Engine, tyres and race-control beeps', 'settings-sound')}
+          ${sw(settings.voice, 'Mechanic voice', 'Maya on the pit wall reads radio messages aloud', 'settings-voice')}
+          ${sw(settings.racingLine, 'Racing line aid', 'Show the braking and apex line on the track', 'settings-racing-line')}
           <div class="pause-camera">
             <span class="pause-camera-label"><b>Camera</b><small>Chase follows your car; North keeps the map upright</small></span>
             <div class="seg-control">
@@ -521,7 +494,6 @@ export function settingsMarkup(settings: Settings, savedBestCount: number, champ
               <button class="${settings.camera === 'north' ? 'is-selected' : ''}" type="button" data-action="settings-camera" data-value="north">NORTH</button>
             </div>
           </div>
-          <div class="settings-note">${icon('info')}<span>During a race, press <kbd>C</kbd> to switch camera and <kbd>Esc</kbd> to open the quick settings in the pause menu.</span></div>
         </div>
         <div class="settings-col">
           <div class="option-label">DEFAULT FIA STRICTNESS</div>
@@ -534,16 +506,14 @@ export function settingsMarkup(settings: Settings, savedBestCount: number, champ
         <div class="settings-col settings-col-wide">
           <div class="option-label">CONTROLS</div>
           <div class="controls-table settings-controls">
-            <div><kbd>W</kbd><kbd>↑</kbd><span>Throttle</span></div>
-            <div><kbd>S</kbd><kbd>↓</kbd><span>Brake</span></div>
-            <div><kbd>A</kbd><kbd>D</kbd><kbd>←</kbd><kbd>→</kbd><span>Steer</span></div>
+            <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Drive (or arrow keys)</span></div>
             <div><kbd>E</kbd><kbd>Shift</kbd><span>Overtake Mode / ERS boost</span></div>
             <div><kbd>P</kbd><span>Request or cancel a pit stop</span></div>
             <div><kbd>T</kbd><span>Cycle next tyre compound</span></div>
             <div><kbd>C</kbd><span>Switch camera</span></div>
             <div><kbd>Esc</kbd><span>Pause / resume</span></div>
           </div>
-          <p class="settings-touch-line">${icon('steer')}<span><b>Phone &amp; tablet:</b> on-screen steering, GAS, BRAKE, OVERTAKE, PIT and TYRES controls appear automatically. <b>Gamepad:</b> right trigger throttle, left trigger brake, stick steer, A overtake, X tyres, Y pit, LB/RB camera, Start pause.</span></p>
+          <p class="settings-touch-line">${icon('steer')}<span><b>Phone &amp; tablet:</b> an on-screen joystick steers. GAS and BRAKE pedals drive. OVERTAKE, PIT and TYRES buttons sit above them. <b>Gamepad:</b> right trigger throttle, left trigger brake, stick steer, A overtake, X tyres, Y pit, LB/RB camera, Start pause.</span></p>
           <p class="settings-saved-line">${icon('check')}<span>${savedBestCount} personal best lap${savedBestCount === 1 ? '' : 's'} saved${championshipActive ? ' · championship in progress' : ''}. <b>Reset saved data</b> clears best laps and saves, but keeps your settings.</span> <button class="btn btn-ghost btn-sm btn-danger-ghost" type="button" data-action="settings-reset-save">RESET SAVED DATA</button></p>
         </div>
       </div>

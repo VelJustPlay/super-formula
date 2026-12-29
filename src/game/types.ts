@@ -6,11 +6,15 @@ export type SessionMode = 'race' | 'quali';
 export type SessionPhase = 'prestart' | 'lights' | 'racing' | 'finished';
 export type MessageTone = 'info' | 'good' | 'warn' | 'penalty' | 'purple' | 'flag';
 
+export type MessageSpeaker = 'mechanic' | 'control';
+
 export interface SessionMessage {
   id: number;
   text: string;
   tone: MessageTone;
   time: number;
+  /** Who is speaking: the pit wall mechanic or race control. */
+  speaker: MessageSpeaker;
 }
 
 export interface QualiPlanAttempt {
@@ -111,6 +115,10 @@ export interface PlayerSnapshot {
   tyre: Compound;
   tyreWear: number;
   tyreAgeLaps: number;
+  /** Estimated full laps left on the current tyres. */
+  tyreLapsLeft: number;
+  /** Lap the pit wall recommends for the mandatory stop (null if not needed or done). */
+  recommendedPitLap: number | null;
   lapTime: number;
   lastLap: number | null;
   bestLap: number | null;
@@ -146,6 +154,8 @@ export interface SessionSnapshot {
   remainingTime: number;
   lightsOn: number;
   lightsOut: boolean;
+  /** Time penalty in seconds for moving before lights out. */
+  jumpStartPenalty: number;
   totalLaps: number;
   currentLap: number; // player's display lap
   leaderLap: number;

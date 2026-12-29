@@ -18,6 +18,7 @@ import type {
   CarSnapshot,
   Controls,
   EngineConfig,
+  MessageSpeaker,
   PlayerSnapshot,
   QualiSegmentResult,
   SessionMessage,
@@ -81,6 +82,7 @@ export interface CarState {
   pitState: 'none' | 'entering' | 'stationary' | 'exiting';
   pitStopTimer: number;
   pitStopTotal: number;
+  pitHalfCalled: boolean;
   ers: number;
   straightMode: boolean;
   overtakeZone: number;
@@ -181,6 +183,13 @@ export class RaceEngine {
   private lastOvertakeMsgZone = -1;
   private lastOvertakeMsgAt = -99;
   private finishHandled = false;
+  private startCallDone = false;
+  private engineerInfoIndex = 0;
+  private lastEngineerAt = -99;
+  private lastEngineerPos = 0;
+  private lastEngineerLap = -1;
+  private lastPitCallLap = -1;
+  private lastTyreWarnLap = -1;
 
   constructor(canvas: HTMLCanvasElement, config: EngineConfig, callbacks: EngineCallbacks) {
     this.canvas = canvas;
@@ -226,7 +235,7 @@ export class RaceEngine {
       tentativeSectors: [null, null, null], sectors: [0, 0, 0], bestSectors: [null, null, null],
       lastLap: null, bestLap: null, lapTimes: [],
       tyre: this.wetness > 0.4 ? 'I' : 'M', tyreWear: 0, stintStartLap: 0, stops: 0, compoundsUsed: new Set(),
-      nextTyre: 'M', boxRequested: false, inPit: false, pitEntryDist: 0, pitU: 0, pitState: 'none', pitStopTimer: 0, pitStopTotal: 0,
+      nextTyre: 'M', boxRequested: false, inPit: false, pitEntryDist: 0, pitU: 0, pitState: 'none', pitStopTimer: 0, pitStopTotal: 0, pitHalfCalled: false,
       ers: 1, straightMode: false, overtakeZone: -1, overtakeInZone: false, overtakeEligible: false, overtakeActive: false,
       penaltySeconds: 0, penaltyLog: [], trackLimitStrikes: 0, offtrackTime: 0, offtrackExcursion: false, contactCooldown: 0, bumpCooldown: 0,
       blueFlagTime: 0, blueFlagActive: false, blueFlagDone: false,
@@ -426,6 +435,11 @@ export class RaceEngine {
       this.lightsHold = 0.55 + this.rng() * 1.05;
       this.lightsHoldLeft = this.lightsHold;
       this.falseStartRecorded = false;
+      this.startCallDone = false;
+      this.lastEngineerAt = -99;
+      this.lastEngineerPos = 0;
+      this.addMessage('GET READY — LIGHTS COMING ON. DO NOT MOVE EARLY.', 'info', 'mechanic');
+      this.callbacks.onFx?.('radio');
     } else {
       this.phase = 'racing';
       this.raceTime = 0;
@@ -545,6 +559,7 @@ export class RaceEngine {
 
     this.computeOrder();
     this.computeGaps();
+    if (this.mode === 'race' && this.phase === 'racing') this.updateEngineer();
 
     if (this.phase === 'racing' && this.player.finished) {
       this.finishRace();
@@ -553,8 +568,8 @@ export class RaceEngine {
 
   private stepLights(dt: number): void {
     this.phaseTime += dt;
-    // Jump start: throttle applied before the lights go out.
-    if (!this.falseStartRecorded && this.phaseTime > 0.45 && this.controls.throttle > 0.55 && this.config.difficulty !== 'kids') {
+    // FIA jump start rule: any throttle before lights out is a false start on every difficulty.
+    if (!this.falseStartRecorded && this.phaseTime > 0.45 && this.controls.throttle > 0.55) {
       this.falseStartRecorded = true;
       this.registerFalseStart();
     }
@@ -562,6 +577,7 @@ export class RaceEngine {
     if (count !== this.lightsOn) {
       this.lightsOn = count;
       this.callbacks.onFx?.('countdown', count);
+      if (count === 3) this.addMessage('HOLD IT... WAIT FOR LIGHTS OUT.', 'info', 'mechanic');
     }
     if (this.lightsOn >= 5) {
       this.lightsHoldLeft -= dt;
@@ -581,8 +597,8 @@ export class RaceEngine {
       car.lapStartTime = 0;
       car.sectorStartTime = 0;
     }
-    this.addMessage('LIGHTS OUT AND AWAY WE GO!', 'flag');
-    this.addMessage('GREEN FLAG — LAP 1', 'info');
+    this.addMessage('LIGHTS OUT — GO, GO, GO!', 'flag', 'mechanic');
+    this.addMessage('GREEN FLAG — LAP 1', 'info', 'control');
     this.callbacks.onFx?.('lights');
     this.emitSnapshot();
   }
@@ -590,11 +606,8 @@ export class RaceEngine {
   private registerFalseStart(): void {
     const p = this.player;
     const pen = this.rules.falseStartPenalty;
-    if (pen > 0) {
-      this.addPenalty(p, pen, 'Jump start');
-    } else {
-      this.addMessage('JUMP START NOTED — RACE DIRECTOR ISSUES A WARNING', 'warn');
-    }
+    this.addPenalty(p, pen, 'Jump start (FIA rulebook)');
+    this.addMessage(`Jump start: plus ${pen} seconds. Stay calm and push.`, 'warn', 'mechanic');
     this.callbacks.onFx?.('penalty');
   }
 
@@ -622,7 +635,7 @@ export class RaceEngine {
         car.nextTyre = this.suggestNextTyre(car, car.tyre, false);
         car.boxRequested = true;
         car.nextPitLap = Infinity; // one crew-called stop is enough for Kids
-        this.addMessage(`BOX THIS LAP — ${TYRES[car.nextTyre].name.toUpperCase()} READY`, 'info');
+        this.addMessage(`CREW CALL: BOX THIS LAP — ${TYRES[car.nextTyre].name.toUpperCase()} READY`, 'info', 'mechanic');
         this.callbacks.onFx?.('radio');
       }
     }
@@ -804,12 +817,12 @@ export class RaceEngine {
     const n = car.trackLimitStrikes;
     const limit = this.rules.trackWarnLimit;
     if (n <= limit) {
-      this.addMessage(`TRACK LIMITS: ${n}/${limit} — WARNING`, 'warn');
+      this.addMessage(`TRACK LIMITS: ${n}/${limit} — WARNING`, 'warn', 'control');
     } else if (this.rules.trackPenalty > 0) {
       this.addPenalty(car, this.rules.trackPenalty, 'Track limits');
       this.callbacks.onFx?.('penalty');
     } else {
-      this.addMessage('TRACK LIMITS — RACE DIRECTOR ISSUES FINAL WARNING', 'warn');
+      this.addMessage('TRACK LIMITS — RACE DIRECTOR ISSUES FINAL WARNING', 'warn', 'control');
     }
   }
 
@@ -1033,16 +1046,24 @@ export class RaceEngine {
         car.pitU = this.track.pitBoxU;
         car.v = 0;
         car.pitState = 'stationary';
-        car.pitStopTotal = car.isPlayer ? 2.18 + this.rng() * 0.32 : 2.05 + this.rng() * 0.48;
+        car.pitStopTotal = car.isPlayer ? 2.3 + this.rng() * 0.7 : 2.2 + this.rng() * 0.85;
         car.pitStopTimer = car.pitStopTotal;
+        car.pitHalfCalled = false;
         if (car.isPlayer) {
-          this.addMessage('BOX BOX — CREW ON THE CAR', 'info');
+          this.addMessage(`BOX BOX — CAR ON THE JACKS. ${TYRES[car.nextTyre].name.toUpperCase()} READY.`, 'info', 'mechanic');
           this.callbacks.onFx?.('pit');
         }
       }
     } else if (car.pitState === 'stationary') {
       car.v = 0;
       car.pitStopTimer -= dt;
+      if (!car.pitHalfCalled && car.pitStopTimer <= car.pitStopTotal * 0.5 && car.pitStopTimer > 0) {
+        car.pitHalfCalled = true;
+        if (car.isPlayer) {
+          this.addMessage('WHEELS OFF — NEW TYRES GOING ON.', 'info', 'mechanic');
+          this.callbacks.onFx?.('pit');
+        }
+      }
       if (car.pitStopTimer <= 0) {
         car.pitStopTimer = 0;
         car.tyre = car.nextTyre;
@@ -1052,7 +1073,7 @@ export class RaceEngine {
         car.compoundsUsed.add(car.nextTyre);
         car.pitState = 'exiting';
         if (car.isPlayer) {
-          this.addMessage(`STOP ${car.pitStopTotal.toFixed(1)}s — ${TYRES[car.tyre].name.toUpperCase()} FITTED`, 'good');
+          this.addMessage(`STOP ${car.pitStopTotal.toFixed(1)}s — ${TYRES[car.tyre].name.toUpperCase()} FITTED. GO, GO, GO!`, 'good', 'mechanic');
           this.callbacks.onFx?.('pit');
         } else {
           this.planAfterStop(car);
@@ -1115,7 +1136,7 @@ export class RaceEngine {
         this.addPenalty(car, pen, 'Unsafe release');
         this.callbacks.onFx?.('penalty');
       } else {
-        this.addMessage('UNSAFE RELEASE — WARNING ONLY', 'warn');
+        this.addMessage('UNSAFE RELEASE — WARNING ONLY', 'warn', 'control');
       }
     } else if (!this.player.finished) {
       // AI yields rather than taking a penalty.
@@ -1243,7 +1264,7 @@ export class RaceEngine {
       if (!p.blueFlagActive) {
         p.blueFlagTime = 0;
         p.blueFlagDone = false;
-        this.addMessage('BLUE FLAG — LET THE LEADING CAR THROUGH', 'flag');
+        this.addMessage('BLUE FLAG — LET THE LEADING CAR THROUGH', 'flag', 'control');
         this.callbacks.onFx?.('radio');
       }
       p.blueFlagActive = true;
@@ -1319,7 +1340,7 @@ export class RaceEngine {
           if (car.isPlayer) {
             this.addMessage(`FASTEST LAP — ${formatLapTime(lapTime)}`, 'purple');
           } else if (this.mode === 'race') {
-            this.addMessage(`FASTEST LAP: ${car.driver.code} ${formatLapTime(lapTime)}`, 'purple');
+            this.addMessage(`FASTEST LAP: ${car.driver.code} ${formatLapTime(lapTime)}`, 'purple', 'control');
           }
         }
         if (this.mode === 'quali' && car.isPlayer) {
@@ -1337,7 +1358,7 @@ export class RaceEngine {
       } else if (this.mode === 'quali' && car.isPlayer) {
         car.sectors = [5, 5, 5];
         car.lastLap = null;
-        this.addMessage('LAP DELETED — TRACK LIMITS', 'warn');
+        this.addMessage('LAP DELETED — TRACK LIMITS', 'warn', 'control');
         this.callbacks.onFx?.('penalty');
       }
 
@@ -1358,13 +1379,13 @@ export class RaceEngine {
         if (car.isPlayer) {
           car.lapStartTime = now;
           // finishRace() runs at the end of this step and shows the results.
-          this.addMessage('CHEQUERED FLAG — RACE COMPLETE!', 'flag');
+          this.addMessage('CHEQUERED FLAG — RACE COMPLETE!', 'flag', 'control');
           this.callbacks.onFx?.('radio');
         }
         break;
       }
       if (this.mode === 'race' && car.isPlayer && lapNumber === this.totalLaps - 1 && !car.finished) {
-        this.addMessage('FINAL LAP — PUSH NOW!', 'flag');
+        this.addMessage('FINAL LAP — PUSH NOW!', 'flag', 'mechanic');
         this.callbacks.onFx?.('radio');
       }
     }
@@ -1505,7 +1526,7 @@ export class RaceEngine {
   private addPenalty(car: CarState, seconds: number, reason: string): void {
     car.penaltySeconds += seconds;
     car.penaltyLog.push(`+${seconds}s ${reason}`);
-    this.addMessage(`+${seconds}s TIME PENALTY — ${reason.toUpperCase()}`, 'penalty');
+    this.addMessage(`+${seconds}s TIME PENALTY — ${reason.toUpperCase()}`, 'penalty', 'control');
   }
 
   // ─────────────────────────────── Collisions ───────────────────────────────
@@ -1631,7 +1652,7 @@ export class RaceEngine {
     const heavy = impact > rules.contactThreshold * 1.8;
     if (rules.collisionFirstWarning && !this.contactWarned) {
       this.contactWarned = true;
-      this.addMessage('INCIDENT NOTED — BLACK AND WHITE FLAG WARNING', 'warn');
+      this.addMessage('INCIDENT NOTED — BLACK AND WHITE FLAG WARNING', 'warn', 'control');
       this.callbacks.onFx?.('penalty');
       return;
     }
@@ -1640,7 +1661,7 @@ export class RaceEngine {
       this.addPenalty(player, pen, heavy ? 'Causing a heavy collision' : 'Causing a collision');
       this.callbacks.onFx?.('penalty');
     } else {
-      this.addMessage('CONTACT — RACE DIRECTOR ISSUES A WARNING', 'warn');
+      this.addMessage('CONTACT — RACE DIRECTOR ISSUES A WARNING', 'warn', 'control');
     }
   }
 
@@ -1793,9 +1814,112 @@ export class RaceEngine {
 
   // ─────────────────────────────── Snapshots ───────────────────────────────
 
-  addMessage(text: string, tone: SessionMessage['tone']): void {
-    this.messages.push({ id: this.messageId++, text, tone, time: this.raceTime });
-    if (this.messages.length > 8) this.messages = this.messages.slice(-8);
+  addMessage(text: string, tone: SessionMessage['tone'], speaker?: MessageSpeaker): void {
+    const who: MessageSpeaker = speaker ?? (tone === 'penalty' ? 'control' : 'mechanic');
+    this.messages.push({ id: this.messageId++, text, tone, time: this.raceTime, speaker: who });
+    if (this.messages.length > 10) this.messages = this.messages.slice(-10);
+  }
+
+  /** The pit wall mechanic speaks. */
+  private say(text: string, tone: SessionMessage['tone'] = 'info'): void {
+    this.addMessage(text, tone, 'mechanic');
+    this.callbacks.onFx?.('radio');
+  }
+
+  private tyreLapsLeft(car: CarState): number {
+    const rate = wearPerLap(car.tyre, this.track.def.abrasion, this.wetness);
+    return Math.max(0, (100 - car.tyreWear) / Math.max(0.1, rate));
+  }
+
+  private recommendedPitLap(): number | null {
+    if (!this.mandatoryPit || this.mode !== 'race' || this.player.stops > 0) return null;
+    return clamp(Math.round(this.totalLaps * 0.45), 2, Math.max(2, this.totalLaps - 1));
+  }
+
+  /** Live updates from the pit wall mechanic: position, gaps, tyres, pit window and warnings. */
+  private updateEngineer(): void {
+    if (this.mode !== 'race' || this.phase !== 'racing') return;
+    const p = this.player;
+    if (p.finished) return;
+    const now = this.raceTime;
+
+    if (!this.startCallDone) {
+      if (now < 1.4) return;
+      this.startCallDone = true;
+      this.lastEngineerPos = p.position;
+      this.lastEngineerAt = now;
+      this.say(`You are P${p.position} after the start. Keep it clean and look after the tyres.`, 'info');
+      return;
+    }
+
+    // Position changes.
+    if (p.position !== this.lastEngineerPos && now - this.lastEngineerAt > 5 && !p.inPit) {
+      const gained = p.position < this.lastEngineerPos;
+      this.lastEngineerPos = p.position;
+      if (gained) this.say(`You're up to P${p.position}! ${this.gapCall()}`, 'good');
+      else this.say(`We've lost a place: P${p.position} now. Push to get it back.`, 'warn');
+      this.lastEngineerAt = now;
+      return;
+    }
+    this.lastEngineerPos = p.position;
+
+    // Pit window calls.
+    const recLap = this.recommendedPitLap();
+    if (recLap != null && !p.boxRequested && !p.inPit) {
+      const lapNow = p.lapsCompleted + 1;
+      if (lapNow === recLap && this.lastPitCallLap !== p.lapsCompleted) {
+        this.lastPitCallLap = p.lapsCompleted;
+        const tyre = TYRES[this.suggestNextTyre(p, p.tyre, false)].name.toLowerCase();
+        this.lastEngineerAt = now;
+        this.say(`Box this lap. Press P to confirm. We have ${tyre} tyres ready.`, 'info');
+        return;
+      }
+      if (lapNow === recLap - 1 && now - this.lastEngineerAt > 9) {
+        this.lastEngineerAt = now;
+        this.say(`Pit window opens next lap. ${TYRES[p.nextTyre].name} tyres are ready.`, 'info');
+        return;
+      }
+    }
+
+    // Tyre life warning.
+    const lapsLeft = this.tyreLapsLeft(p);
+    if (lapsLeft <= 2 && p.lapsCompleted >= 2 && this.lastTyreWarnLap !== p.lapsCompleted && now - this.lastEngineerAt > 4) {
+      this.lastTyreWarnLap = p.lapsCompleted;
+      this.lastEngineerAt = now;
+      this.say(`Tyres are at the end of their life: about ${Math.round(lapsLeft)} laps left. Box this lap if you can.`, 'warn');
+      return;
+    }
+
+    // Damage reminder.
+    if (p.damage > 0.35 && now - this.lastEngineerAt > 24 && this.lastEngineerLap !== p.lapsCompleted) {
+      this.lastEngineerLap = p.lapsCompleted;
+      this.lastEngineerAt = now;
+      this.say('The car has damage. Be smooth with the steering.', 'warn');
+      return;
+    }
+
+    // Periodic live updates.
+    if (now - this.lastEngineerAt < 13) return;
+    this.lastEngineerAt = now;
+    const info = this.engineerInfoIndex++ % 6;
+    if (info === 0) this.say(this.gapCall());
+    else if (info === 1) this.say(`Tyres: ${TYRES[p.tyre].name.toLowerCase()}, about ${Math.round(lapsLeft)} laps of life left.`);
+    else if (info === 2) this.say(`Lap ${Math.min(this.totalLaps, p.lapsCompleted + 1)} of ${this.totalLaps}. ${p.position === 1 ? 'You are leading.' : `You are P${p.position}.`}`);
+    else if (info === 3 && recLap != null) this.say(`Remember the two-compound rule. Plan to box around lap ${recLap}.`);
+    else if (info === 4) this.say(p.ers < 0.25 ? 'Battery is low. Save it on the straights.' : `ERS at ${Math.round(p.ers * 100)} percent. Use it when you can.`);
+    else if (info === 5 && this.fastestLap) this.say(`Fastest lap is ${formatLapTime(this.fastestLap.time)} for ${DRIVER_MAP[this.fastestLap.driverId]?.lastName ?? 'the leader'}.`);
+    else this.say(this.gapCall());
+  }
+
+  private gapCall(): string {
+    const p = this.player;
+    const behind = p.gapBehindText.replace('+', '').replace(' LAPS', ' laps').replace(' LAP', ' lap');
+    if (p.position === 1) return behind && behind !== '—' ? `You lead by ${behind}.` : 'You are leading the race.';
+    const ahead = p.gapAheadText.replace('+', '').replace(' LAPS', ' laps').replace(' LAP', ' lap');
+    const parts = [`P${p.position}.`];
+    if (ahead && ahead !== '—') parts.push(`${ahead} behind the car ahead.`);
+    if (behind && behind !== '—') parts.push(`${behind} to the car behind.`);
+    return parts.join(' ');
   }
 
   private overtakeText(): { text: string; upcoming: number | null } {
@@ -1881,6 +2005,8 @@ export class RaceEngine {
       tyre: p.tyre,
       tyreWear: p.tyreWear,
       tyreAgeLaps: Math.max(0, p.lapsCompleted - p.stintStartLap),
+      tyreLapsLeft: this.tyreLapsLeft(p),
+      recommendedPitLap: this.recommendedPitLap(),
       lapTime,
       lastLap: p.lastLap,
       bestLap: p.bestLap,
@@ -1932,6 +2058,7 @@ export class RaceEngine {
       remainingTime: this.remainingTime,
       lightsOn: this.lightsOn,
       lightsOut: this.lightsOut,
+      jumpStartPenalty: this.rules.falseStartPenalty,
       totalLaps: this.totalLaps,
       currentLap: playerSnap.currentLap,
       leaderLap,

@@ -6,6 +6,8 @@ export type CameraMode = 'chase' | 'north';
 
 export interface Settings {
   sound: boolean;
+  /** The pit wall mechanic reads new radio messages aloud with the browser voice. */
+  voice: boolean;
   racingLine: boolean;
   camera: CameraMode;
   strictness: Strictness;
@@ -61,6 +63,7 @@ export interface SaveData {
 
 export const DEFAULT_SETTINGS: Settings = {
   sound: true,
+  voice: true,
   racingLine: true,
   camera: 'chase',
   strictness: 'standard',

@@ -30,9 +30,9 @@ export const STRICTNESS_ORDER: Strictness[] = ['relaxed', 'standard', 'strict', 
 export const RULES: Record<Strictness, RuleSet> = {
   relaxed: {
     id: 'relaxed', label: 'Relaxed', tag: 'Race Director in a good mood', bars: 1,
-    summary: 'Warnings for track limits and contact. No time penalties. Qualifying lap deleted only after two cuts.',
+    summary: 'Warnings for track limits and contact. Jump starts are always penalised. Qualifying lap deleted only after two cuts.',
     trackWarnLimit: 6, trackPenalty: 0, qualiCuts: 2, collisionFirstWarning: true, collisionPenalty: 0, heavyCollisionPenalty: 0,
-    contactThreshold: 8, falseStartPenalty: 0, blueFlagGrace: 99, blueFlagPenalty: 0, unsafeReleasePenalty: 0,
+    contactThreshold: 8, falseStartPenalty: 5, blueFlagGrace: 99, blueFlagPenalty: 0, unsafeReleasePenalty: 0,
   },
   standard: {
     id: 'standard', label: 'Standard FIA', tag: 'Real-world race control', bars: 2,

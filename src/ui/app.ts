@@ -42,10 +42,11 @@ import {
   settingsMarkup,
 } from './overlays';
 import { icon } from './icons';
+import { legalMarkup } from './legal';
 import { drawCarPreview } from '../game/carArt';
 import { formatLapTime } from '../core/format';
 
-type OverlayType = 'settings' | 'grid' | 'quali-intro' | 'quali-result' | 'pause' | 'results' | null;
+type OverlayType = 'settings' | 'legal' | 'grid' | 'quali-intro' | 'quali-result' | 'pause' | 'results' | null;
 
 interface QualiFlowState {
   q1?: QualiSegmentResult;
@@ -116,10 +117,12 @@ export class App {
   private settingsResetTimer = 0;
   private gamepadRaf = 0;
   private menuPreviewDriver = '';
+  private lastSpokenId = 0;
 
   constructor() {
     this.save = loadSave();
     this.audio.setEnabled(this.save.settings.sound);
+    this.audio.setVoice(this.save.settings.voice);
   }
 
   init(): void {
@@ -130,6 +133,9 @@ export class App {
       if (e.code === 'Escape' && this.overlayType === 'settings') {
         e.preventDefault();
         this.closeSettings();
+      } else if (e.code === 'Escape' && this.overlayType === 'legal') {
+        e.preventDefault();
+        this.hideOverlay();
       }
     });
     window.addEventListener('resize', this.onGlobalResize);
@@ -234,10 +240,9 @@ export class App {
       if (target.closest('#btn-race')) { this.audio.uiClick(); this.openSetup('standalone'); return; }
       if (target.closest('#btn-season')) { this.audio.uiClick(); this.openSeason(); return; }
       if (target.closest('#btn-settings')) { this.audio.uiClick(); this.openSettings(); return; }
-      if (target.closest('#btn-race-calendar')) {
+      if (target.closest('#btn-legal')) {
         this.audio.uiClick();
-        this.openSetup('standalone');
-        window.setTimeout(() => document.querySelector('.setup-picker')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
+        this.openLegal();
         return;
       }
       if (target.closest('#menu-sound')) {
@@ -274,6 +279,10 @@ export class App {
   private openSettings(): void {
     this.settingsResetArmed = false;
     this.renderSettings();
+  }
+
+  private openLegal(): void {
+    this.setOverlay('legal', legalMarkup());
   }
 
   private renderSettings(): void {
@@ -511,6 +520,13 @@ export class App {
         this.hud?.update(snap);
         this.audio.update(snap);
         this.input?.poll();
+        // The pit wall mechanic reads new radio calls aloud (browser voice, no data sent).
+        for (const m of snap.messages) {
+          if (m.id > this.lastSpokenId) {
+            this.lastSpokenId = m.id;
+            if (!snap.paused && m.speaker === 'mechanic') this.audio.speak(m.text);
+          }
+        }
       },
       onQualiEnd: (result) => {
         if (this.session !== flow) return;
@@ -534,6 +550,7 @@ export class App {
       (window as unknown as { __f26?: { app: unknown; engine: RaceEngine } }).__f26 = { app: this, engine };
     }
     this.input!.attach(engine, false);
+    this.lastSpokenId = 0;
     this.hud!.show();
     engine.start();
     return engine;
@@ -925,6 +942,13 @@ export class App {
           persistSave(this.save);
           this.renderSettings();
           break;
+        case 'settings-voice':
+          this.save.settings.voice = !this.save.settings.voice;
+          this.audio.setVoice(this.save.settings.voice);
+          this.audio.uiClick();
+          persistSave(this.save);
+          this.renderSettings();
+          break;
         case 'settings-racing-line':
           this.save.settings.racingLine = !this.save.settings.racingLine;
           this.audio.uiClick();
@@ -974,6 +998,14 @@ export class App {
           }
           break;
         }
+      }
+      return;
+    }
+
+    if (type === 'legal') {
+      if (action === 'close-legal') {
+        this.audio.uiClick();
+        this.hideOverlay();
       }
       return;
     }
@@ -1065,40 +1097,12 @@ export class App {
           this.audio.uiClick();
           this.restartFromPause();
           break;
-        case 'quit-setup':
-          this.audio.uiBack();
-          this.hud?.setPausedLook(false);
-          this.quitToSetup();
-          break;
         case 'quit-menu':
           this.audio.uiBack();
           this.hud?.setPausedLook(false);
           this.endSession();
           this.openMenu();
           break;
-        case 'pause-toggle-sound':
-          this.save.settings.sound = !this.save.settings.sound;
-          this.audio.setEnabled(this.save.settings.sound);
-          this.audio.uiClick();
-          persistSave(this.save);
-          this.showPauseOverlay();
-          break;
-        case 'pause-toggle-line':
-          this.save.settings.racingLine = !this.save.settings.racingLine;
-          this.engine.setRacingLine(this.save.settings.racingLine);
-          this.audio.uiClick();
-          persistSave(this.save);
-          this.showPauseOverlay();
-          break;
-        case 'pause-set-camera': {
-          const mode = (actionEl.dataset.mode as CameraMode) ?? 'chase';
-          this.save.settings.camera = mode;
-          this.engine.setCameraMode(mode);
-          this.audio.uiClick();
-          persistSave(this.save);
-          this.showPauseOverlay();
-          break;
-        }
         case 'pause-difficulty': {
           const next = actionEl.dataset.value as Difficulty | undefined;
           if (!next) break;

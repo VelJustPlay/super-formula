@@ -71,7 +71,7 @@ export class Leaderboard {
         <span class="lb-gap">—</span>
         <span class="lb-note"></span>
         <span class="lb-delta"></span>`;
-      el.querySelector<HTMLElement>('.lb-bar')!.style.background = `linear-gradient(180deg, ${car.teamColor} 0 58%, ${car.teamColor2} 58% 100%)`;
+      el.querySelector<HTMLElement>('.lb-bar')!.style.background = car.teamColor;
       this.root.appendChild(el);
       const sectors = [...el.querySelectorAll<HTMLElement>('.lb-sectors i')] as [HTMLElement, HTMLElement, HTMLElement];
       this.rows.set(car.driverId, {

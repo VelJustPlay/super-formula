@@ -586,10 +586,7 @@ export class Renderer {
     const roofH = h * 0.34;
     ctx.fillStyle = 'rgba(0,0,0,0.25)';
     ctx.fillRect(-w / 2 + 2.2, roofY + 0.45, w - 4.4, roofH);
-    const roofGrad = ctx.createLinearGradient(0, roofY, 0, roofY + roofH);
-    roofGrad.addColorStop(0, lighten(pal.grandstand[0], 0.28));
-    roofGrad.addColorStop(1, pal.grandstand[0]);
-    ctx.fillStyle = roofGrad;
+    ctx.fillStyle = lighten(pal.grandstand[0], 0.16);
     ctx.beginPath();
     ctx.roundRect(-w / 2 + 1.6, roofY, w - 3.2, roofH, 0.45);
     ctx.fill();
@@ -1250,6 +1247,106 @@ export class Renderer {
 
   // ─────────────────────────────── Cars & FX ───────────────────────────────
 
+  /** Pit crew working on a stationary car: four wheel gunners plus two jack men. */
+  private drawPitCrew(car: CarState): void {
+    if (!car.inPit || car.pitState !== 'stationary') return;
+    const ctx = this.ctx;
+    const prog = car.pitStopTotal > 0 ? clamp(1 - car.pitStopTimer / car.pitStopTotal, 0, 1) : 0;
+    const oldTyre = '#23282f';
+    const newTyre = TYRES[car.nextTyre].color;
+    const suit = '#c7d0dd';
+    const vest = '#ff9a1f';
+    const helmet = '#f7f9fc';
+    const teamBand = car.team.color;
+    const gunner = (x: number, y: number, side: number): void => {
+      ctx.save();
+      ctx.translate(x, y);
+      // Shadow.
+      ctx.fillStyle = 'rgba(0,0,0,0.32)';
+      ctx.beginPath();
+      ctx.ellipse(0.12, 0.3, 0.48, 0.64, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Suit (legs and body).
+      ctx.fillStyle = suit;
+      ctx.beginPath();
+      ctx.roundRect(-0.28, -0.36, 0.56, 0.86, 0.2);
+      ctx.fill();
+      // High-visibility vest with a team-colour band.
+      ctx.fillStyle = vest;
+      ctx.beginPath();
+      ctx.roundRect(-0.25, -0.28, 0.5, 0.44, 0.12);
+      ctx.fill();
+      ctx.fillStyle = teamBand;
+      ctx.beginPath();
+      ctx.roundRect(-0.25, -0.06, 0.5, 0.11, 0.04);
+      ctx.fill();
+      // Helmet.
+      ctx.fillStyle = helmet;
+      ctx.beginPath();
+      ctx.arc(0, -0.52, 0.24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = teamBand;
+      ctx.beginPath();
+      ctx.arc(0, -0.52, 0.11, 0, Math.PI * 2);
+      ctx.fill();
+      // Wheel gun and tyre: the old tyre goes off, the new one goes on.
+      const lift = Math.sin(prog * Math.PI) * 0.32;
+      const working = prog > 0.06 && prog < 0.94;
+      const tyreCol = prog < 0.5 ? oldTyre : newTyre;
+      const wheelY = -side * (0.42 + (working ? lift : 0));
+      if (working) {
+        ctx.fillStyle = '#0c1016';
+        ctx.beginPath();
+        ctx.arc(side * 0.2, wheelY, 0.34, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = tyreCol;
+        ctx.beginPath();
+        ctx.arc(side * 0.2, wheelY, 0.21, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+    const jackMan = (x: number, dir: number): void => {
+      ctx.save();
+      ctx.translate(x, 0);
+      ctx.fillStyle = 'rgba(0,0,0,0.32)';
+      ctx.beginPath();
+      ctx.ellipse(dir * -0.12, 0.28, 0.46, 0.58, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Jack bar pushed under the car.
+      ctx.fillStyle = '#ffd23f';
+      ctx.beginPath();
+      ctx.roundRect(dir * -1.15, -0.08, 0.85, 0.16, 0.06);
+      ctx.fill();
+      // Suit.
+      ctx.fillStyle = suit;
+      ctx.beginPath();
+      ctx.roundRect(-0.26, -0.34, 0.52, 0.8, 0.2);
+      ctx.fill();
+      // Vest.
+      ctx.fillStyle = vest;
+      ctx.beginPath();
+      ctx.roundRect(-0.23, -0.26, 0.46, 0.4, 0.12);
+      ctx.fill();
+      // Helmet.
+      ctx.fillStyle = helmet;
+      ctx.beginPath();
+      ctx.arc(0, -0.48, 0.22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = teamBand;
+      ctx.beginPath();
+      ctx.arc(0, -0.48, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+    gunner(1.62, -2.05, -1);
+    gunner(1.62, 2.05, 1);
+    gunner(-1.9, -2.05, -1);
+    gunner(-1.9, 2.05, 1);
+    jackMan(3.3, 1);
+    jackMan(-3.5, -1);
+  }
+
   private drawCars(viewR: number, night: boolean, wet: boolean): void {
     const ctx = this.ctx;
     const eng = this.eng;
@@ -1292,6 +1389,7 @@ export class Renderer {
       ctx.rotate(car.angle);
       if (car.ghost) ctx.globalAlpha = 0.42;
       drawCar(ctx, carSpec(car));
+      if (!car.ghost) this.drawPitCrew(car);
       ctx.restore();
     }
 
@@ -1326,6 +1424,7 @@ export class Renderer {
       ctx.translate(p.x, p.y);
       ctx.rotate(p.angle);
       drawCar(ctx, carSpec(p));
+      this.drawPitCrew(p);
       ctx.restore();
     }
 
@@ -1338,12 +1437,8 @@ export class Renderer {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-    ctx.globalCompositeOperation = 'lighter';
-    const g = ctx.createLinearGradient(2.4, 0, 24, 0);
-    g.addColorStop(0, 'rgba(255,244,214,0.18)');
-    g.addColorStop(0.55, 'rgba(255,240,200,0.07)');
-    g.addColorStop(1, 'rgba(255,240,200,0)');
-    ctx.fillStyle = g;
+    // Flat light cone (no gradients).
+    ctx.fillStyle = 'rgba(255,240,200,0.08)';
     ctx.beginPath();
     ctx.moveTo(2.4, -0.55);
     ctx.lineTo(25, -6.2);
@@ -1361,14 +1456,10 @@ export class Renderer {
       if (Math.hypot(l.x - this.cam.x, l.y - this.cam.y) > viewR + 70) continue;
       if (night) {
         ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        const g = ctx.createRadialGradient(l.x, l.y, 2, l.x, l.y, 58);
-        g.addColorStop(0, 'rgba(255,236,186,0.17)');
-        g.addColorStop(0.45, 'rgba(255,230,170,0.065)');
-        g.addColorStop(1, 'rgba(255,230,170,0)');
-        ctx.fillStyle = g;
+        // Flat floodlight pool (no gradients).
+        ctx.fillStyle = 'rgba(255,232,176,0.07)';
         ctx.beginPath();
-        ctx.arc(l.x, l.y, 58, 0, Math.PI * 2);
+        ctx.arc(l.x, l.y, 48, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
@@ -1578,13 +1669,9 @@ export class Renderer {
   }
 
   private drawVignette(night: boolean, wet: boolean): void {
+    // Flat overlay instead of a vignette gradient.
     const ctx = this.ctx;
-    const w = this.w;
-    const h = this.h;
-    const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.34, w / 2, h / 2, Math.max(w, h) * 0.72);
-    g.addColorStop(0, 'rgba(0,0,0,0)');
-    g.addColorStop(1, night ? 'rgba(2,5,12,0.6)' : wet ? 'rgba(8,20,34,0.4)' : 'rgba(4,8,14,0.34)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = night ? 'rgba(2,5,12,0.16)' : wet ? 'rgba(8,20,34,0.08)' : 'rgba(4,8,14,0.05)';
+    ctx.fillRect(0, 0, this.w, this.h);
   }
 }

@@ -18,7 +18,8 @@
   --blue: #4f8dff;
   --display: 'Barlow Condensed', 'Arial Narrow', 'Helvetica Neue', sans-serif;
   --body: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  --mono: var(--body);
+  color-scheme: dark;
   --radius: 18px;
   --radius-sm: 12px;
   --shadow: 0 22px 60px rgba(0, 0, 0, 0.45);
@@ -39,6 +40,7 @@ body {
   line-height: 1.45;
   overflow: hidden;
   overscroll-behavior: none;
+  font-synthesis-style: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
@@ -151,6 +153,26 @@ kbd {
 }
 .icon-btn:hover { color: #fff; background: rgba(255, 255, 255, 0.1); border-color: var(--line-strong); }
 .icon-btn .ico { width: 18px; height: 18px; }
+
+/* ───────────────────────── Simple form controls ───────────────────────── */
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field > span { font-size: 0.6rem; letter-spacing: 0.14em; font-weight: 700; color: var(--muted); text-transform: uppercase; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; line-height: 1.3; }
+.field > span em { font-style: normal; letter-spacing: 0.03em; text-transform: none; color: var(--dim); font-weight: 600; }
+.field-select { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-strong); background-color: #141b26; color: var(--text); font: inherit; font-size: 0.86rem; font-weight: 600; cursor: pointer; }
+.field-select:hover { border-color: rgba(255, 255, 255, 0.3); }
+.field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; align-items: start; }
+.field-wide { grid-column: 1 / -1; }
+.seg-picks { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.seg-pick { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); color: var(--text); cursor: pointer; font-family: inherit; text-align: left; transition: border-color 0.15s, background 0.15s; min-width: 0; }
+.seg-pick b { font-family: var(--display); font-weight: 800; font-size: 0.98rem; letter-spacing: 0.03em; line-height: 1.05; }
+.seg-pick small { font-size: 0.6rem; color: var(--muted); line-height: 1.25; }
+.seg-pick .ico { width: 16px; height: 16px; color: var(--amber); }
+.seg-pick:hover { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.06); }
+.seg-pick.is-selected { border-color: var(--red); background: rgba(255, 45, 63, 0.14); }
+.seg-pick.is-selected small { color: #ffc7cc; }
+.seg-two .seg-pick { flex-direction: row; align-items: center; gap: 7px; }
+.seg-pick[data-weather="wet"] .ico { color: var(--cyan); }
+@media (max-width: 760px) { .field-grid { grid-template-columns: 1fr; } }
 
 /* ───────────────────────── Circuit SVG maps ───────────────────────── */
 .track-map-svg { width: 100%; height: 100%; display: block; overflow: visible; }

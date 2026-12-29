@@ -28,11 +28,6 @@ export interface SeasonCallbacks {
   onOpenRaceForTrack(trackId: string): void;
 }
 
-const DISTANCE_CHOICES: { value: number; label: string }[] = [
-  { value: 0.25, label: '25%' },
-  { value: 0.5, label: '50%' },
-  { value: 1, label: '100%' },
-];
 
 export class SeasonPage {
   private page: HTMLElement;
@@ -51,6 +46,7 @@ export class SeasonPage {
     root.innerHTML = `<section class="page page-season${champ ? ' is-hub' : ' is-start'}" aria-label="2026 Season">${champ ? this.hubTemplate(champ) : this.startTemplate()}</section>`;
     this.page = root.querySelector<HTMLElement>('.page-season')!;
     this.page.addEventListener('click', this.onClick);
+    this.page.addEventListener('change', this.onChange);
     if (!champ) this.refreshStart(false);
     requestAnimationFrame(() => this.drawPreviews());
     window.addEventListener('resize', this.onResize);
@@ -78,24 +74,7 @@ export class SeasonPage {
   // ───────────────────────────── New season start screen ─────────────────────────────
 
   private startTemplate(): string {
-    const teamRows = TEAMS.map((t) => {
-      const drivers = teamDrivers(t.id).map((d) => `
-        <button class="s-driver" type="button" data-season-driver="${d.id}" aria-pressed="false" style="--team:${t.color}">
-          <span class="sd-num">${d.number}</span>
-          <span class="sd-helmet" style="background:linear-gradient(135deg, ${d.helmet[0]} 0 42%, ${d.helmet[1]} 42% 68%, ${d.helmet[2]} 68% 100%)"></span>
-          <span class="sd-info"><b>${escapeHtml(d.name)}</b><small>${flagBadge(d.flag)} ${escapeHtml(d.country)} · OVR ${d.rating}</small></span>
-          <span class="sd-check">${icon('check')}</span>
-        </button>`).join('');
-      return `
-        <div class="s-team" style="--team:${t.color};--team2:${t.color2}">
-          <div class="s-team-head"><i></i><b>${escapeHtml(t.shortName)}</b><span>${escapeHtml(t.chassis)} · ${escapeHtml(t.powerUnit)} PU</span></div>
-          <div class="s-team-drivers">${drivers}</div>
-        </div>`;
-    }).join('');
-
-    const distancePills = DISTANCE_CHOICES.map((c) => `
-      <button class="pill pill-distance" type="button" data-sdistance="${c.value}" aria-pressed="false"><b>${c.label}</b><small>${c.value === 1 ? 'Full season' : c.value === 0.5 ? 'Half distance' : 'Sprint-length GP'}</small></button>`).join('');
-
+    const driverOptions = TEAMS.map((t) => `<optgroup label="${escapeHtml(t.name)}">${teamDrivers(t.id).map((d) => `<option value="${d.id}">${escapeHtml(d.name)} · #${d.number} · OVR ${d.rating}</option>`).join('')}</optgroup>`).join('');
     return `
       <header class="topbar">
         <button class="btn btn-ghost btn-back" type="button" data-action="back">${icon('chevronLeft')}<span>BACK</span></button>
@@ -105,70 +84,65 @@ export class SeasonPage {
 
       <div class="season-start-layout">
         <div class="season-intro card">
-          <div class="season-intro-art" aria-hidden="true"><i></i><i></i><i></i></div>
-          <span class="eyebrow">2026 FIA FORMULA ONE WORLD CHAMPIONSHIP</span>
+          <span class="eyebrow">2026 CHAMPIONSHIP</span>
           <h1 class="season-intro-title">TWENTY-FOUR ROUNDS.<br><span>ONE CHAMPION.</span></h1>
-          <p class="season-intro-copy">Pick your seat on the 2026 grid and take on every circuit on the calendar. Real points, real rivals, real pressure — from Melbourne in March to Abu Dhabi in December.</p>
+          <p class="season-intro-copy">Pick your driver and race all 24 real circuits, from Melbourne in March to Abu Dhabi in December. Your points count for the Drivers' and Constructors' Championships.</p>
           <div class="season-pillars">
-            <div><span>01</span><b>CHOOSE YOUR SEAT</b><p>All 11 teams and 22 drivers are available. Your driver and team stay locked for the whole campaign.</p></div>
-            <div><span>02</span><b>RACE EVERY ROUND</b><p>Every Grand Prix weekend has Q1, Q2 and Q3 qualifying followed by the race. You can also pick a quick race format.</p></div>
-            <div><span>03</span><b>WIN THE TITLE</b><p>Points go to the top ten and count for both the Drivers' and Constructors' Championships.</p></div>
+            <div><span>01</span><b>PICK YOUR SEAT</b><p>Choose any of the 22 drivers. Your team stays locked for the season.</p></div>
+            <div><span>02</span><b>RACE THE ROUNDS</b><p>Each round is a Grand Prix weekend or a quick race. You choose in each round.</p></div>
+            <div><span>03</span><b>WIN THE TITLE</b><p>Points go to the top ten: 25-18-15-12-10-8-6-4-2-1.</p></div>
           </div>
-          <div class="season-points"><span>POINTS</span><b>25</b>·<b>18</b>·<b>15</b>·<b>12</b>·<b>10</b>·<b>8</b>·<b>6</b>·<b>4</b>·<b>2</b>·<b>1</b><small>Fastest lap point abolished since 2025.</small></div>
         </div>
 
         <div class="season-config card">
           <div class="section-head">
-            <div><span class="eyebrow">NEW CAMPAIGN</span><h3>CHOOSE YOUR SEAT</h3></div>
-            <span class="hint">All 11 teams · 22 drivers</span>
+            <div><span class="eyebrow">NEW SEASON</span><h3>YOUR SEASON</h3></div>
+            <span class="hint">Change each round later</span>
           </div>
-          <div class="season-teams" id="season-teams">${teamRows}</div>
-          <div class="option-label">ROUND FORMAT</div>
-          <div class="pill-row" id="season-format-row">
-            <button class="pill pill-distance" type="button" data-sformat="weekend" aria-pressed="false"><b>GRAND PRIX WEEKEND</b><small>Qualifying + race</small></button>
-            <button class="pill pill-distance" type="button" data-sformat="quick" aria-pressed="false"><b>QUICK RACE</b><small>Simulated grid + race</small></button>
-          </div>
-          <div class="option-grid">
-            <div>
-              <div class="option-label">RACE DISTANCE</div>
-              <div class="pill-row" id="season-distance-row">${distancePills}</div>
-            </div>
-            <div>
-              <div class="option-label">WEATHER</div>
-              <div class="pill-row" id="season-weather-row">
-                <button class="pill pill-icon" type="button" data-sweather="dry">${icon('sun')}<span><b>DRY</b><small>All 24 rounds</small></span></button>
-                <button class="pill pill-icon" type="button" data-sweather="wet">${icon('rain')}<span><b>WET</b><small>All 24 rounds</small></span></button>
-              </div>
-            </div>
+          <div class="field-grid">
+            <label class="field field-wide">
+              <span>Team and driver</span>
+              <select class="field-select" id="season-driver-select" aria-label="Driver">${driverOptions}</select>
+            </label>
+            <label class="field">
+              <span>Round format</span>
+              <select class="field-select" id="season-format-select" aria-label="Round format">
+                <option value="weekend">GP weekend — qualifying + race</option>
+                <option value="quick">Quick race — simulated grid + race</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Race distance</span>
+              <select class="field-select" id="season-distance-select" aria-label="Race distance">
+                <option value="0.25">25% — sprint-length GP</option>
+                <option value="0.5">50% — half distance</option>
+                <option value="1">100% — full distance</option>
+              </select>
+            </label>
+            <label class="field field-wide">
+              <span>Weather</span>
+              <select class="field-select" id="season-weather-select" aria-label="Weather">
+                <option value="dry">Dry — normal grip</option>
+                <option value="wet">Wet — rain, low grip</option>
+              </select>
+            </label>
           </div>
           <button class="btn btn-primary btn-lg btn-block" type="button" id="season-create-btn">${icon('flag')}START 2026 SEASON</button>
-          <p class="season-config-note">${icon('info')}You can change format, distance and weather in each round's setup. Distance changes never change points.</p>
+          <p class="season-config-note">${icon('info')}You can change format, distance, weather and difficulty in each round's setup. Difficulty can be raised at any time.</p>
         </div>
       </div>`;
   }
 
   private refreshStart(scroll = true): void {
-    this.page.querySelectorAll<HTMLElement>('[data-season-driver]').forEach((el) => {
-      const sel = el.dataset.seasonDriver === this.pending.driverId;
-      el.classList.toggle('is-selected', sel);
-      el.setAttribute('aria-pressed', String(sel));
-      if (sel && scroll) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    });
-    this.page.querySelectorAll<HTMLElement>('[data-sformat]').forEach((el) => {
-      const sel = el.dataset.sformat === this.pending.format;
-      el.classList.toggle('is-selected', sel);
-      el.setAttribute('aria-pressed', String(sel));
-    });
-    this.page.querySelectorAll<HTMLElement>('[data-sdistance]').forEach((el) => {
-      const sel = Number(el.dataset.sdistance) === this.pending.distance;
-      el.classList.toggle('is-selected', sel);
-      el.setAttribute('aria-pressed', String(sel));
-    });
-    this.page.querySelectorAll<HTMLElement>('[data-sweather]').forEach((el) => {
-      const sel = el.dataset.sweather === this.pending.weather;
-      el.classList.toggle('is-selected', sel);
-      el.setAttribute('aria-pressed', String(sel));
-    });
+    const setVal = (id: string, value: string): void => {
+      const el = this.page.querySelector<HTMLSelectElement>(id);
+      if (el) el.value = value;
+    };
+    setVal('#season-driver-select', this.pending.driverId);
+    setVal('#season-format-select', this.pending.format);
+    setVal('#season-distance-select', String(this.pending.distance));
+    setVal('#season-weather-select', this.pending.weather);
+    void scroll;
   }
 
   // ───────────────────────────── Championship hub ─────────────────────────────
@@ -287,7 +261,7 @@ export class SeasonPage {
     return `
       <header class="topbar">
         <button class="btn btn-ghost btn-back" type="button" data-action="back">${icon('chevronLeft')}<span>MENU</span></button>
-        <div class="topbar-title"><span class="eyebrow">2026 FIA FORMULA ONE WORLD CHAMPIONSHIP</span><h1>SEASON HUB</h1></div>
+        <div class="topbar-title"><span class="eyebrow">2026 WORLD CHAMPIONSHIP</span><h1>SEASON HUB</h1></div>
         <div class="topbar-side"><span class="ctx-chip">${flagBadge(driverDef.flag)} ${escapeHtml(driverDef.name)} · ${escapeHtml(teamDef.shortName)}</span></div>
       </header>
 
@@ -364,14 +338,15 @@ export class SeasonPage {
       this.cb.onCreateSeason({ ...this.pending });
       return;
     }
-    const drv = target.closest<HTMLElement>('[data-season-driver]');
-    if (drv) { this.pending.driverId = drv.dataset.seasonDriver!; this.refreshStart(); return; }
-    const fmt = target.closest<HTMLElement>('[data-sformat]');
-    if (fmt) { this.pending.format = fmt.dataset.sformat as 'quick' | 'weekend'; this.refreshStart(); return; }
-    const dist = target.closest<HTMLElement>('[data-sdistance]');
-    if (dist) { this.pending.distance = Number(dist.dataset.sdistance); this.refreshStart(); return; }
-    const weather = target.closest<HTMLElement>('[data-sweather]');
-    if (weather) { this.pending.weather = weather.dataset.sweather as 'dry' | 'wet'; this.refreshStart(); return; }
+  };
+
+  private onChange = (e: Event): void => {
+    const el = e.target as HTMLSelectElement | null;
+    if (!el || el.tagName !== 'SELECT') return;
+    if (el.id === 'season-driver-select') { this.pending.driverId = el.value; this.drawPreviews(); }
+    else if (el.id === 'season-format-select') this.pending.format = el.value as 'quick' | 'weekend';
+    else if (el.id === 'season-distance-select') this.pending.distance = Number(el.value);
+    else if (el.id === 'season-weather-select') this.pending.weather = el.value as 'dry' | 'wet';
   };
 
   private resetWithConfirm(button: HTMLElement, run: () => void): void {

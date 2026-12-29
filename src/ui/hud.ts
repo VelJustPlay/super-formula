@@ -49,7 +49,7 @@ export function hudMarkup(): string {
           <span class="start-light"><i></i></span>
           <span class="start-light"><i></i></span>
           <span class="start-light"><i></i></span>
-          <span class="lights-label" id="lights-label">LIGHTS OUT</span>
+          <span class="lights-text"><span class="lights-label" id="lights-label">GET READY</span><small class="lights-sub" id="lights-sub">JUMP START = +5s</small></span>
         </div>
       </div>
       <div class="zone-hint" id="zone-hint">STRAIGHT MODE READY</div>
@@ -76,7 +76,19 @@ export function hudMarkup(): string {
       </div>
     </div>
 
-    <div class="radio-stack" id="radio-stack" aria-live="polite"></div>
+    <div class="pitwall glass" id="pitwall" aria-label="Pit wall mechanic">
+      <div class="pw-head">
+        <span class="pw-avatar" aria-hidden="true">M</span>
+        <div class="pw-id"><b>PIT WALL · MAYA</b><small>MECHANIC · LIVE RACE RADIO</small></div>
+        <span class="pw-live"><i></i>LIVE</span>
+      </div>
+      <div class="pw-chips">
+        <span>TYRES <b id="pw-tyres">—</b></span>
+        <span>PIT <b id="pw-pit">—</b></span>
+        <span>GAP <b id="pw-gap">—</b></span>
+      </div>
+      <div class="radio-stack" id="radio-stack" aria-live="polite"></div>
+    </div>
 
     <div class="hud-minimap glass" id="minimap-card">
       <div class="minimap-head">
@@ -174,9 +186,10 @@ export function hudMarkup(): string {
     </div>
 
     <div class="touch-controls" id="touch-controls">
-      <div class="tc-group tc-steer">
-        <button class="tc-btn tc-steer-btn" type="button" data-touch="left" aria-label="Steer left">${icon('chevronLeft')}</button>
-        <button class="tc-btn tc-steer-btn" type="button" data-touch="right" aria-label="Steer right">${icon('chevronRight')}</button>
+      <div class="tc-stick" id="tc-stick" role="slider" aria-label="Steering joystick: push left or right to steer" aria-valuemin="-1" aria-valuemax="1" aria-valuenow="0">
+        <span class="tc-stick-arrow tc-stick-left" aria-hidden="true">${icon('chevronLeft')}</span>
+        <span class="tc-stick-arrow tc-stick-right" aria-hidden="true">${icon('chevronRight')}</span>
+        <div class="tc-stick-knob" id="tc-stick-knob"></div>
       </div>
       <div class="tc-group tc-actions">
         <button class="tc-btn tc-action tc-tyre" type="button" data-touch="tyre"><span>TYRES</span><small id="tc-tyre-letter">M</small></button>
@@ -209,6 +222,10 @@ export class Hud {
   private penalty = byId('penalty-badge');
   private startLights = byId('start-lights');
   private lightsLabel = byId('lights-label');
+  private lightsSub = byId('lights-sub');
+  private pwTyres = byId('pw-tyres');
+  private pwPit = byId('pw-pit');
+  private pwGap = byId('pw-gap');
   private lightEls: HTMLElement[];
   private zoneHint = byId('zone-hint');
   private pitBanner = byId('pit-banner');
@@ -325,8 +342,7 @@ export class Hud {
     setText(this.pos, `P${snap.playerPosition}`);
     setText(this.total, `/${snap.totalCars}`);
     if (playerCar) {
-      const bg = `linear-gradient(90deg, ${playerCar.teamColor} 0 62%, ${playerCar.teamColor2} 62% 100%)`;
-      if (this.teamBar.style.background !== bg) this.teamBar.style.background = bg;
+      if (this.teamBar.style.background !== playerCar.teamColor) this.teamBar.style.background = playerCar.teamColor;
     }
     if (isQuali) {
       setText(this.lapLabel, 'QUALIFYING');
@@ -374,7 +390,8 @@ export class Hud {
         this.lastLights = snap.lightsOn;
         this.lightEls.forEach((el, i) => el.classList.toggle('is-on', i < snap.lightsOn));
       }
-      setText(this.lightsLabel, 'GET READY');
+      setText(this.lightsLabel, snap.lightsOn > 0 ? 'HOLD — WAIT FOR LIGHTS OUT' : 'GET READY');
+      setText(this.lightsSub, `JUMP START = +${snap.jumpStartPenalty}s PENALTY`);
     } else if (showOut) {
       if (this.lastLights !== 0 || !this.lastLightsOut) {
         this.lastLights = 0;
@@ -382,6 +399,7 @@ export class Hud {
         this.lightEls.forEach((el) => el.classList.remove('is-on'));
       }
       setText(this.lightsLabel, 'LIGHTS OUT — GO!');
+      setText(this.lightsSub, 'GO, GO, GO!');
     } else {
       this.lastLights = -1;
       this.lastLightsOut = false;
@@ -415,7 +433,7 @@ export class Hud {
         setText(this.pitBannerText, p.pitState === 'exiting' ? 'PIT RELEASED — WATCH THE LIMITER' : 'PIT LANE — 80 KM/H LIMITER');
         setText(this.pitBannerTimer, '');
         this.pitProgressBar.style.width = '100%';
-        this.pitProgressBar.style.background = 'linear-gradient(90deg, #ffcf4a, #ff2d3f)';
+        this.pitProgressBar.style.background = '#ffcf4a';
       }
     }
 
@@ -510,15 +528,33 @@ export class Hud {
     }
     this.stratPit.disabled = isQuali;
 
+    // Pit wall live info.
+    const lifeNow = Math.max(0, 100 - p.tyreWear);
+    if (isQuali) {
+      setText(this.pwTyres, `${TYRES[p.tyre].short} · 100%`);
+      setText(this.pwPit, 'NO PIT STOP');
+    } else {
+      setText(this.pwTyres, `${TYRES[p.tyre].short} · ${lifeNow.toFixed(0)}% · ~${Math.max(0, Math.round(p.tyreLapsLeft))} LAPS`);
+      if (p.inPit) setText(this.pwPit, p.pitState === 'stationary' ? `BOX ${Math.max(0, p.pitTimer).toFixed(1)}s` : 'IN PIT LANE');
+      else if (p.pitRequested) setText(this.pwPit, 'BOX THIS LAP');
+      else if (!p.mandatoryPit) setText(this.pwPit, 'NOT REQUIRED');
+      else if (p.dryRuleMet) setText(this.pwPit, 'STOP DONE');
+      else if (p.recommendedPitLap != null) setText(this.pwPit, `WINDOW LAP ${p.recommendedPitLap}`);
+      else setText(this.pwPit, 'STOP REQUIRED');
+    }
+    setText(this.pwGap, p.gapAheadText && p.gapAheadText !== 'LEADER' ? p.gapAheadText : p.position === 1 ? 'LEADING' : '—');
+
     // Leaderboard.
     this.leaderboard.update(snap);
 
     // Radio messages (they expire so old calls never cover the track).
     const nowT = snap.raceTime;
     const live = snap.messages.filter((m) => {
-      const ttl = m.tone === 'penalty' || m.tone === 'flag' ? 8.5 : m.tone === 'warn' ? 7.2 : 6.2;
+      const ttl = m.tone === 'penalty' || m.tone === 'flag' ? 9.5 : m.tone === 'warn' ? 8.2 : 7.2;
       return snap.paused || nowT - m.time <= ttl;
     });
+    // The pit wall always shows the newest call, so the mechanic never goes silent between updates.
+    if (!live.length && snap.messages.length && snap.phase === 'racing' && !isQuali) live.push(snap.messages[snap.messages.length - 1]);
     const shown = live.slice(-2).reverse();
     const msgKey = shown.length ? `${shown.map((m) => m.id).join(',')}:${snap.paused}` : `none:${snap.paused}`;
     if (msgKey !== this.lastMsgKey) {
@@ -537,10 +573,11 @@ export class Hud {
   private renderMessages(messages: SessionMessage[]): void {
     this.radioStack.innerHTML = '';
     messages.forEach((m, i) => {
-      const src = m.tone === 'penalty' || m.tone === 'flag' ? 'RACE CONTROL' : 'TEAM RADIO';
-      const ico = m.tone === 'penalty' ? icon('warning') : m.tone === 'flag' ? icon('flag') : m.tone === 'good' ? icon('check') : icon('radio');
+      const control = m.speaker === 'control';
+      const src = control ? 'RACE CONTROL' : 'PIT WALL · MAYA';
+      const ico = m.tone === 'penalty' ? icon('warning') : m.tone === 'flag' ? icon('flag') : m.tone === 'good' ? icon('check') : control ? icon('info') : icon('radio');
       const el = document.createElement('div');
-      el.className = `radio-msg tone-${m.tone}${i === 0 ? ' is-new' : ''}`;
+      el.className = `radio-msg tone-${m.tone}${control ? ' is-control' : ''}${i === 0 ? ' is-new' : ''}`;
       el.innerHTML = `<span class="radio-ico">${ico}</span><div class="radio-body"><span class="radio-src">${src}</span><p>${m.text}</p></div>`;
       this.radioStack.appendChild(el);
     });

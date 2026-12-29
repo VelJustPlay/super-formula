@@ -40,6 +40,7 @@
 }
 .start-lights { opacity: 0; transform: translateY(-16px) scale(0.92); transition: opacity 0.25s ease, transform 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
 .start-lights.is-visible { opacity: 1; transform: none; }
+.start-lights:not(.is-visible) { position: absolute; top: 0; left: 50%; translate: -50% 0; }
 .start-lights-panel {
   display: flex; align-items: center; gap: 9px; padding: 10px 15px 9px; border-radius: 16px; position: relative;
   background: #0a0e14; border: 1px solid rgba(255, 255, 255, 0.14);
@@ -129,32 +130,62 @@
 .leaderboard.is-medium .lb-gap { font-size: 0.62rem; }
 .leaderboard.is-medium .lb-bar { height: 13px; }
 
-/* ───────────────────────── Radio messages ───────────────────────── */
-.radio-stack {
-  position: absolute; left: 50%; bottom: 92px; transform: translateX(-50%);
-  width: min(500px, 35vw); display: flex; flex-direction: column; gap: 6px; align-items: stretch; z-index: 3; pointer-events: none;
+/* Compact tower (touch screens and small windows) */
+.leaderboard.is-compact { --lb-row: 20px; }
+.leaderboard.is-compact .lb-row { grid-template-columns: 17px 3px 32px 27px minmax(0, 1fr); gap: 3px; padding: 0 6px 0 4px; font-size: 0.64rem; }
+.leaderboard.is-compact .lb-sectors, .leaderboard.is-compact .lb-delta, .leaderboard.is-compact .lb-note { display: none; }
+.leaderboard.is-compact .lb-pos, .leaderboard.is-compact .lb-code { font-size: 0.58rem; }
+.leaderboard.is-compact .lb-tyre small { display: none; }
+.leaderboard.is-compact .lb-tyre b { width: 15px; height: 15px; font-size: 0.54rem; border-width: 1.5px; }
+.leaderboard.is-compact .lb-gap { font-size: 0.58rem; }
+.leaderboard.is-compact .lb-bar { height: 12px; }
+
+/* ───────────────────────── Pit wall mechanic ───────────────────────── */
+.pitwall {
+  position: absolute; left: 50%; bottom: calc(42px + var(--safe-bottom)); transform: translateX(-50%);
+  width: clamp(270px, 32vw, 440px); z-index: 4; pointer-events: none;
+  border-radius: 16px; padding: 9px 11px 10px; display: flex; flex-direction: column; gap: 6px;
 }
+.pw-head { display: flex; align-items: center; gap: 8px; }
+.pw-avatar {
+  width: 28px; height: 28px; border-radius: 8px; background: var(--red); color: #fff;
+  display: grid; place-items: center; font-family: var(--display); font-weight: 800; font-size: 1.02rem; flex-shrink: 0;
+}
+.pw-id { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.pw-id b { font-family: var(--display); font-weight: 800; font-size: 0.94rem; letter-spacing: 0.06em; line-height: 1; white-space: nowrap; }
+.pw-id small { font-size: 0.44rem; letter-spacing: 0.12em; color: var(--dim); font-weight: 700; white-space: nowrap; }
+.pw-live { display: inline-flex; align-items: center; gap: 4px; font-size: 0.46rem; letter-spacing: 0.12em; font-weight: 800; color: var(--green); flex-shrink: 0; }
+.pw-live i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+.pw-chips { display: grid; grid-template-columns: 1.4fr 1fr 0.8fr; gap: 5px; }
+.pw-chips span {
+  display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 4px 6px; border-radius: 7px;
+  background: rgba(255, 255, 255, 0.045); border: 1px solid var(--line);
+  font-size: 0.42rem; letter-spacing: 0.1em; font-weight: 700; color: var(--dim); white-space: nowrap; overflow: hidden;
+}
+.pw-chips b { font-family: var(--body); font-size: 0.58rem; font-weight: 700; color: #e9eef6; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+
+.radio-stack { display: flex; flex-direction: column; gap: 5px; align-items: stretch; pointer-events: none; }
 .radio-msg {
-  display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px; border-radius: 12px;
-  background: rgba(11, 16, 24, 0.93);
-  border: 1px solid var(--line-strong); border-left: 3px solid var(--cyan);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line); border-left: 3px solid var(--cyan);
 }
-.radio-msg.is-new { animation: radioIn 0.34s cubic-bezier(0.2, 0.9, 0.25, 1) both; }
-.radio-msg:not(.is-new) { opacity: 0.72; }
+.radio-msg.is-new { animation: radioIn 0.3s ease both; }
+.radio-msg:not(.is-new) { opacity: 0.68; }
 .radio-msg.tone-flag { border-left-color: var(--red); }
 .radio-msg.tone-penalty, .radio-msg.tone-warn { border-left-color: var(--amber); }
 .radio-msg.tone-good { border-left-color: var(--green); }
 .radio-msg.tone-purple { border-left-color: var(--purple); }
-.radio-ico { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; background: rgba(85, 226, 255, 0.14); color: var(--cyan); flex-shrink: 0; }
+.radio-ico { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; background: rgba(85, 226, 255, 0.14); color: var(--cyan); flex-shrink: 0; }
 .tone-flag .radio-ico { background: rgba(255, 45, 63, 0.16); color: #ff7a86; }
 .tone-penalty .radio-ico, .tone-warn .radio-ico { background: rgba(255, 207, 74, 0.16); color: var(--amber); }
 .tone-good .radio-ico { background: rgba(46, 230, 166, 0.16); color: var(--green); }
 .tone-purple .radio-ico { background: rgba(194, 102, 255, 0.16); color: var(--purple); }
-.radio-ico .ico { width: 14px; height: 14px; }
+.radio-ico .ico { width: 13px; height: 13px; }
 .radio-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.radio-src { font-size: 0.48rem; letter-spacing: 0.16em; font-weight: 700; color: var(--dim); }
-.radio-body p { font-size: 0.72rem; font-weight: 600; color: #f0f4fa; line-height: 1.35; }
+.radio-src { font-size: 0.44rem; letter-spacing: 0.14em; font-weight: 700; color: var(--muted); }
+.radio-msg.is-control .radio-src { color: #ffd76a; }
+.radio-body p { font-size: 0.7rem; font-weight: 600; color: #f0f4fa; line-height: 1.35; }
 
 /* ───────────────────────── Minimap ───────────────────────── */
 .hud-minimap {
@@ -272,16 +303,31 @@ body.touch-device .controls-hint { display: none; }
   transition: transform 0.08s ease, background 0.12s, border-color 0.12s, box-shadow 0.12s;
 }
 .tc-btn.is-pressed { transform: scale(0.94); background: rgba(255, 45, 63, 0.42); border-color: rgba(255, 130, 140, 0.85); box-shadow: 0 0 22px rgba(255, 45, 63, 0.35); }
-.tc-steer { left: calc(12px + var(--safe-left)); bottom: calc(12px + var(--safe-bottom)); gap: 10px; }
-.tc-steer-btn { width: 72px; height: 66px; border-radius: 18px; }
-.tc-steer-btn .ico { width: 30px; height: 30px; stroke-width: 2.5; }
-.tc-pedals { right: calc(12px + var(--safe-right)); bottom: calc(12px + var(--safe-bottom)); gap: 10px; }
-.tc-pedal { width: 74px; height: 66px; border-radius: 18px; font-size: 0.82rem; }
+.tc-stick {
+  position: absolute; left: calc(16px + var(--safe-left)); bottom: calc(16px + var(--safe-bottom));
+  width: 132px; height: 132px; border-radius: 50%; pointer-events: auto; touch-action: none;
+  -webkit-user-select: none; user-select: none; z-index: 7;
+  background: rgba(12, 17, 25, 0.55); border: 2px solid rgba(255, 255, 255, 0.22);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  display: grid; place-items: center; -webkit-tap-highlight-color: transparent;
+}
+.tc-stick.is-active { border-color: rgba(255, 255, 255, 0.55); background: rgba(12, 17, 25, 0.74); }
+.tc-stick-knob {
+  width: 58px; height: 58px; border-radius: 50%; background: #eef2f8; border: 3px solid rgba(0, 0, 0, 0.28);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45); transition: transform 0.06s linear; will-change: transform; pointer-events: none;
+}
+.tc-stick.is-active .tc-stick-knob { transition: none; background: #fff; }
+.tc-stick-arrow { position: absolute; top: 50%; transform: translateY(-50%); color: rgba(255, 255, 255, 0.45); display: inline-grid; pointer-events: none; }
+.tc-stick-left { left: 9px; }
+.tc-stick-right { right: 9px; }
+.tc-stick-arrow .ico { width: 16px; height: 16px; }
+.tc-pedals { right: calc(16px + var(--safe-right)); bottom: calc(16px + var(--safe-bottom)); gap: 10px; }
+.tc-pedal { width: 78px; height: 72px; border-radius: 18px; font-size: 0.82rem; }
 .tc-brake { background: rgba(120, 20, 30, 0.58); border-color: rgba(255, 90, 100, 0.42); }
 .tc-brake.is-pressed { background: rgba(255, 45, 63, 0.58); }
 .tc-gas { background: rgba(12, 70, 52, 0.62); border-color: rgba(46, 230, 166, 0.46); }
 .tc-gas.is-pressed { background: rgba(46, 230, 166, 0.44); border-color: rgba(140, 255, 220, 0.85); box-shadow: 0 0 22px rgba(46, 230, 166, 0.35); }
-.tc-actions { left: 50%; transform: translateX(-50%); bottom: calc(12px + var(--safe-bottom)); gap: 7px; align-items: flex-end; }
+.tc-actions { left: 50%; transform: translateX(-50%); bottom: calc(16px + var(--safe-bottom)); gap: 7px; align-items: flex-end; }
 .tc-action { height: 46px; padding: 0 11px; border-radius: 14px; flex-direction: column; gap: 1px; font-size: 0.64rem; letter-spacing: 0.08em; }
 .tc-action small { font-family: var(--mono); font-size: 0.48rem; color: var(--muted); letter-spacing: 0.02em; font-weight: 700; }
 .tc-boost { min-width: 104px; background: rgba(255, 160, 50, 0.22); border-color: rgba(255, 190, 80, 0.52); }
@@ -289,7 +335,17 @@ body.touch-device .controls-hint { display: none; }
 .tc-boost.is-pressed { background: rgba(255, 176, 70, 0.5); }
 .tc-tyre, .tc-pit { min-width: 62px; }
 
-/* Large touch screens: keep panels above the on-screen controls */
-body.touch-device .hud-minimap { bottom: calc(90px + var(--safe-bottom)); left: calc(10px + var(--safe-left)); width: 202px; }
-body.touch-device .telemetry { bottom: calc(90px + var(--safe-bottom)); right: calc(10px + var(--safe-right)); width: 268px; }
-body.touch-device .radio-stack { bottom: auto; top: calc(88px + var(--safe-top)); width: min(300px, 34vw); }
+/* Touch screens (tablet landscape): keep panels above the on-screen controls */
+body.touch-device .hud-minimap { bottom: calc(164px + var(--safe-bottom)); left: calc(14px + var(--safe-left)); width: 190px; }
+body.touch-device .telemetry { bottom: calc(104px + var(--safe-bottom)); right: calc(14px + var(--safe-right)); width: 316px; }
+body.touch-device .start-lights-panel { padding: 7px 10px; gap: 6px; }
+body.touch-device .start-light { width: 26px; height: 26px; }
+body.touch-device .start-light i { width: 16px; height: 16px; }
+body.touch-device .lights-label { font-size: 0.68rem; }
+body.touch-device .lights-sub { font-size: 0.46rem; }
+body.touch-device .pitwall { top: calc(84px + var(--safe-top)); bottom: auto; width: min(340px, 34vw); }
+
+/* Start light labels */
+.lights-text { display: flex; flex-direction: column; gap: 1px; margin-left: 4px; }
+.lights-text .lights-label { margin-left: 0; }
+.lights-sub { font-size: 0.5rem; letter-spacing: 0.08em; font-weight: 700; color: #ffd76a; white-space: nowrap; }

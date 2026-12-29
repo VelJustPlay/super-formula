@@ -257,3 +257,15 @@
   .hero-blurb { font-size: 0.78rem; }
   .hero-title h2 { font-size: 1.65rem; }
 }
+
+/* Simple setup: lists instead of button walls */
+.seat-simple { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: stretch; }
+.seat-simple .field { align-self: center; }
+.seat-simple .car-showcase { padding: 8px 10px 10px; }
+.seat-simple .car-preview-canvas { height: clamp(96px, 13vh, 128px); }
+.field-diff { margin-top: 14px; }
+.field-diff .pill-row { margin-top: 2px; }
+.field-diff .diff-explain { margin-top: 2px; }
+@media (max-width: 760px) {
+  .seat-simple { grid-template-columns: 1fr; }
+}

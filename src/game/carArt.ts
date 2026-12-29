@@ -54,13 +54,10 @@ function drawWheel(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.fill();
   // Brake glow
   if (spec.braking && !spec.ghost) {
-    const g = ctx.createRadialGradient(0, 0, 0.02, 0, 0, 0.34);
-    g.addColorStop(0, 'rgba(255,170,60,0.95)');
-    g.addColorStop(0.45, 'rgba(255,89,20,0.55)');
-    g.addColorStop(1, 'rgba(255,60,0,0)');
-    ctx.fillStyle = g;
+    // Flat brake glow (no gradients).
+    ctx.fillStyle = 'rgba(255,110,30,0.55)';
     ctx.beginPath();
-    ctx.arc(0, 0, 0.34, 0, Math.PI * 2);
+    ctx.arc(0, 0, 0.3, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
@@ -405,12 +402,10 @@ export function drawCar(ctx: CanvasRenderingContext2D, spec: CarDrawSpec): void 
   ctx.fillStyle = spec.wet || brakeGlow ? '#ff2b2b' : '#5a0e12';
   ctx.fill();
   if (spec.wet || brakeGlow) {
-    const g = ctx.createRadialGradient(-3.02, 0, 0.02, -3.02, 0, 0.5);
-    g.addColorStop(0, 'rgba(255,60,60,0.75)');
-    g.addColorStop(1, 'rgba(255,30,30,0)');
-    ctx.fillStyle = g;
+    // Flat tail-light glow (no gradients).
+    ctx.fillStyle = 'rgba(255,50,50,0.32)';
     ctx.beginPath();
-    ctx.arc(-3.02, 0, 0.5, 0, Math.PI * 2);
+    ctx.arc(-3.02, 0, 0.44, 0, Math.PI * 2);
     ctx.fill();
   }
 
