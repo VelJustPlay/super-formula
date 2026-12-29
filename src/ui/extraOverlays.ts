@@ -38,7 +38,7 @@ export function trackTimeResultMarkup(a: TrackTimeResultArgs): string {
   const cleanCount = log.filter((e) => e.valid && e.time != null).length;
   const lapList = log.length ? `
       <div class="tt-res-laps" aria-label="Lap times from this run">
-        <h4>LAP TIMES · CLEAN LAPS SAVE TO THE LEADERBOARD AUTOMATICALLY</h4>
+        <h4>LAP TIMES · LAST ${log.length} LAPS OF THE RUN · CLEAN LAPS SAVE AUTOMATICALLY</h4>
         <div class="tt-res-lap-rows">
           ${log.map((e) => {
             if (!e.valid || e.time == null) {

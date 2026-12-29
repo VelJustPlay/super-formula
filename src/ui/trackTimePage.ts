@@ -185,7 +185,7 @@ export class TrackTimePage {
                 <li>${icon('warning')}<span><b>No penalties.</b> No cuts, no lap limits and no track-limit rules. It is just normal driving.</span></li>
                 <li>${icon('check')}<span><b>Valid laps only.</b> A lap counts only if the car stays within its real speed limit (10 km/h tolerance) and the lap time is possible for this circuit.</span></li>
                 <li>${icon('trophy')}<span><b>Automatic save.</b> Every clean lap saves at once. Your fastest valid lap goes on the leaderboard as soon as you set it (when you are logged in). Cheated laps (too fast or impossible movement) never save.</span></li>
-                <li>${icon('clock')}<span><b>Lap list.</b> Every lap from your run shows on screen. Press <b>End run</b> in the pause menu to finish and see your full lap list.</span></li>
+                <li>${icon('clock')}<span><b>Lap list.</b> Your lap times show on screen and on the result page. Press <b>End run</b> in the pause menu to finish.</span></li>
               </ul>
               ${accountLine}
               <button class="btn btn-primary btn-lg btn-block" type="button" data-action="tt-start">${icon('play')}START DRIVING</button>

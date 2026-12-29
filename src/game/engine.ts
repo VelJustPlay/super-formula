@@ -2678,7 +2678,7 @@ export class RaceEngine {
       lapTime,
       lastLap: p.lastLap,
       bestLap: p.bestLap,
-      lapLog: this.config.freeDrive ? this.lapLog.slice(-10).map((e) => ({ ...e })) : [],
+      lapLog: this.config.freeDrive ? this.lapLog.map((e) => ({ ...e })) : [],
       gapAheadText: p.gapAheadText,
       gapBehindText: p.gapBehindText,
       penaltySeconds: p.penaltySeconds,
