@@ -276,7 +276,7 @@ export interface PauseArgs {
   context: 'standalone' | 'championship';
   /** Online races cannot be restarted alone; the button is hidden for them. */
   allowRestart?: boolean;
-  /** Track Time free driving: the button ends the run and saves the best lap. */
+  /** Track Time free driving: the button ends the run and opens the lap list. */
   freeDrive?: boolean;
 }
 
@@ -314,7 +314,7 @@ export function pauseMarkup(a: PauseArgs): string {
           <div class="option-label">Race control</div>
           <p class="pause-rules-line">${icon('flag')}<span><b>Rules:</b> ${rules.label} — ${escapeHtml(rules.tag)}. Locked for this session.</span></p>
           <p class="pause-rules-line">${icon('warning')}<span><b>Jump start:</b> +${rules.falseStartPenalty}s. Wait for lights out.</span></p>
-          <p class="pause-rules-line">${icon('steer')}<span>${a.freeDrive ? '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive, <kbd>E</kbd> overtake, <kbd>C</kbd> camera. On a phone, use the joystick. Drive as many laps as you want, then press End run &amp; save lap.' : '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive, <kbd>E</kbd> overtake, <kbd>P</kbd> pit, <kbd>T</kbd> tyre, <kbd>C</kbd> camera. On a phone, use the joystick.'}</span></p>
+          <p class="pause-rules-line">${icon('steer')}<span>${a.freeDrive ? '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive, <kbd>E</kbd> overtake, <kbd>C</kbd> camera. On a phone, use the joystick. Drive as many laps as you want. Clean laps save automatically; press End run to see all your lap times.' : '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive, <kbd>E</kbd> overtake, <kbd>P</kbd> pit, <kbd>T</kbd> tyre, <kbd>C</kbd> camera. On a phone, use the joystick.'}</span></p>
           <p class="pause-rules-line">${icon('sliders')}<span><b>HUD:</b> Edit HUD lets you move, hide or show any panel, and move the joystick and pedals on a phone.</span></p>
           <p class="pause-rules-line">${icon('info')}<span>Sound, voice and camera are in Settings on the main menu.</span></p>
         </div>
@@ -324,7 +324,7 @@ export function pauseMarkup(a: PauseArgs): string {
         <button class="btn btn-ghost" type="button" data-action="edit-hud">${icon('sliders')}Edit HUD</button>
         ${a.mode === 'race' && a.phase === 'racing'
           ? (a.freeDrive
-            ? `<button class="btn btn-primary" type="button" data-action="finish-free-drive" title="End the run and save your best clean lap">${icon('flag')}End run &amp; save lap</button>`
+            ? `<button class="btn btn-primary" type="button" data-action="finish-free-drive" title="End the run and see your lap times. Clean laps are already saved.">${icon('flag')}End run</button>`
             : `<button class="btn btn-ghost btn-danger-ghost" type="button" data-action="retire-race" title="End your race and park the car">${icon('flag')}Retire from race</button>`)
           : ''}
         ${a.allowRestart === false || a.freeDrive ? '' : `<button class="btn btn-ghost" type="button" data-action="restart-session">${icon('restart')}Restart</button>`}

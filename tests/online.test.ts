@@ -46,9 +46,20 @@ describe('menu and new result screens', () => {
   });
   it('Track Time result names the leaderboard and shows lap or empty state', () => {
     const track = TRACK_MAP.australia;
-    const saved = trackTimeResultMarkup({ track, driverId: 'antonelli', bestLap: 81.234, raceTime: 250, newPersonalBest: true, loggedIn: true, configured: true });
+    const saved = trackTimeResultMarkup({
+      track, driverId: 'antonelli', bestLap: 81.234, raceTime: 250, newPersonalBest: true, loggedIn: true, configured: true,
+      lapLog: [
+        { lap: 1, time: 81.234, valid: true, note: '' },
+        { lap: 2, time: null, valid: false, note: 'LAP TIME NOT POSSIBLE' },
+      ],
+    });
     expect(saved).toContain('1:21.234');
     expect(saved).toContain('Saving your best lap to the Track Time leaderboard');
+    expect(saved).toContain('LAP TIMES');
+    expect(saved).toContain('LAP 2');
+    expect(saved).toContain('NOT COUNTED');
+    expect(saved).toContain('LAP TIME NOT POSSIBLE');
+    expect(saved).not.toContain('Total run time');
     const empty = trackTimeResultMarkup({ track, driverId: 'antonelli', bestLap: null, raceTime: 250, newPersonalBest: false, loggedIn: true, configured: true });
     expect(empty).toContain('No clean lap to post');
     const guest = trackTimeResultMarkup({ track, driverId: 'antonelli', bestLap: 81.234, raceTime: 250, newPersonalBest: false, loggedIn: false, configured: true });
@@ -74,7 +85,8 @@ describe('menu and new result screens', () => {
       allowRestart: true, freeDrive: true,
     });
     expect(pause).toContain('data-action="finish-free-drive"');
-    expect(pause).toContain('End run &amp; save lap');
+    expect(pause).toContain('End run');
+    expect(pause).not.toContain('End run &amp; save lap');
     expect(pause).not.toContain('Retire from race');
     expect(pause).not.toContain('data-action="restart-session"');
   });

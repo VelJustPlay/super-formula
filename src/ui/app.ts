@@ -113,6 +113,10 @@ interface SessionFlow {
   finished: boolean;
   paused: boolean;
   online?: OnlineFlowState;
+  /** Track Time auto-save: laps already checked and the best lap already sent to the leaderboard. */
+  ttSeenLaps?: number;
+  ttNewBest?: boolean;
+  ttSubmittedBest?: number | null;
 }
 
 type QualiAction = { type: 'segment'; segment: 0 | 1 | 2 } | { type: 'grid' } | null;
@@ -712,6 +716,7 @@ export class App {
         this.hud?.update(snap);
         this.audio.update(snap);
         this.input?.poll();
+        if (flow.kind === 'timetrial') this.handleTrackTimeLaps(flow, snap);
         if (flow.kind === 'online') this.broadcastOnlineState(flow, snap);
         // The pit wall mechanic reads new radio calls aloud (browser voice, no data sent).
         for (const m of snap.messages) {
@@ -811,7 +816,64 @@ export class App {
     flow.finished = false;
     flow.result = undefined;
     flow.paused = false;
+    if (flow.kind === 'timetrial') {
+      flow.ttSeenLaps = 0;
+      flow.ttNewBest = false;
+      flow.ttSubmittedBest = null;
+    }
     this.mountEngine(flow, this.raceConfig(flow));
+    if (flow.kind === 'timetrial') {
+      this.hud?.setTrackTimeStatus(this.auth.state.user ? 'CLEAN LAPS SAVE AUTOMATICALLY' : 'LOG IN TO SAVE YOUR BEST LAP');
+    }
+  }
+
+  /** Track Time: clean laps save automatically on the spot; cheated or invalid laps never save. */
+  private handleTrackTimeLaps(flow: SessionFlow, snap: SessionSnapshot): void {
+    if (snap.phase !== 'racing') return;
+    const log = snap.player.lapLog;
+    const seen = flow.ttSeenLaps ?? 0;
+    if (log.length <= seen) return;
+    flow.ttSeenLaps = log.length;
+    const track = TRACK_MAP[flow.trackId] ?? TRACKS[0];
+    for (const entry of log.slice(seen)) {
+      if (!entry.valid || entry.time == null) continue;
+      // Anti-cheat: never save a lap that is not possible on this circuit.
+      let possible = false;
+      try { possible = entry.time >= minimumLapTimeForCircuit(flow.trackId) - 0.001; } catch { possible = false; }
+      if (!possible) continue;
+      const prev = this.save.bestLaps[flow.trackId];
+      if (!prev || entry.time < prev.time) {
+        const compound: Compound = snap.player.tyre ?? flow.startTyre;
+        this.save.bestLaps[flow.trackId] = { time: entry.time, driverId: flow.playerDriverId, compound };
+        persistSave(this.save);
+        flow.ttNewBest = true;
+      }
+      const user = this.auth.state.user;
+      if (!user) {
+        this.hud?.setTrackTimeStatus('LOG IN TO SAVE YOUR BEST LAP');
+        continue;
+      }
+      if (flow.ttSubmittedBest != null && entry.time >= flow.ttSubmittedBest - 1e-6) continue;
+      flow.ttSubmittedBest = entry.time;
+      const lap = entry.time;
+      const lapMs = Math.round(lap * 1000);
+      this.hud?.setTrackTimeStatus('SAVING BEST LAP TO LEADERBOARD…');
+      void submitTrackTimeLap({ userId: user.id, username: user.username, trackId: flow.trackId, lapTimeMs: lapMs, driverId: flow.playerDriverId, assists: flow.assists })
+        .then(async () => {
+          if (this.session !== flow) return;
+          let rank: number | null = null;
+          try { rank = await fetchTrackTimeRank(flow.trackId, user.id); } catch { /* Rank is optional. */ }
+          if (this.session !== flow) return;
+          this.hud?.setTrackTimeStatus(`SAVED TO LEADERBOARD${rank ? ` — P${rank}` : ''}`);
+          this.toast(`Lap ${formatLapTime(lap)} saved to the ${track.shortName} leaderboard${rank ? ` — you are P${rank}` : ''}.`);
+        })
+        .catch((error: unknown) => {
+          if (this.session !== flow) return;
+          flow.ttSubmittedBest = null;
+          this.hud?.setTrackTimeStatus('NOT SAVED YET — WILL RETRY AT THE END');
+          this.toast(`Could not save your lap: ${error instanceof Error ? error.message : 'unknown error'}`);
+        });
+    }
   }
 
   // ───────────────────────────── Qualifying ─────────────────────────────
@@ -1146,42 +1208,53 @@ export class App {
     }
     persistSave(this.save);
 
-    // Track Time: show the solo result and post the best clean lap to the leaderboard.
+    // Track Time: show the solo result and the lap list. Clean laps were saved automatically as they were set.
     if (flow.kind === 'timetrial') {
       this.ttResultToken += 1;
       const token = this.ttResultToken;
       const bestLap = validBestLap;
+      const log = flow.latest?.player.lapLog ?? [];
       this.setOverlay('tracktime-result', trackTimeResultMarkup({
         track,
         driverId: flow.playerDriverId,
         bestLap,
         raceTime: result.raceTime,
-        newPersonalBest: newBest,
-        lapsCompleted: playerRow?.laps ?? flow.laps,
+        newPersonalBest: newBest || !!flow.ttNewBest,
+        lapsCompleted: log.length || playerRow?.laps || 0,
+        lapLog: log,
         loggedIn: !!this.auth.state.user,
         configured: this.auth.state.configured,
       }));
       if (newBest) window.setTimeout(() => this.toast(`New personal best at ${track.shortName}: ${formatLapTime(bestLap)}`), 500);
       const user = this.auth.state.user;
+      const showSaved = (rank: number | null): void => {
+        if (token !== this.ttResultToken) return;
+        const el = document.getElementById('tt-submit-status');
+        if (el) el.innerHTML = `${icon('check')}<span>Saved to the ${escapeHtml(track.shortName)} Track Time leaderboard${rank ? ` — you are P${rank}` : ''}.</span>`;
+      };
+      const showError = (error: unknown): void => {
+        if (token !== this.ttResultToken) return;
+        const el = document.getElementById('tt-submit-status');
+        if (!el) return;
+        el.innerHTML = `${icon('warning')}<span></span>`;
+        const span = el.querySelector('span');
+        if (span) span.textContent = `Could not save your lap: ${error instanceof Error ? error.message : 'unknown error'}`;
+      };
       if (user && bestLap != null) {
-        const lapMs = Math.round(bestLap * 1000);
-        void submitTrackTimeLap({ userId: user.id, username: user.username, trackId: flow.trackId, lapTimeMs: lapMs, driverId: flow.playerDriverId, assists: flow.assists })
-          .then(async () => {
-            if (token !== this.ttResultToken) return;
-            let rank: number | null = null;
-            try { rank = await fetchTrackTimeRank(flow.trackId, user.id); } catch { /* Rank is optional. */ }
-            if (token !== this.ttResultToken) return;
-            const el = document.getElementById('tt-submit-status');
-            if (el) el.innerHTML = `${icon('check')}<span>Saved to the ${escapeHtml(track.shortName)} Track Time leaderboard${rank ? ` — you are P${rank}` : ''}.</span>`;
-          })
-          .catch((error: unknown) => {
-            if (token !== this.ttResultToken) return;
-            const el = document.getElementById('tt-submit-status');
-            if (!el) return;
-            el.innerHTML = `${icon('warning')}<span></span>`;
-            const span = el.querySelector('span');
-            if (span) span.textContent = `Could not save your lap: ${error instanceof Error ? error.message : 'unknown error'}`;
-          });
+        const fetchRank = async (): Promise<number | null> => {
+          try { return await fetchTrackTimeRank(flow.trackId, user.id); } catch { return null; }
+        };
+        // Normally the lap was already saved automatically when it was set. Send it here only if that did not happen.
+        if (flow.ttSubmittedBest != null && flow.ttSubmittedBest <= bestLap + 1e-6) {
+          void fetchRank().then(showSaved).catch(() => showSaved(null));
+        } else {
+          const lapMs = Math.round(bestLap * 1000);
+          flow.ttSubmittedBest = bestLap;
+          void submitTrackTimeLap({ userId: user.id, username: user.username, trackId: flow.trackId, lapTimeMs: lapMs, driverId: flow.playerDriverId, assists: flow.assists })
+            .then(fetchRank)
+            .then(showSaved)
+            .catch(showError);
+        }
       }
       return;
     }

@@ -111,6 +111,14 @@ export interface CarSnapshot {
   isGhost: boolean;
 }
 
+/** One lap in Track Time free driving: a clean lap time, or why the lap did not count. */
+export interface LapLogEntry {
+  lap: number;
+  time: number | null;
+  valid: boolean;
+  note: string;
+}
+
 export interface PlayerSnapshot {
   position: number;
   speedKmh: number;
@@ -133,6 +141,8 @@ export interface PlayerSnapshot {
   lapTime: number;
   lastLap: number | null;
   bestLap: number | null;
+  /** Track Time only: every lap in this run, with clean laps and rejected laps. */
+  lapLog: LapLogEntry[];
   gapAheadText: string;
   gapBehindText: string;
   penaltySeconds: number;

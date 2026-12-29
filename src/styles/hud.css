@@ -164,6 +164,30 @@
 }
 .pw-chips b { font-family: var(--body); font-size: 0.58rem; font-weight: 700; color: #e9eef6; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 
+/* Track Time lap list: same place as the pit wall, shown only in free driving. */
+.tt-hud {
+  position: absolute; left: 50%; bottom: calc(42px + var(--safe-bottom)); transform: translateX(-50%);
+  width: clamp(270px, 32vw, 440px); z-index: 4; pointer-events: none;
+  border-radius: 16px; padding: 9px 11px 10px; display: flex; flex-direction: column; gap: 6px;
+}
+.tt-hud[hidden] { display: none !important; }
+.tt-hud-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tt-hud-title { font-family: var(--display); font-weight: 900; font-size: 0.94rem; letter-spacing: 0.06em; line-height: 1; white-space: nowrap; }
+.tt-hud-sub { font-size: 0.46rem; font-weight: 700; color: var(--green); text-align: right; letter-spacing: 0.04em; line-height: 1.2; }
+.tt-hud-rows { display: flex; flex-direction: column; gap: 4px; max-height: 148px; overflow: hidden; }
+.tt-hud-row {
+  display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  padding: 4px 7px; border-radius: 8px; background: rgba(255, 255, 255, 0.045); border: 1px solid var(--line);
+}
+.tt-hud-row.is-best { border-color: rgba(46, 230, 166, 0.42); background: rgba(46, 230, 166, 0.09); }
+.tt-hud-row.is-invalid { border-color: rgba(255, 207, 74, 0.35); background: rgba(255, 207, 74, 0.07); }
+.tt-hud-lap { font-family: var(--mono); font-size: 0.54rem; font-weight: 700; color: var(--dim); }
+.tt-hud-time { font-family: var(--mono); font-size: 0.74rem; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
+.tt-hud-row.is-invalid .tt-hud-time { color: #ffcf4a; font-size: 0.62rem; letter-spacing: 0.03em; }
+.tt-hud-tag { font-family: var(--display); font-size: 0.46rem; font-weight: 800; letter-spacing: 0.06em; padding: 2px 5px; border-radius: 4px; background: rgba(46, 230, 166, 0.18); color: #9dffdc; white-space: nowrap; }
+.tt-hud-row.is-invalid .tt-hud-tag { background: rgba(255, 207, 74, 0.16); color: #ffd76a; font-size: 0.44rem; white-space: normal; text-align: right; line-height: 1.15; }
+.tt-hud-empty { font-size: 0.62rem; color: var(--dim); font-weight: 600; padding: 8px; border: 1px dashed var(--line-strong); border-radius: 8px; text-align: center; }
+
 .radio-stack { display: flex; flex-direction: column; gap: 5px; align-items: stretch; pointer-events: none; }
 .radio-msg {
   display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 10px;

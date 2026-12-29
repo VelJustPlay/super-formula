@@ -262,3 +262,19 @@
   body.touch-device .tc-action { height: 40px; min-width: 52px; padding: 0 7px; font-size: 0.6rem; }
   body.touch-device .tc-boost { min-width: 88px; }
 }
+
+/* Track Time lap list follows the pit wall on small screens. */
+@media (max-width: 640px) {
+  body.touch-device .tt-hud {
+    top: auto; bottom: calc(152px + var(--safe-bottom)); left: 50%; transform: translateX(-50%);
+    width: calc(100% - 16px); max-width: 374px; padding: 5px 8px 6px; gap: 3px; border-radius: 12px;
+  }
+  body.touch-device .tt-hud-rows { max-height: 78px; }
+}
+@media (max-height: 430px) and (orientation: landscape) {
+  body.touch-device .tt-hud {
+    top: calc(6px + var(--safe-top)); bottom: auto; left: 50%; transform: translateX(-50%);
+    width: min(250px, 30vw); padding: 4px 7px 5px; gap: 2px; border-radius: 10px;
+  }
+  body.touch-device .tt-hud-rows { max-height: 64px; }
+}

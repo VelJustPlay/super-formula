@@ -19,6 +19,7 @@ import type {
   CarSnapshot,
   Controls,
   EngineConfig,
+  LapLogEntry,
   MessageSpeaker,
   PlayerSnapshot,
   QualiSegmentResult,
@@ -172,6 +173,8 @@ export class RaceEngine {
   readonly renderer!: Renderer;
   readonly fxQueue: FxEvent[] = [];
   messages: SessionMessage[] = [];
+  /** Track Time only: lap history for the HUD and the result screen. */
+  private lapLog: LapLogEntry[] = [];
 
   phase: 'prestart' | 'lights' | 'racing' | 'finished' = 'prestart';
   paused = false;
@@ -764,6 +767,7 @@ export class RaceEngine {
       car.lapMaxSpeed = 0;
       car.lapCheat = false;
     }
+    this.lapLog = [];
     this.addMessage('LIGHTS OUT — GO, GO, GO!', 'flag', 'mechanic');
     this.addMessage('GREEN FLAG — LAP 1', 'info', 'control');
     this.callbacks.onFx?.('lights');
@@ -1849,6 +1853,20 @@ export class RaceEngine {
         }
       }
 
+      // Track Time: keep every lap for the HUD list, plus the reason a lap did not count.
+      if (car.isPlayer && this.config.freeDrive) {
+        const notes: Record<string, string> = {
+          cut: 'TRACK LIMITS',
+          speed: 'SPEED ABOVE CAR LIMIT',
+          track: 'INVALID MOVEMENT',
+          time: 'LAP TIME NOT POSSIBLE',
+        };
+        this.lapLog.push(valid
+          ? { lap: lapNumber, time: lapTime, valid: true, note: '' }
+          : { lap: lapNumber, time: null, valid: false, note: notes[invalidReason] || 'NOT COUNTED' });
+        if (this.lapLog.length > 30) this.lapLog = this.lapLog.slice(-30);
+      }
+
       // Reset for the next lap.
       if (cutRules) car.lapCuts = 0;
       car.lapMaxSpeed = car.v;
@@ -2660,6 +2678,7 @@ export class RaceEngine {
       lapTime,
       lastLap: p.lastLap,
       bestLap: p.bestLap,
+      lapLog: this.config.freeDrive ? this.lapLog.slice(-10).map((e) => ({ ...e })) : [],
       gapAheadText: p.gapAheadText,
       gapBehindText: p.gapBehindText,
       penaltySeconds: p.penaltySeconds,

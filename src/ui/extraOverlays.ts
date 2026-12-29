@@ -1,6 +1,7 @@
 import type { TrackDef } from '../data/tracks';
 import { DRIVER_MAP, TEAM_MAP } from '../data/teams';
 import { formatLapTime, formatClock, escapeHtml, flagBadge } from '../core/format';
+import type { LapLogEntry } from '../game/types';
 import { icon } from './icons';
 
 export interface TrackTimeResultArgs {
@@ -11,11 +12,13 @@ export interface TrackTimeResultArgs {
   newPersonalBest: boolean;
   /** How many laps the player completed before ending the free drive. */
   lapsCompleted?: number;
+  /** Every lap in this run, with clean and rejected laps. */
+  lapLog?: LapLogEntry[];
   loggedIn: boolean;
   configured: boolean;
 }
 
-/** Result of one Track Time run. The leaderboard is saved from here. */
+/** Result of one Track Time run: the best clean lap and every lap time from the run. */
 export function trackTimeResultMarkup(a: TrackTimeResultArgs): string {
   const driver = DRIVER_MAP[a.driverId];
   const team = driver ? TEAM_MAP[driver.teamId] : null;
@@ -31,6 +34,21 @@ export function trackTimeResultMarkup(a: TrackTimeResultArgs): string {
   } else {
     status = `${icon('clock')}<span>Saving your best lap to the Track Time leaderboard…</span>`;
   }
+  const log = a.lapLog ?? [];
+  const cleanCount = log.filter((e) => e.valid && e.time != null).length;
+  const lapList = log.length ? `
+      <div class="tt-res-laps" aria-label="Lap times from this run">
+        <h4>LAP TIMES · CLEAN LAPS SAVE TO THE LEADERBOARD AUTOMATICALLY</h4>
+        <div class="tt-res-lap-rows">
+          ${log.map((e) => {
+            if (!e.valid || e.time == null) {
+              return `<div class="tt-res-lap is-invalid"><span class="lap-no">LAP ${e.lap}</span><span class="lap-time">NOT COUNTED</span><span class="lap-tag">${escapeHtml(e.note || 'INVALID')}</span></div>`;
+            }
+            const isBest = a.bestLap != null && Math.abs(e.time - a.bestLap) < 1e-6;
+            return `<div class="tt-res-lap${isBest ? ' is-best' : ''}"><span class="lap-no">LAP ${e.lap}</span><span class="lap-time">${formatLapTime(e.time)}</span><span class="lap-tag">${isBest ? 'BEST' : 'CLEAN'}</span></div>`;
+          }).join('')}
+        </div>
+      </div>` : '';
   return `
     <div class="overlay-card results-overlay tt-result-overlay" role="dialog" aria-modal="true" aria-label="Track Time result">
       <header class="overlay-head results-head">
@@ -48,11 +66,12 @@ export function trackTimeResultMarkup(a: TrackTimeResultArgs): string {
           <em>${a.bestLap != null ? (a.newPersonalBest ? 'NEW PERSONAL BEST · VALID LAP' : 'BEST VALID LAP') : 'NO VALID LAP'}</em>
         </div>
         <div class="tt-res-stats">
-          <span>Total run time <b>${formatClock(Math.floor(a.raceTime))}</b></span>
-          <span>Laps completed <b>${a.lapsCompleted ?? 0}</b></span>
+          <span>Laps driven <b>${log.length || (a.lapsCompleted ?? 0)}</b></span>
+          <span>Clean laps <b>${log.length ? cleanCount : (a.bestLap != null ? 1 : 0)}</b></span>
           <span>Tyres <b>Soft · no wear</b></span>
         </div>
       </div>
+      ${lapList}
       <p class="tt-submit-status" id="tt-submit-status">${status}</p>
       <div class="overlay-actions results-actions">
         <button class="btn btn-ghost" type="button" data-action="quit-menu">${icon('home')}MAIN MENU</button>

@@ -1,6 +1,6 @@
-import type { SessionSnapshot, SessionMessage } from '../game/types';
+import type { SessionSnapshot, SessionMessage, LapLogEntry } from '../game/types';
 import { TYRES } from '../game/tyres';
-import { formatClock, formatLapTime } from '../core/format';
+import { formatClock, formatLapTime, escapeHtml } from '../core/format';
 import { Leaderboard } from './leaderboard';
 import { Minimap } from './minimap';
 import { HudEditor } from './hudEditor';
@@ -90,6 +90,14 @@ export function hudMarkup(): string {
         <span>GAP <b id="pw-gap">—</b></span>
       </div>
       <div class="radio-stack" id="radio-stack" aria-live="polite"></div>
+    </div>
+
+    <div class="tt-hud glass" id="tt-hud" hidden aria-label="Track Time lap times">
+      <div class="tt-hud-head">
+        <span class="tt-hud-title">LAP TIMES</span>
+        <span class="tt-hud-sub" id="tt-hud-sub"></span>
+      </div>
+      <div class="tt-hud-rows" id="tt-hud-rows"></div>
     </div>
 
     <div class="hud-minimap glass" id="minimap-card">
@@ -254,6 +262,11 @@ export class Hud {
   private lapTime = byId('hud-lap-time');
   private lastLap = byId('hud-last-lap');
   private bestLap = byId('hud-best-lap');
+  private pitwall = byId('pitwall');
+  private ttHud = byId('tt-hud');
+  private ttHudSub = byId('tt-hud-sub');
+  private ttHudRows = byId('tt-hud-rows');
+  private ttKey = '';
   private stratDot = byId('strat-dot');
   private stratLetter = byId('strat-tyre-letter');
   private stratUsed = byId('strat-used');
@@ -326,6 +339,16 @@ export class Hud {
     this.leaderboard.reset();
     this.minimap.setTrack(trackId);
     this.root.classList.remove('is-blue', 'mode-quali');
+    this.ttKey = '';
+    this.ttHud.hidden = true;
+    this.pitwall.hidden = false;
+    setText(this.ttHudSub, '');
+    this.ttHudRows.innerHTML = '';
+  }
+
+  /** Text under "LAP TIMES": the auto-save state for this Track Time run. */
+  setTrackTimeStatus(text: string): void {
+    setText(this.ttHudSub, text);
   }
 
   show(): void {
@@ -352,6 +375,8 @@ export class Hud {
     this.lastSnap = snap;
     const p = snap.player;
     const isQuali = snap.mode === 'quali';
+    /** Track Time free driving: no lap limit and no pit wall. */
+    const freeDrive = !isQuali && snap.totalLaps === 0;
     const playerCar = snap.cars.find((c) => c.isPlayer);
 
     this.root.classList.toggle('mode-quali', isQuali);
@@ -377,7 +402,9 @@ export class Hud {
       // Free driving (Track Time) has no lap limit, so show only the current lap.
       setText(this.lapSep, snap.totalLaps > 0 ? '/' : '');
       setText(this.lapsTotal, snap.totalLaps > 0 ? String(snap.totalLaps) : '');
-      setText(this.clock, formatClock(Math.floor(snap.raceTime)));
+      // Track Time: the clock shows your best clean lap (the leaderboard time), not the total run time.
+      if (freeDrive) setText(this.clock, p.bestLap != null ? `BEST ${formatLapTime(p.bestLap)}` : 'BEST —');
+      else setText(this.clock, formatClock(Math.floor(snap.raceTime)));
       this.clock.classList.remove('is-urgent');
     }
 
@@ -521,6 +548,11 @@ export class Hud {
     setText(this.lastLap, formatLapTime(p.lastLap));
     setText(this.bestLap, formatLapTime(p.bestLap));
 
+    // Track Time: show the lap list in the place of the pit wall.
+    this.pitwall.hidden = freeDrive;
+    this.ttHud.hidden = !freeDrive;
+    if (freeDrive) this.renderTrackTimeLaps(p.lapLog, p.bestLap);
+
     // Strategy buttons.
     const noPit = isQuali || p.cutMode;
     const nextTyre = noPit ? p.tyre : p.pitTyreNext;
@@ -596,6 +628,25 @@ export class Hud {
     // Optional body-level class for qualifying tint.
     const bodyKey = `${isQuali ? 'q' : 'r'}`;
     if (bodyKey !== this.lastBodyKey) this.lastBodyKey = bodyKey;
+  }
+
+  /** Track Time lap list: newest first, with clean and rejected laps. */
+  private renderTrackTimeLaps(log: LapLogEntry[], bestLap: number | null): void {
+    const last = log[log.length - 1];
+    const key = `${log.length}|${last ? `${last.lap}|${last.valid ? 1 : 0}|${last.time ?? ''}` : ''}|${bestLap ?? ''}`;
+    if (key === this.ttKey) return;
+    this.ttKey = key;
+    if (!log.length) {
+      this.ttHudRows.innerHTML = '<div class="tt-hud-empty">NO LAPS YET — CROSS THE LINE TO SET A LAP</div>';
+      return;
+    }
+    this.ttHudRows.innerHTML = log.slice(-5).reverse().map((e) => {
+      if (!e.valid || e.time == null) {
+        return `<div class="tt-hud-row is-invalid"><span class="tt-hud-lap">LAP ${e.lap}</span><span class="tt-hud-time">NOT COUNTED</span><span class="tt-hud-tag">${escapeHtml(e.note || 'INVALID')}</span></div>`;
+      }
+      const isBest = bestLap != null && Math.abs(e.time - bestLap) < 1e-6;
+      return `<div class="tt-hud-row${isBest ? ' is-best' : ''}"><span class="tt-hud-lap">LAP ${e.lap}</span><span class="tt-hud-time">${formatLapTime(e.time)}</span><span class="tt-hud-tag">${isBest ? 'BEST' : 'VALID'}</span></div>`;
+    }).join('');
   }
 
   private renderMessages(messages: SessionMessage[]): void {

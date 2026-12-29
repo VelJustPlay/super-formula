@@ -226,6 +226,17 @@
 .tt-res-stats { display: flex; flex-direction: column; gap: 7px; }
 .tt-res-stats span { display: flex; justify-content: space-between; gap: 10px; font-size: 0.72rem; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: 6px; }
 .tt-res-stats b { color: #fff; text-align: right; }
+.tt-res-laps { margin: 0 clamp(14px, 2.2vw, 24px) 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: #0e1520; }
+.tt-res-laps h4 { font-family: var(--display); font-weight: 800; font-size: 0.68rem; letter-spacing: 0.07em; color: var(--muted); margin: 0 0 8px; }
+.tt-res-lap-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 10px; max-height: 148px; overflow-y: auto; }
+.tt-res-lap { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.035); border: 1px solid var(--line); }
+.tt-res-lap .lap-no { font-family: var(--mono); font-size: 0.56rem; font-weight: 700; color: var(--dim); }
+.tt-res-lap .lap-time { font-family: var(--mono); font-size: 0.78rem; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
+.tt-res-lap .lap-tag { font-family: var(--display); font-size: 0.48rem; font-weight: 800; letter-spacing: 0.06em; padding: 2px 5px; border-radius: 4px; background: rgba(46, 230, 166, 0.16); color: #9dffdc; white-space: nowrap; }
+.tt-res-lap.is-best { border-color: rgba(46, 230, 166, 0.42); background: rgba(46, 230, 166, 0.08); }
+.tt-res-lap.is-invalid { border-color: rgba(255, 207, 74, 0.32); background: rgba(255, 207, 74, 0.06); }
+.tt-res-lap.is-invalid .lap-time { color: #ffcf4a; font-size: 0.64rem; letter-spacing: 0.03em; }
+.tt-res-lap.is-invalid .lap-tag { background: rgba(255, 207, 74, 0.15); color: #ffd76a; white-space: normal; text-align: right; line-height: 1.15; }
 .tt-submit-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 clamp(14px, 2.2vw, 24px) 8px; padding: 10px 12px; border-radius: 11px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.035); font-size: 0.8rem; color: #c9d3e1; line-height: 1.45; }
 .tt-submit-status .ico { color: var(--cyan); flex-shrink: 0; }
 .tt-submit-status .btn { margin-left: auto; }
@@ -248,6 +259,7 @@
 .or-best, .or-result { font-family: var(--mono); font-weight: 700; font-size: 0.78rem; color: #dfe7f2; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
   .tt-res-hero { grid-template-columns: 1fr; }
+  .tt-res-lap-rows { grid-template-columns: 1fr; }
   .online-res-head, .online-res-row { grid-template-columns: 28px minmax(0, 1fr) 76px; }
   .online-res-head span:nth-child(3), .or-best { display: none; }
 }

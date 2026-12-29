@@ -51,7 +51,7 @@ export function menuMarkup(save: SaveData, account: { username: string | null; c
           <div class="menu-cta-split">
             <button class="btn btn-secondary btn-hero" id="btn-tracktime" type="button">
               ${icon('clock')}
-              <span><b>TRACK TIME</b><small>3-lap time attack · leaderboard</small></span>
+              <span><b>TRACK TIME</b><small>Free driving · lap leaderboard</small></span>
             </button>
             <button class="btn btn-secondary btn-hero" id="btn-online" type="button">
               ${icon('grid')}
