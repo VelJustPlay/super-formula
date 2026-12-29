@@ -48,8 +48,8 @@ interface GeoFile {
 
 const GEO = (geo as unknown as GeoFile).tracks;
 const SPEED_TOP = 112;
-const LAT_A = 26;
-const LAT_B = 0.0024;
+const LAT_A = 28.5;
+const LAT_B = 0.0026;
 
 export class Track {
   readonly def: TrackDef;

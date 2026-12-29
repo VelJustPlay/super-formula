@@ -4,8 +4,8 @@ import { ENGINE_TOP_SPEED } from './antiCheat';
 import type { Track } from './track';
 
 /** Car lateral-grip constants. The player car and the rival cars use the same values. */
-export const CAR_LAT_A = 26;
-export const CAR_LAT_B = 0.0024;
+export const CAR_LAT_A = 28.5;
+export const CAR_LAT_B = 0.0026;
 
 /** One rival driver's personal racing line: corner style, centre bias and a slow weave. */
 export interface AiLine {

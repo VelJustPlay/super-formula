@@ -926,7 +926,9 @@ export class RaceEngine {
     const wet = this.wetness;
     const brakeDecel = ctrl.brake * BRAKE_DECEL * (offTrack ? 0.7 : 1) * (suit > 0.85 ? 1 : 0.88) * (1 - 0.12 * wet);
     let accel = engine - drag - brakeDecel;
-    if (ratio > 1.08) accel -= Math.min(8, (ratio - 1.08) * 2.2) * (1 + 0.9 * wet);
+    // Very light scrub only when the driver asks for much more than the grip allows.
+    // The car keeps its speed in a corner and can still gain speed there.
+    if (ratio > 1.15) accel -= Math.min(1.5, (ratio - 1.15) * 0.7) * (1 + 0.6 * wet);
     const newV = clamp(v + accel * dt, 0, TOP_SPEED);
     return { newV, ratio };
   }
