@@ -8,6 +8,7 @@ Super Formula is a top-down 2D racing game for PC, phone and tablet. You sit abo
 
 - **Top-down racing** on 24 real circuits (based on real geo coordinates) with kerbs, gravel, pit lanes along the main straight, grandstands, pit boards, marshal posts and a start/finish gantry.
 - **The 2026 grid:** 11 teams and 22 drivers with team colours, helmets, car numbers and performance levels.
+- **Smart rival drivers:** every rival plans ahead for corners, braking points and traffic. They can pass, defend or lift, each uses its own racing line, and they drive with the same car physics as you.
 - **Two ways to race:**
   - **Quick Race** – simulated qualifying sets the grid, then straight to the race.
   - **Grand Prix Weekend** – live Q1 → Q2 → Q3 qualifying (16 → 10 → pole shootout), then the race from your grid slot.

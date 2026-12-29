@@ -1,12 +1,12 @@
 import { DRIVERS, DRIVER_MAP, TEAM_MAP, teamPaceFactor, type Driver, type Team } from '../data/teams';
 import { buildTrack, Track, type AeroZone } from './track';
+import { aiLineOffsetAt, cornerSpeedAt, createAiLine, prepareAiLine, CAR_LAT_A as LAT_A, CAR_LAT_B as LAT_B, type AiLine } from './ai';
 import { ENGINE_TOP_SPEED, lapSpeedOk, lapTimeOk, stepDistanceOk } from './antiCheat';
 import { GHOST_HZ, MAX_GHOST_LAP, ghostPoseAt, isUsableGhost, packLapGhost } from './ghost';
 import { Renderer } from './renderer';
 import {
   baseTyreGrip,
   TYRES,
-  tyrePaceMultiplier,
   tyreSuitability,
   wearPerLap,
   type Compound,
@@ -47,6 +47,23 @@ export interface EngineCallbacks {
   onFx?: (kind: FxKind, strength?: number) => void;
   /** Track Time: a clean lap was completed and recorded as a ghost candidate. */
   onGhostLap?: (ghost: LapGhost) => void;
+}
+
+interface AiBrainState {
+  line: AiLine;
+  /** Side of the car ahead that this driver is using to pass (0 = no pass). */
+  passSide: number;
+  passD: number;
+  passUntil: number;
+  /** Countdown to the next look-ahead plan. */
+  thinkIn: number;
+  targetSpeed: number;
+  throttle: number;
+  brake: number;
+  useOvertake: boolean;
+  laneTarget: number;
+  steer: number;
+  stuckTime: number;
 }
 
 export interface CarState {
@@ -157,10 +174,12 @@ const STEP = 1 / 120;
 const PIT_LIMIT = 22.22; // 80 km/h
 const ENGINE_POWER = 19;
 const TOP_REF = 112;
-const LAT_A = 26;
-const LAT_B = 0.0024;
 const BRAKE_DECEL = 36;
 const TOP_SPEED = ENGINE_TOP_SPEED;
+/** Rivals plan their braking with a small reserve, so they reach the corner at the right speed. */
+const AI_PLAN_BRAKE = BRAKE_DECEL * 0.78;
+/** Rivals think about corners and traffic this many times per second. */
+const AI_THINK_HZ = 30;
 
 export class RaceEngine {
   readonly config: EngineConfig;
@@ -219,6 +238,7 @@ export class RaceEngine {
   private assistThrottle = 0;
   readonly smooth: Controls = { throttle: 0, brake: 0, steer: 0, overtake: false };
   private falseStartRecorded = false;
+  private readonly aiStates = new Map<CarState, AiBrainState>();
   private readonly qualiPlanByDriver = new Map<string, { attempts: { at: number; time: number }[]; next: number; best: number }>();
   private readonly qualiLaps: Record<string, number> = {};
   private lastOvertakeMsgZone = -1;
@@ -310,6 +330,24 @@ export class RaceEngine {
     this.assistThrottle = a === 'full' ? 1 : 0;
   }
 
+  /** Each rival starts with its own line and a fresh plan. */
+  private makeAiState(driverId: string, slot: number): AiBrainState {
+    return {
+      line: prepareAiLine(createAiLine(`${this.seed}:line:${driverId}:${slot}`), this.track),
+      passSide: 0,
+      passD: 0,
+      passUntil: 0,
+      thinkIn: 0,
+      targetSpeed: 0,
+      throttle: 0,
+      brake: 0,
+      useOvertake: false,
+      laneTarget: 0,
+      steer: 0,
+      stuckTime: 0,
+    };
+  }
+
   /** Full assists let the car drive itself. Used for crew calls, track limits and light contact. */
   get fullAssist(): boolean {
     return this.config.assists === 'full';
@@ -397,6 +435,7 @@ export class RaceEngine {
         }
       }
       this.cars.push(car);
+      if (!car.isPlayer) this.aiStates.set(car, this.makeAiState(driver.id, slotIdx));
     });
     // Online rivals: semi-transparent ghost cars. Their positions come from Realtime messages.
     const fallbackDriver = DRIVER_MAP[this.config.playerDriverId] ?? DRIVERS[0];
@@ -483,6 +522,8 @@ export class RaceEngine {
         car.angle = pos.angle;
         car.idxHint = Math.floor(s0 / this.track.ds) % this.track.N;
         car.v = this.track.speedAt(s0) * car.ghostFactor * 0.95;
+        // Rivals in qualifying also use their own racing line.
+        this.aiStates.set(car, this.makeAiState(driver.id, ghostIndex + 100));
       }
       this.cars.push(car);
     }
@@ -835,6 +876,61 @@ export class RaceEngine {
     car.v = Number.isFinite(car.v) ? clamp(car.v, 0, 30) : 0;
   }
 
+  /**
+   * One physics step for a car: steering, grip, engine, brakes, drag and ERS.
+   * The player's car and every rival car use this same function.
+   */
+  private advanceCarPhysics(car: CarState, dt: number, ctrl: Controls, offTrack: boolean): { newV: number; ratio: number } {
+    const T = this.track;
+    const v = car.v;
+    const inZone = T.zoneAtS(car.s);
+    this.trackZoneState(car, inZone);
+
+    // Steering angle and yaw.
+    const teamFactor = car.isPlayer ? this.teamFactor : teamPaceFactor(car.team.id);
+    const wearGrip = this.mode === 'quali' ? 1 : baseTyreGrip(car.tyreWear);
+    const suit = tyreSuitability(car.tyre, this.wetness);
+    const progressFrac = this.mode === 'race' && this.totalLaps > 0 ? clamp(car.dist / (this.totalLaps * T.L), 0, 1) : 0;
+    const fuelMult = this.mode === 'race' ? 0.992 + 0.008 * progressFrac : 1;
+    const damageMult = 1 - 0.1 * car.damage;
+    const gripMult = teamFactor * wearGrip * suit * fuelMult * damageMult;
+    const surfaceGrip = offTrack ? 0.84 : 1;
+    const maxLat = (LAT_A + LAT_B * v * v) * gripMult * surfaceGrip;
+    // Less steering lock at high speed: full lock still corners at the grip limit, but
+    // small inputs are calmer at 300 km/h.
+    // More steering lock: the car can turn its wheels further at every speed.
+    const maxSteerAngle = 0.80 / (1 + v * 0.045);
+    const desiredYaw = (v / 3.6) * Math.tan(clamp(ctrl.steer, -1, 1) * maxSteerAngle);
+    const gripYaw = maxLat / Math.max(v, 5);
+    const yawRate = clamp(desiredYaw, -gripYaw, gripYaw);
+    const ratio = Math.abs(desiredYaw) / (gripYaw + 1e-6);
+    car.angle = wrapAngle(car.angle + yawRate * dt);
+
+    // Active aero + Overtake Mode.
+    const straight = inZone !== null && ctrl.brake < 0.2 && v > 12 && car.v < TOP_REF;
+    car.straightMode = straight;
+    const eligible = this.overtakeEligibility(car, inZone);
+    car.overtakeEligible = eligible;
+    const active = eligible && ctrl.overtake && car.ers > 0.02 && v > 15 && ctrl.brake < 0.2;
+    car.overtakeActive = active;
+    this.updateERS(car, dt, active, ctrl.brake);
+
+    // Longitudinal forces.
+    const traction = 0.72 + 0.28 * suit * wearGrip;
+    let engine = ENGINE_POWER * teamFactor * fuelMult * traction * damageMult * (car.engineTrouble ? 0.82 : 1) * (straight ? 1.06 : 1) * Math.max(0, 1 - v / TOP_REF) * ctrl.throttle;
+    if (active) engine += 4.0 * teamFactor * traction;
+    if (offTrack) engine *= 0.72;
+    const drag = 0.25 + (straight ? 0.000065 : 0.00013) * v * v + (offTrack ? 0.5 + 0.035 * v : 0);
+    // Rain: the car slides more and brakes later. The tyres give less grip and the car
+    // loses more speed when the driver asks for more than the grip allows.
+    const wet = this.wetness;
+    const brakeDecel = ctrl.brake * BRAKE_DECEL * (offTrack ? 0.7 : 1) * (suit > 0.85 ? 1 : 0.88) * (1 - 0.12 * wet);
+    let accel = engine - drag - brakeDecel;
+    if (ratio > 1.08) accel -= Math.min(8, (ratio - 1.08) * 2.2) * (1 + 0.9 * wet);
+    const newV = clamp(v + accel * dt, 0, TOP_SPEED);
+    return { newV, ratio };
+  }
+
   private stepPlayer(dt: number): void {
     const car = this.player;
     if (car.finished || car.retired) return;
@@ -884,7 +980,6 @@ export class RaceEngine {
     const prevX = car.x;
     const prevY = car.y;
     const prevDist = car.dist;
-    const inZone = this.track.zoneAtS(car.s);
     const offTrack = Math.abs(car.d) > this.track.halfWidthAt(car.dist) + 0.15;
     const ctrl = this.smooth;
     let brake = ctrl.brake;
@@ -935,48 +1030,9 @@ export class RaceEngine {
       }
     }
 
-    // Steering angle and yaw.
-    const wearGrip = this.mode === 'quali' ? 1 : baseTyreGrip(car.tyreWear);
-    const suit = tyreSuitability(car.tyre, this.wetness);
-    const progressFrac = this.mode === 'race' && this.totalLaps > 0 ? clamp(car.dist / (this.totalLaps * this.track.L), 0, 1) : 0;
-    const fuelMult = this.mode === 'race' ? 0.992 + 0.008 * progressFrac : 1;
-    const damageMult = 1 - 0.1 * car.damage;
-    const gripMult = this.teamFactor * wearGrip * suit * fuelMult * damageMult;
-    const surfaceGrip = offTrack ? 0.84 : 1;
-    const maxLat = (LAT_A + LAT_B * v * v) * gripMult * surfaceGrip;
-    // Less steering lock at high speed: full lock still corners at the grip limit, but
-    // small inputs are calmer at 300 km/h.
-    // More steering lock: the car can turn its wheels further at every speed.
-    const maxSteerAngle = 0.80 / (1 + v * 0.045);
-    const desiredYaw = (v / 3.6) * Math.tan(steerInput * maxSteerAngle);
-    const gripYaw = maxLat / Math.max(v, 5);
-    const yawRate = clamp(desiredYaw, -gripYaw, gripYaw);
-    const ratio = Math.abs(desiredYaw) / (gripYaw + 1e-6);
-    car.angle = wrapAngle(car.angle + yawRate * dt);
-
-    // Active aero + Overtake Mode.
-    this.trackZoneState(car, inZone);
-    const straight = inZone !== null && brake < 0.2 && v > 12 && car.v < TOP_REF;
-    car.straightMode = straight;
-    const eligible = this.overtakeEligibility(car, inZone);
-    car.overtakeEligible = eligible;
-    const active = eligible && ctrl.overtake && car.ers > 0.02 && v > 15 && brake < 0.2;
-    car.overtakeActive = active;
-    this.updateERS(car, dt, active, brake);
-
-    // Longitudinal forces.
-    const traction = 0.72 + 0.28 * suit * wearGrip;
-    let engine = ENGINE_POWER * this.teamFactor * fuelMult * traction * damageMult * (car.engineTrouble ? 0.82 : 1) * (straight ? 1.06 : 1) * Math.max(0, 1 - v / TOP_REF) * throttle;
-    if (active) engine += 4.0 * this.teamFactor * traction;
-    if (offTrack) engine *= 0.72;
-    const drag = 0.25 + (straight ? 0.000065 : 0.00013) * v * v + (offTrack ? 0.5 + 0.035 * v : 0);
-    // Rain: the car slides more and brakes later. The tyres give less grip and the car
-    // loses more speed when the driver asks for more than the grip allows.
-    const wet = this.wetness;
-    const brakeDecel = brake * BRAKE_DECEL * (offTrack ? 0.7 : 1) * (suit > 0.85 ? 1 : 0.88) * (1 - 0.12 * wet);
-    let accel = engine - drag - brakeDecel;
-    if (ratio > 1.08) accel -= Math.min(8, (ratio - 1.08) * 2.2) * (1 + 0.9 * wet);
-    const newV = clamp(v + accel * dt, 0, TOP_SPEED);
+    // Steering, grip, engine, brakes and ERS use the same physics as every rival car.
+    const phys = this.advanceCarPhysics(car, dt, { throttle, brake, steer: steerInput, overtake: ctrl.overtake }, offTrack);
+    const newV = phys.newV;
     // Anti-cheat: remember the fastest speed of this lap. The speed before the step
     // is included, so a speed injected from outside the physics is also caught.
     car.lapMaxSpeed = Math.max(car.lapMaxSpeed, v, newV);
@@ -1049,12 +1105,18 @@ export class RaceEngine {
         // damage is too high, the car is out of the race.
         const dmg = clamp((impact - 5) * 0.016, 0, 0.4);
         car.damage += dmg;
-        this.shake = Math.max(this.shake, clamp(impact * 0.06, 0.2, 1.4));
         this.fxQueue.push({ type: 'sparks', x: car.x, y: car.y, angle: car.angle, strength: clamp(impact / 15, 0.3, 1.2) });
-        this.callbacks.onFx?.('impact', clamp(impact / 20, 0.2, 1));
-        if (this.mode === 'race' && (impact > 26 || car.damage >= 1)) {
+        if (car.isPlayer) {
+          this.shake = Math.max(this.shake, clamp(impact * 0.06, 0.2, 1.4));
+          this.callbacks.onFx?.('impact', clamp(impact / 20, 0.2, 1));
+          if (this.mode === 'race' && (impact > 26 || car.damage >= 1)) {
+            car.damage = 1;
+            this.retireCar(car, 'Crash');
+          }
+        } else if (this.mode === 'race' && (impact > 32 || car.damage >= 1)) {
+          // A rival crash is reported through the normal retirement message and yellow flag.
           car.damage = 1;
-          this.retireCar(car, 'Crash');
+          this.retireCar(car, 'Accident');
         }
       } else {
         this.fxQueue.push({ type: 'sparks', x: car.x, y: car.y, angle: car.angle, strength: 0.25 });
@@ -1179,7 +1241,8 @@ export class RaceEngine {
     car.v = approach(car.v, target, dt * (target > car.v ? 8 : 25));
     car.dist += car.v * dt;
     const ns = mod(car.dist, this.track.L);
-    const d = this.track.racingOffsetAt(ns);
+    const st = this.aiStates.get(car);
+    const d = st ? aiLineOffsetAt(st.line, this.track, ns) : this.track.racingOffsetAt(ns);
     const pos = this.track.posAt(ns, d);
     car.s = ns;
     car.d = d;
@@ -1210,6 +1273,8 @@ export class RaceEngine {
 
     // A mistake in progress: spin, off-track moment or crash.
     if (this.raceTime < car.spinUntil && !car.inPit) {
+      const spinState = this.aiStates.get(car);
+      if (spinState) spinState.steer = 0;
       this.stepSpin(car, dt);
       return;
     }
@@ -1222,163 +1287,347 @@ export class RaceEngine {
 
     const T = this.track;
     const L = T.L;
-    const prevBefore = car.dist;
-    const s = mod(car.dist, L);
-    car.s = s;
-    const inZone = T.zoneAtS(s);
-    this.trackZoneState(car, inZone);
-    const eligible = this.overtakeEligibility(car, inZone);
-    car.overtakeEligible = eligible;
-    const active = eligible && car.ers > 0.14 && car.v > 14;
-    car.overtakeActive = active;
-    this.updateERS(car, dt, active, car.v > 1 && car.v > T.speedAt(s) * car.aiPaceFactor * 0.93 ? 0.5 : 0.0);
+    let st = this.aiStates.get(car);
+    if (!st) {
+      st = this.makeAiState(car.driver.id, car.gridPosition);
+      this.aiStates.set(car, st);
+    }
+    if (!Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) {
+      this.recoverAI(car, st);
+    }
+    if (!Number.isFinite(car.v) || car.v < 0) car.v = 0;
 
-    const baseLine = T.racingOffsetAt(s);
+    const prevInfo = T.nearest(car.x, car.y, car.idxHint);
+    car.idxHint = prevInfo.idx;
+    car.s = prevInfo.s;
+    car.d = prevInfo.d;
+    const prevS = car.s;
+    const prevDist = car.dist;
+    const s = prevS;
+    const offTrack = Math.abs(car.d) > T.halfWidthAt(car.dist) + 0.15;
+
     // Pit strategy: ask for the stop at the start of the planned lap.
     if (this.mode === 'race' && !car.boxRequested && car.nextPitLap !== Infinity && car.lapsCompleted + 1 >= car.nextPitLap && s < T.pitEntryS - 40) {
       car.boxRequested = true;
       car.nextTyre = this.suggestNextTyre(car, car.tyre, false);
     }
 
-    // Target speed for this point of the track.
-    const progressFrac = clamp(car.dist / (this.totalLaps * L), 0, 1);
-    const fuelMult = 0.992 + 0.008 * progressFrac;
-    const tyreMult = this.mode === 'race' ? tyrePaceMultiplier(car.tyre, car.tyreWear, this.wetness) : tyrePaceMultiplier(car.tyre, 0, this.wetness);
-    let target = T.speedAt(s) * car.aiPaceFactor * fuelMult * tyreMult;
-    if (active) target *= 1.032;
-    // Yellow flag in this sector: slow down and hold position. No overtaking.
+    // Think first: look ahead for corners and traffic, then set the pedals and the lane.
+    st.thinkIn -= dt;
+    if (st.thinkIn <= 0) {
+      st.thinkIn = 1 / AI_THINK_HZ;
+      this.planAI(car, st, s, offTrack);
+    }
     const yellowHere = this.yellowActive && this.yellowSector === Math.floor(s / (L / 3));
-    if (yellowHere) target *= 0.72;
+    if (yellowHere && st.passSide !== 0) {
+      st.passSide = 0;
+      st.passD = 0;
+      st.passUntil = 0;
+    }
 
-    // Start: hold the grid lane for a few seconds, then drift gently onto the racing line.
+    // Keep a car's width of space from any car alongside. Pick the free side that is
+    // closest to the lane this driver wants.
     const maxD = T.halfWidthAt(s) * 0.72;
+    const currentLane = clamp(st.laneTarget, -maxD, maxD);
+    let desiredD = currentLane;
+    for (let pass = 0; pass < 2; pass++) {
+      for (const other of this.cars) {
+        if (other === car || other.ghost || other.inPit || other.retired) continue;
+        let gap = mod(other.dist - car.dist, L);
+        if (gap > L / 2) gap -= L;
+        if (Math.abs(gap) >= 8.5) continue;
+        if (Math.abs(other.d - desiredD) >= 3.1) continue;
+        const options = [other.d - 3.35, other.d + 3.35].filter((d) => Math.abs(d) <= maxD + 0.05);
+        if (!options.length) continue;
+        options.sort((a, b) => Math.abs(a - desiredD) - Math.abs(b - desiredD));
+        desiredD = clamp(options[0], -maxD, maxD);
+      }
+    }
+
+    // Start: hold the grid lane for a few seconds, then drift gently onto the driver's line.
     const launchAge = this.mode === 'race' ? clamp((now - 4.6) / 5.4, 0, 1) : 1;
     const inGridPhase = launchAge < 1 && car.dist < 900;
-    let lane = clamp(baseLine + car.aiLineBias, -maxD, maxD);
-    if (inGridPhase) {
-      const gridLane = (car.gridPosition % 2 === 1 ? -1 : 1) * T.halfWidth * 0.32;
-      const k = launchAge * launchAge * (3 - 2 * launchAge);
-      lane = gridLane + (lane - gridLane) * k;
+    const lookDist = clamp(5.5 + car.v * 0.36, 5.5, 46);
+    const sAhead = mod(s + lookDist, L);
+    const maxAhead = T.halfWidthAt(sAhead) * 0.72;
+    let aheadD: number;
+    if (st.passSide !== 0) {
+      aheadD = clamp(st.passD, -maxAhead, maxAhead);
+    } else {
+      aheadD = aiLineOffsetAt(st.line, T, sAhead);
+      if (inGridPhase) {
+        const gridLane = (car.gridPosition % 2 === 1 ? -1 : 1) * T.halfWidth * 0.32;
+        const k = launchAge * launchAge * (3 - 2 * launchAge);
+        aheadD = gridLane + (aheadD - gridLane) * k;
+      }
+    }
+    // Follow the collision-free lane this step, not the blocked one.
+    aheadD = clamp(aheadD + (desiredD - currentLane), -maxAhead, maxAhead);
+
+    // Pure-pursuit steering: aim at a point ahead on the chosen line and use the
+    // same steering-angle / yaw-rate physics as the player's car.
+    const targetPoint = T.posAt(sAhead, aheadD);
+    const alpha = wrapAngle(Math.atan2(targetPoint.y - car.y, targetPoint.x - car.x) - car.angle);
+    let wantSteer: number;
+    if (car.v < 1.5) {
+      wantSteer = clamp(alpha * 2, -1, 1);
+    } else {
+      const omega = (2 * car.v * Math.sin(alpha)) / Math.max(lookDist, 1);
+      const maxSteerAngle = 0.80 / (1 + car.v * 0.045);
+      wantSteer = clamp(Math.atan((omega * 3.6) / car.v) / maxSteerAngle, -1, 1);
+    }
+    const turning = wantSteer !== 0 && Math.sign(wantSteer) !== Math.sign(st.steer);
+    st.steer = approach(st.steer, wantSteer, dt * (turning ? 24 : 16));
+
+    let throttle = st.throttle;
+    const brake = st.brake;
+    if (offTrack) throttle *= 0.65;
+
+    // A car that is stuck is put back on its own line at a slow speed.
+    if (!inGridPhase && car.v < 1.5 && throttle > 0.4) st.stuckTime += dt;
+    else st.stuckTime = Math.max(0, st.stuckTime - dt * 2);
+    if (st.stuckTime > 2.2) {
+      this.recoverAI(car, st);
+      return;
     }
 
-    // Closest car ahead in our lane.
-    let ahead: CarState | null = null;
-    let aheadGap = Infinity;
-    for (const other of this.cars) {
-      if (other === car || other.ghost || other.inPit) continue;
-      const gap = other.dist - car.dist;
-      if (gap <= 0.5 || gap > 70) continue;
-      const lat = Math.abs(other.d - car.d);
-      if (lat < 3.1 && gap < aheadGap) {
-        ahead = other;
-        aheadGap = gap;
-      }
-    }
-    if (car.passTimer > 0) {
-      car.passTimer -= dt;
-      if (car.passTimer <= 0) car.passOffsetTarget = 0;
-    }
-    if (yellowHere && car.passTimer > 0) {
-      // Yellow flag: stop the move at once and drop back in line.
-      car.passTimer = 0;
-      car.passOffsetTarget = 0;
-    }
-    if (ahead) {
-      const gapWant = 6.5 + car.v * 0.1;
-      const faster = car.v > ahead.v + 0.2;
-      // Move over to pass a slower car, but only if one side has room.
-      if (car.passTimer <= 0 && faster && aheadGap < 30 && car.v > 18 && !inGridPhase && !yellowHere) {
-        const options = [ahead.d - 3.1, ahead.d + 3.1].filter((d) => Math.abs(d) <= maxD);
-        let bestD = 0;
-        let bestRoom = -1;
-        for (const d of options) {
-          let room = 99;
-          for (const other of this.cars) {
-            if (other === car || other.ghost || other.inPit) continue;
-            if (Math.abs(other.dist - car.dist) < 16) room = Math.min(room, Math.abs(other.d - d));
-          }
-          if (room > bestRoom) { bestRoom = room; bestD = d; }
-        }
-        if (options.length && bestRoom > 2.9) {
-          car.passOffsetTarget = bestD;
-          car.passTimer = 2.6;
-        }
-      }
-      // Sit behind a car we cannot pass yet (gentle lift, never a panic stop).
-      if (car.passTimer <= 0 && aheadGap < gapWant * 1.35) {
-        const follow = ahead.v + clamp((aheadGap - gapWant) * 0.5, -4.5, 3);
-        if (follow < target) target = follow;
-      }
-    }
-
-    // Choose the lateral target for this step.
-    let desiredD = car.passTimer > 0 ? clamp(car.passOffsetTarget, -maxD, maxD) : lane;
-    // Keep a car's width of space from any car alongside.
-    for (const other of this.cars) {
-      if (other === car || other.ghost || other.inPit) continue;
-      const gap = other.dist - car.dist;
-      if (Math.abs(gap) < 7.5 && Math.abs(other.d - desiredD) < 3.0) {
-        const free = other.d >= desiredD ? other.d - 3.15 : other.d + 3.15;
-        if (Math.abs(free) <= maxD + 0.25) desiredD = clamp(free, -maxD, maxD);
-      }
-    }
     // Drivers can make mistakes: an off-track moment, a spin or a crash. Not every lap,
     // not never. The chance is per lap, higher in the wet and on worn tyres.
-    if (this.mode === 'race' && !inGridPhase && now > 8 && !yellowHere && car.spinUntil <= 0 && aheadGap > 1.5) {
+    if (this.mode === 'race' && !inGridPhase && now > 8 && !yellowHere && car.spinUntil <= 0 && car.v > 12) {
       let rate = 0.013 / L;
       if (this.wetness > 0.4) rate *= 1.7;
       if (car.tyreWear > 65) rate *= 1.5;
-      if (ahead && aheadGap < 16) rate *= 1.35;
       if (this.rng() < rate * car.v * dt) {
         this.startMistake(car, s);
         return;
       }
     }
-    // Move sideways smoothly: the car can never snap to a new lane.
-    car.passOffset = approach(car.passOffset, desiredD, dt * 5.2);
-    const dBefore = car.d;
-    car.d = clamp(car.passOffset, -maxD, maxD);
-    const lateralSpeed = (car.d - dBefore) / dt;
 
-    // Longitudinal step.
-    if (car.v < target) {
-      const aero = inZone !== null ? 1.06 : 1;
-      let a = ENGINE_POWER * teamPaceFactor(car.team.id) * (1 - 0.02 * car.damage) * aero * Math.max(0, 1 - car.v / TOP_REF) - (0.25 + (inZone ? 0.000065 : 0.00013) * car.v * car.v);
-      if (active) a += 3.2 * teamPaceFactor(car.team.id);
-      a = Math.max(0.2, a);
-      car.v = Math.min(target, car.v + a * dt);
-    } else {
-      car.v = Math.max(target, car.v - 35 * dt);
+    // Same car physics as the player: grip, steering lock, engine, drag, brakes and ERS.
+    const phys = this.advanceCarPhysics(car, dt, {
+      throttle,
+      brake,
+      steer: st.steer,
+      overtake: st.useOvertake && car.overtakeEligible,
+    }, offTrack);
+    if (!Number.isFinite(phys.newV) || !Number.isFinite(car.angle)) {
+      this.recoverAI(car, st);
+      return;
     }
+    car.v = phys.newV;
+    car.lapMaxSpeed = Math.max(car.lapMaxSpeed, car.v);
     if (car.v > car.topSpeed) car.topSpeed = car.v;
 
-    // Integrate along the centreline.
-    const move = car.v * dt;
-    car.dist += move;
-    const newS = mod(car.dist, L);
-    car.s = newS;
-    const pos = T.posAt(newS, car.d);
-    car.x = pos.x;
-    car.y = pos.y;
-    car.angle = pos.angle + clamp(Math.atan2(lateralSpeed * 0.5, Math.max(car.v, 10)), -0.3, 0.3);
+    // Move forward along the heading, like the player's car.
+    car.x += Math.cos(car.angle) * car.v * dt;
+    car.y += Math.sin(car.angle) * car.v * dt;
 
+    let info = T.nearest(car.x, car.y, car.idxHint);
+    car.idxHint = info.idx;
+    if (Math.abs(info.d) > T.limit - 1.05) {
+      this.collideBarrier(car, info);
+      if (car.retired) return;
+      info = T.nearest(car.x, car.y, car.idxHint);
+      car.idxHint = info.idx;
+    }
+    car.s = info.s;
+    car.d = info.d;
+    const dsMove = mod(car.s - prevS + L / 2, L) - L / 2;
+    let newDist = prevDist + dsMove;
+    if (Math.abs(dsMove) > L * 0.25) newDist = prevDist;
+
+    // Tyre wear. Track Time tyres never wear.
     if (this.mode === 'race' && !this.config.freeDrive) {
-      const rate = wearPerLap(car.tyre, T.def.abrasion, this.wetness) * (move / L);
+      const rate = wearPerLap(car.tyre, T.def.abrasion, this.wetness) * (car.v * dt / L) * (offTrack ? 1.7 : 1);
       car.tyreWear = clamp(car.tyreWear + rate, 0, 100);
     }
-    car.straightMode = inZone !== null && car.v > 12;
 
     // Pit entry when requested and crossing the entry line.
-    const prevS = mod(prevBefore, L);
-    if (this.mode === 'race' && car.boxRequested && T.crossed(prevS, newS, T.pitEntryS)) {
-      const entryDist = prevBefore + mod(T.pitEntryS - prevS, L);
-      this.updateTiming(car, prevBefore, Math.min(entryDist, car.dist), now);
-      car.dist = entryDist;
+    const crossedEntry = this.mode === 'race' && car.boxRequested && T.crossed(prevS, car.s, T.pitEntryS);
+    if (crossedEntry) {
+      const entryDist = prevDist + mod(T.pitEntryS - prevS, L);
+      const clamped = Math.min(entryDist, newDist);
+      this.updateTiming(car, prevDist, clamped, now);
+      car.dist = clamped;
       this.enterPit(car);
       return;
     }
-    this.updateTiming(car, prevBefore, car.dist, now);
-    if (!car.finished) this.checkOvertakeDetection(car, prevS, newS);
+
+    car.dist = newDist;
+    this.updateTiming(car, prevDist, newDist, now);
+    if (!car.finished) this.checkOvertakeDetection(car, prevS, car.s);
+  }
+
+  /** Look ahead: pick the line, check traffic, plan the braking point and set the pedals. */
+  private planAI(car: CarState, st: AiBrainState, s: number, offTrack: boolean): void {
+    const T = this.track;
+    const L = T.L;
+    const now = this.raceTime;
+    const teamFactor = teamPaceFactor(car.team.id);
+    const wearGrip = this.mode === 'quali' ? 1 : baseTyreGrip(car.tyreWear);
+    const suit = tyreSuitability(car.tyre, this.wetness);
+    const progressFrac = this.mode === 'race' && this.totalLaps > 0 ? clamp(car.dist / (this.totalLaps * L), 0, 1) : 0;
+    const fuelMult = this.mode === 'race' ? 0.992 + 0.008 * progressFrac : 1;
+    const gripMult = teamFactor * wearGrip * suit * fuelMult * (1 - 0.1 * car.damage);
+    const paceMul = clamp(car.aiPaceFactor / Math.max(teamFactor, 0.8), 0.5, 1.15);
+    // Better drivers use more of the grip and make fewer small errors. Rain makes everyone careful.
+    let caution = clamp(0.965 - (97 - car.driver.rating) * 0.0016, 0.93, 0.975);
+    if (this.wetness > 0.4) caution *= 0.94;
+    if (car.engineTrouble) caution *= 0.95;
+
+    const maxD = T.halfWidthAt(s) * 0.72;
+    const launchAge = this.mode === 'race' ? clamp((now - 4.6) / 5.4, 0, 1) : 1;
+    const inGridPhase = launchAge < 1 && car.dist < 900;
+    const yellowHere = this.yellowActive && this.yellowSector === Math.floor(s / (L / 3));
+
+    // This driver's own line. On the grid, hold the grid lane first and blend onto it.
+    let lane = aiLineOffsetAt(st.line, T, s);
+    if (inGridPhase) {
+      const gridLane = (car.gridPosition % 2 === 1 ? -1 : 1) * T.halfWidth * 0.32;
+      const k = launchAge * launchAge * (3 - 2 * launchAge);
+      lane = gridLane + (lane - gridLane) * k;
+    }
+    lane = clamp(lane, -maxD, maxD);
+
+    // Stop a pass when it is done, when the target lane gets blocked, or under yellow.
+    if (st.passSide !== 0) {
+      const targetBlocked = this.cars.some((other) => {
+        if (other === car || other.ghost || other.inPit || other.retired) return false;
+        const gap = mod(other.dist - car.dist, L);
+        return gap > 0.5 && gap < 13 && Math.abs(other.d - st.passD) < 2.9;
+      });
+      if (yellowHere || inGridPhase || now > st.passUntil || targetBlocked) {
+        st.passSide = 0;
+        st.passD = 0;
+        st.passUntil = 0;
+      }
+    }
+
+    // Decide to pass: look for a slower car in this lane, then score both sides for
+    // room and for how close the side is to this driver's own line ahead.
+    if (st.passSide === 0 && !inGridPhase && !yellowHere && car.v > 18) {
+      let block: CarState | null = null;
+      let blockGap = Infinity;
+      for (const other of this.cars) {
+        if (other === car || other.ghost || other.inPit || other.retired) continue;
+        const gap = mod(other.dist - car.dist, L);
+        if (gap <= 0.5 || gap > 34) continue;
+        if (Math.abs(other.d - lane) < 2.8 && gap < blockGap) {
+          block = other;
+          blockGap = gap;
+        }
+      }
+      if (block && car.v > block.v + 0.25) {
+        const options = [block.d - 3.3, block.d + 3.3].filter((d) => Math.abs(d) <= maxD + 0.1);
+        let bestD = 0;
+        let bestScore = -Infinity;
+        const lineAhead = aiLineOffsetAt(st.line, T, s + 22);
+        for (const d of options) {
+          let room = 99;
+          for (const other of this.cars) {
+            if (other === car || other.ghost || other.inPit || other.retired) continue;
+            let gap = mod(other.dist - car.dist, L);
+            if (gap > L / 2) gap -= L;
+            if (Math.abs(gap) > 22) continue;
+            room = Math.min(room, Math.abs(other.d - d));
+          }
+          if (room <= 3.05) continue;
+          const score = Math.min(room, 6) - 0.22 * Math.abs(d - lineAhead);
+          if (score > bestScore) {
+            bestScore = score;
+            bestD = d;
+          }
+        }
+        if (bestScore > -Infinity) {
+          st.passD = bestD;
+          st.passSide = bestD >= block.d ? 1 : -1;
+          st.passUntil = now + 4.2;
+        }
+      }
+    }
+    if (st.passSide !== 0) lane = clamp(st.passD, -maxD, maxD);
+
+    // Plan the speed: scan the road ahead and keep a speed from which this car can
+    // still brake in time for every corner. The corner limit uses the real grip of
+    // this car (team, tyres, fuel, damage and weather).
+    let target = TOP_SPEED * paceMul;
+    const horizon = clamp(car.v * 3.8 + 70, 110, 480);
+    for (let k = 0; k <= horizon; k += 6) {
+      const corner = cornerSpeedAt(T, s + k, gripMult, st.line.kappa) * paceMul * caution;
+      const allowed = Math.sqrt(corner * corner + 2 * AI_PLAN_BRAKE * k);
+      if (allowed < target) target = allowed;
+    }
+    const wantOvertake = car.overtakeEligible && car.ers > 0.12 && car.v > 20 && !yellowHere;
+    if (wantOvertake) target *= 1.032;
+    if (yellowHere) target *= 0.72;
+
+    // Traffic in the chosen lane: sit behind a car we cannot pass, with a safe gap.
+    let ahead: CarState | null = null;
+    let aheadGap = Infinity;
+    for (const other of this.cars) {
+      if (other === car || other.ghost || other.inPit || other.retired) continue;
+      const gap = mod(other.dist - car.dist, L);
+      if (gap <= 0.5 || gap > 90) continue;
+      if (Math.abs(other.d - lane) < 2.8 && gap < aheadGap) {
+        ahead = other;
+        aheadGap = gap;
+      }
+    }
+    if (ahead) {
+      const gapWant = 5.5 + car.v * 0.09;
+      const alongside = aheadGap < 5.5 && Math.abs(ahead.d - car.d) > 2.0;
+      if (!alongside && aheadGap < gapWant * 1.5) {
+        const follow = Math.max(5, ahead.v + clamp((aheadGap - gapWant) * 0.55, -6, 2.5));
+        if (follow < target) target = follow;
+      }
+      if (aheadGap < 2.8) target = Math.min(target, Math.max(0, ahead.v) * 0.9);
+    }
+    target = clamp(target, 0, TOP_SPEED);
+
+    // Pedals: feed in throttle below the plan, brake early above it.
+    const err = target - car.v;
+    if (err > 0.1) {
+      st.throttle = clamp(0.2 + err * 0.75, 0.15, 1);
+      st.brake = 0;
+    } else if (err < -0.15) {
+      st.throttle = 0;
+      st.brake = clamp(0.15 + (-err) * 0.65, 0.1, 1);
+    } else {
+      st.throttle = 0;
+      st.brake = 0;
+    }
+    if (offTrack) st.throttle *= 0.7;
+    st.useOvertake = wantOvertake;
+    st.laneTarget = lane;
+    st.targetSpeed = target;
+  }
+
+  /** Put a rival that is stuck or has a bad position back on its own line. */
+  private recoverAI(car: CarState, st: AiBrainState): void {
+    const T = this.track;
+    const L = T.L;
+    const fallbackS = Number.isFinite(car.s) ? mod(car.s, L) : 0;
+    const dist = Number.isFinite(car.dist) ? car.dist : fallbackS;
+    const s = mod(dist, L);
+    const d = aiLineOffsetAt(st.line, T, s);
+    const pos = T.posAt(s, d);
+    car.dist = dist;
+    car.s = s;
+    car.d = d;
+    car.x = pos.x;
+    car.y = pos.y;
+    car.angle = pos.angle;
+    car.idxHint = Math.floor(s / T.ds) % T.N;
+    car.v = Number.isFinite(car.v) ? clamp(car.v, 10, 30) : 12;
+    car.passOffset = d;
+    car.passOffsetTarget = d;
+    car.passTimer = 0;
+    st.steer = 0;
+    st.stuckTime = 0;
+    st.passSide = 0;
+    st.passD = 0;
+    st.passUntil = 0;
+    st.thinkIn = 0;
   }
 
   /** Start an AI mistake. Most are off-track moments; some end in the barrier. */
@@ -1387,10 +1636,17 @@ export class RaceEngine {
     const L = T.L;
     const crash = this.rng() < 0.13;
     car.spinCrash = crash;
-    const laneD = T.racingOffsetAt(s);
+    const st = this.aiStates.get(car);
+    const laneD = st ? aiLineOffsetAt(st.line, T, s) : T.racingOffsetAt(s);
     if (Math.abs(car.d - laneD) < 0.25) car.spinSide = this.rng() < 0.5 ? 1 : -1;
     else car.spinSide = car.d > laneD ? 1 : -1;
     car.passTimer = 0;
+    if (st) {
+      st.passSide = 0;
+      st.passD = 0;
+      st.passUntil = 0;
+      st.steer = 0;
+    }
     car.spinUntil = this.raceTime + (crash ? 2.8 : 2.0 + this.rng() * 1.8);
     if (!crash && this.raceTime - this.lastMistakeMsgAt > 7 && Math.abs(car.dist - this.player.dist) < 420) {
       this.lastMistakeMsgAt = this.raceTime;
@@ -1590,6 +1846,15 @@ export class RaceEngine {
         car.s = mod(car.dist, T.L);
         car.d = exitD;
         car.idxHint = Math.floor(car.s / T.ds) % T.N;
+        const pitState = this.aiStates.get(car);
+        if (pitState) {
+          pitState.steer = 0;
+          pitState.passSide = 0;
+          pitState.passD = 0;
+          pitState.passUntil = 0;
+          pitState.stuckTime = 0;
+          pitState.thinkIn = 0;
+        }
         this.checkUnsafeRelease(car);
       }
     }
@@ -2316,6 +2581,19 @@ export class RaceEngine {
       car.idxHint = info.idx;
       car.s = info.s;
       car.d = info.d;
+    } else if (this.aiStates.has(car)) {
+      // Rivals drive with real physics, so a push only moves the car. The next track
+      // lookup gives its new position, heading and race distance for that move.
+      const before = this.track.nearest(car.x, car.y, car.idxHint);
+      car.x += dx;
+      car.y += dy;
+      const info = this.track.nearest(car.x, car.y, before.idx);
+      car.idxHint = info.idx;
+      car.s = info.s;
+      car.d = info.d;
+      const dsMove = mod(info.s - before.s + this.track.L / 2, this.track.L) - this.track.L / 2;
+      if (Math.abs(dsMove) < this.track.L * 0.25) car.dist += dsMove;
+      car.passOffset = car.d;
     } else {
       const along = dx * this.track.tx[car.idxHint] + dy * this.track.ty[car.idxHint];
       const lateral = dx * this.track.nx[car.idxHint] + dy * this.track.ny[car.idxHint];
