@@ -2,12 +2,12 @@ import type { TrackDef } from '../data/tracks';
 import { DRIVERS, DRIVER_MAP, TEAM_MAP } from '../data/teams';
 import { TYRES, type Compound } from '../game/tyres';
 import { RULES } from '../game/rules';
-import type { Pace, Assists, Settings, ChampionshipState } from '../core/storage';
+import type { Pace, Assists, Incidents, Settings, ChampionshipState } from '../core/storage';
 import type { QualiRow, SessionResult } from '../game/types';
 import { computeDriverStandings } from '../game/championship';
 import { formatLapTime, escapeHtml, formatClock, flagBadge } from '../core/format';
 import { icon, type IconName } from './icons';
-import { PACE_META, ASSIST_META, TYRE_OPTIONS as TYRE_PICKER } from './setupModel';
+import { PACE_META, ASSIST_META, INCIDENT_META, TYRE_OPTIONS as TYRE_PICKER } from './setupModel';
 
 export interface PreRaceArgs {
   track: TrackDef;
@@ -23,6 +23,7 @@ export interface PreRaceArgs {
   strictness: keyof typeof RULES;
   pace: Pace;
   assists: Assists;
+  incidents?: Incidents;
   context: 'standalone' | 'championship';
   gridSource: 'simulated qualifying' | 'live qualifying';
   /** Track Time free driving: no lap limit, soft tyres only, no weather or tyre wear. */
@@ -36,6 +37,7 @@ export function preRaceMarkup(a: PreRaceArgs): string {
   const rules = RULES[a.strictness];
   const pace = PACE_META.find((d) => d.id === a.pace)?.label ?? '';
   const assists = ASSIST_META.find((d) => d.id === a.assists)?.label ?? '';
+  const incidents = INCIDENT_META.find((d) => d.id === a.incidents)?.label ?? '';
   const pairs: string[] = [];
   for (let i = 0; i < a.grid.length; i += 2) {
     const cell = (idx: number): string => {
@@ -73,7 +75,7 @@ export function preRaceMarkup(a: PreRaceArgs): string {
       : a.weather === 'wet'
         ? 'Wet race. No pit stop needed.'
         : 'No pit stop needed in this race, but tyres still wear.';
-  const sessionInfo = `${a.freeDrive ? 'Free driving' : `${a.laps} laps`} · ${a.weather === 'wet' ? 'wet' : 'dry'} · pace ${pace.toLowerCase()} · assists ${assists.toLowerCase()}`;
+  const sessionInfo = `${a.freeDrive ? 'Free driving' : `${a.laps} laps`} · ${a.weather === 'wet' ? 'wet' : 'dry'} · pace ${pace.toLowerCase()} · assists ${assists.toLowerCase()}${!a.freeDrive && incidents ? ` · incidents ${incidents.toLowerCase()}` : ''}`;
   return `
     <div class="overlay-card grid-overlay" role="dialog" aria-modal="true" aria-label="Starting grid">
       <header class="overlay-head">
@@ -309,6 +311,11 @@ export function pauseMarkup(a: PauseArgs): string {
             ${ASSIST_META.map((d) => `<button class="diff-pick${a.settings.assists === d.id ? ' is-selected' : ''}" type="button" data-action="pause-assists" data-value="${d.id}" aria-pressed="${a.settings.assists === d.id}"><b>${d.label}</b><small>${escapeHtml(d.sub)}</small></button>`).join('')}
           </div>
           <p class="diff-explain">${escapeHtml(ASSIST_META.find((d) => d.id === a.settings.assists)?.desc ?? '')}</p>
+          <div class="option-label" style="margin-top:14px">Race incidents <em>· yellow flags, crashes and DNFs</em></div>
+          <div class="diff-picks">
+            ${INCIDENT_META.map((d) => `<button class="diff-pick${a.settings.incidents === d.id ? ' is-selected' : ''}" type="button" data-action="pause-incidents" data-value="${d.id}" aria-pressed="${a.settings.incidents === d.id}"><b>${d.label}</b><small>${escapeHtml(d.sub)}</small></button>`).join('')}
+          </div>
+          <p class="diff-explain">${escapeHtml(INCIDENT_META.find((d) => d.id === a.settings.incidents)?.desc ?? '')}</p>
         </div>
         <div class="pause-col">
           <div class="option-label">Race control</div>
@@ -497,6 +504,8 @@ export function settingsMarkup(settings: Settings, savedBestCount: number, champ
     <button class="diff-pick${settings.pace === d.id ? ' is-selected' : ''}" type="button" data-action="settings-pace" data-value="${d.id}" aria-pressed="${settings.pace === d.id}"><b>${d.label}</b><small>${escapeHtml(d.sub)}</small></button>`).join('');
   const assists = ASSIST_META.map((d) => `
     <button class="diff-pick${settings.assists === d.id ? ' is-selected' : ''}" type="button" data-action="settings-assists" data-value="${d.id}" aria-pressed="${settings.assists === d.id}"><b>${d.label}</b><small>${escapeHtml(d.sub)}</small></button>`).join('');
+  const incidents = INCIDENT_META.map((d) => `
+    <button class="diff-pick${settings.incidents === d.id ? ' is-selected' : ''}" type="button" data-action="settings-incidents" data-value="${d.id}" aria-pressed="${settings.incidents === d.id}"><b>${d.label}</b><small>${escapeHtml(d.sub)}</small></button>`).join('');
   return `
     <div class="overlay-card settings-overlay" role="dialog" aria-modal="true" aria-label="Settings">
       <header class="overlay-head">
@@ -531,6 +540,9 @@ export function settingsMarkup(settings: Settings, savedBestCount: number, champ
           <div class="option-label">DEFAULT DRIVING ASSISTS</div>
           <div class="diff-picks">${assists}</div>
           <p class="diff-explain">${escapeHtml(ASSIST_META.find((d) => d.id === settings.assists)?.desc ?? '')}</p>
+          <div class="option-label">DEFAULT RACE INCIDENTS</div>
+          <div class="diff-picks">${incidents}</div>
+          <p class="diff-explain">${escapeHtml(INCIDENT_META.find((d) => d.id === settings.incidents)?.desc ?? '')}</p>
         </div>
         <div class="settings-col settings-col-wide">
           <div class="option-label">Controls</div>

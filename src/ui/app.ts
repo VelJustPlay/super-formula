@@ -1,4 +1,4 @@
-import { loadSave, persistSave, type SaveData, type RoundResult, type Pace, type Assists, type CameraMode, type SessionClassificationRow, type LapGhost } from '../core/storage';
+import { loadSave, persistSave, type SaveData, type RoundResult, type Pace, type Assists, type Incidents, type CameraMode, type SessionClassificationRow, type LapGhost } from '../core/storage';
 import { DRIVERS, DRIVER_MAP, TEAM_MAP } from '../data/teams';
 import { TRACKS, TRACK_MAP } from '../data/tracks';
 import { TYRES, type Compound } from '../game/tyres';
@@ -96,6 +96,7 @@ interface SessionFlow {
   strictness: Strictness;
   pace: Pace;
   assists: Assists;
+  incidents: Incidents;
   startTyre: Compound;
   scoring: 'points' | 'sprint' | 'none';
   seed: string;
@@ -422,6 +423,7 @@ export class App {
       strictness: this.save.settings.strictness,
       pace: this.save.settings.pace,
       assists: this.save.settings.assists,
+      incidents: this.save.settings.incidents,
       startTyre: 'M',
     };
   }
@@ -448,6 +450,7 @@ export class App {
         strictness: this.save.settings.strictness,
         pace: this.save.settings.pace,
         assists: this.save.settings.assists,
+        incidents: this.save.settings.incidents,
         startTyre: validTyre(weather, preset?.startTyre ?? (weather === 'wet' ? 'I' : 'M')),
       };
     } else {
@@ -460,6 +463,7 @@ export class App {
         strictness: this.save.settings.strictness,
         pace: this.save.settings.pace,
         assists: this.save.settings.assists,
+        incidents: this.save.settings.incidents,
         ...(preset ?? {}),
       };
       if (!TRACK_MAP[state.trackId]) state.trackId = TRACKS[0].id;
@@ -480,6 +484,7 @@ export class App {
         this.save.settings.strictness = next.strictness;
         this.save.settings.pace = next.pace;
         this.save.settings.assists = next.assists;
+        this.save.settings.incidents = next.incidents;
         persistSave(this.save);
       },
       onStart: (next) => {
@@ -553,6 +558,7 @@ export class App {
       strictness: state.strictness,
       pace: state.pace,
       assists: state.assists,
+      incidents: state.incidents,
       startTyre: validTyre(weather, state.startTyre),
       scoring: sprint ? 'sprint' : 'points',
       seed,
@@ -782,6 +788,7 @@ export class App {
       strictness: flow.strictness,
       pace: flow.pace,
       assists: flow.assists,
+      incidents: flow.incidents,
       totalLaps: flow.laps,
       grid: flow.grid,
       mandatoryPit: flow.mandatoryPit,
@@ -1081,6 +1088,7 @@ export class App {
       strictness: flow.strictness,
       pace: flow.pace,
       assists: flow.assists,
+      incidents: flow.incidents,
       context: flow.context,
       gridSource: flow.gridSource,
       freeDrive: flow.kind === 'timetrial',
@@ -1171,6 +1179,7 @@ export class App {
       strictness: flow.strictness,
       pace: flow.pace,
       assists: flow.assists,
+      incidents: flow.incidents,
       startTyre: validTyre(flow.weather, flow.startTyre),
     };
   }
@@ -1583,6 +1592,12 @@ export class App {
           persistSave(this.save);
           this.renderSettings();
           break;
+        case 'settings-incidents':
+          this.save.settings.incidents = (actionEl.dataset.value as Incidents) ?? 'normal';
+          this.audio.uiClick();
+          persistSave(this.save);
+          this.renderSettings();
+          break;
         case 'settings-reset-save': {
           if (!this.settingsResetArmed) {
             this.settingsResetArmed = true;
@@ -1749,6 +1764,17 @@ export class App {
           this.save.settings.assists = next;
           if (this.session) this.session.assists = next;
           this.engine.setAssists(next);
+          this.audio.uiClick();
+          persistSave(this.save);
+          this.showPauseOverlay();
+          break;
+        }
+        case 'pause-incidents': {
+          const next = actionEl.dataset.value as Incidents | undefined;
+          if (!next) break;
+          this.save.settings.incidents = next;
+          if (this.session) this.session.incidents = next;
+          this.engine.setIncidents(next);
           this.audio.uiClick();
           persistSave(this.save);
           this.showPauseOverlay();

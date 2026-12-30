@@ -13,9 +13,9 @@ import {
 } from './tyres';
 import { getRules, type RuleSet } from './rules';
 import { paceFactor, QUALI_CUT_LINES, rankQualiRows } from './qualifying';
-import { seededRng } from '../core/rng';
+import { seededRng, shuffle } from '../core/rng';
 import { clamp, approach, formatLapTime, mod, smoothstep, wrapAngle } from '../core/format';
-import { pointsForPosition, type Assists, type LapGhost, type Pace, type SessionClassificationRow } from '../core/storage';
+import { pointsForPosition, type Assists, type Incidents, type LapGhost, type Pace, type SessionClassificationRow } from '../core/storage';
 import type {
   CarSnapshot,
   Controls,
@@ -129,6 +129,10 @@ export interface CarState {
   blueFlagTime: number;
   blueFlagActive: boolean;
   blueFlagDone: boolean;
+  /** The car one or more laps ahead that is close behind (blue flag). */
+  blueLapper: CarState | null;
+  /** Metres the lapping car is behind on the road while the blue flag is active. */
+  blueGap: number;
   position: number;
   gridPosition: number;
   intervalText: string;
@@ -180,6 +184,18 @@ const TOP_SPEED = ENGINE_TOP_SPEED;
 const AI_PLAN_BRAKE = BRAKE_DECEL * 0.78;
 /** Rivals think about corners and traffic this many times per second. */
 const AI_THINK_HZ = 30;
+/** A lapped car sees blue flags when the lapping car is this close behind (m). */
+const BLUE_RANGE = 170;
+/**
+ * Race incident levels. mistakes/mech scale the natural chance per lap; crash is the share
+ * of mistakes that end in the barrier; yellows and dnfs are guaranteed rival moments.
+ */
+const INCIDENT_RATES: Record<Incidents, { mistakes: number; mech: number; crash: number; yellows: number; dnfs: number }> = {
+  low: { mistakes: 0.55, mech: 0.55, crash: 0.10, yellows: 1, dnfs: 0 },
+  normal: { mistakes: 1, mech: 1, crash: 0.14, yellows: 1, dnfs: 1 },
+  high: { mistakes: 1.35, mech: 1.35, crash: 0.17, yellows: 2, dnfs: 1 },
+  chaos: { mistakes: 1.9, mech: 1.9, crash: 0.22, yellows: 3, dnfs: 2 },
+};
 
 export class RaceEngine {
   readonly config: EngineConfig;
@@ -265,6 +281,11 @@ export class RaceEngine {
   yellowUntil = 0;
   yellowStart = -99;
   private yellowSector = -1;
+  /** How often race incidents happen. Can be changed during a race. */
+  private incidentLevel: Incidents;
+  /** Guaranteed rival incidents that keep every race lively (a yellow flag or a DNF). */
+  private scriptedIncidents: { atDist: number; kind: 'yellow' | 'dnf'; done: boolean }[] = [];
+  private lastBlueCallAt = -99;
 
   constructor(canvas: HTMLCanvasElement, config: EngineConfig, callbacks: EngineCallbacks) {
     this.canvas = canvas;
@@ -279,6 +300,7 @@ export class RaceEngine {
     this.mandatoryPit = config.mode === 'race' && config.weather === 'dry' && (config.mandatoryPit ?? true) && this.totalLaps >= 6;
     this.seed = config.seed ?? `${config.trackId}-${Date.now()}`;
     this.rng = seededRng(this.seed);
+    this.incidentLevel = config.incidents ?? 'normal';
     this.cameraMode = config.camera ?? 'chase';
     this.showRacingLine = config.racingLine ?? true;
     // Driving assists: Full drives itself around the lap, Some gives light help.
@@ -313,7 +335,7 @@ export class RaceEngine {
       nextTyre: 'M', boxRequested: false, inPit: false, pitEntryDist: 0, pitEntryD: 0, pitOrder: 0, pitU: 0, pitState: 'none', pitStopTimer: 0, pitStopTotal: 0, pitHalfCalled: false,
       ers: 1, straightMode: false, overtakeZone: -1, overtakeInZone: false, overtakeEligible: false, overtakeActive: false,
       penaltySeconds: 0, penaltyLog: [], trackLimitStrikes: 0, offtrackTime: 0, offtrackExcursion: false, contactCooldown: 0, bumpCooldown: 0,
-      blueFlagTime: 0, blueFlagActive: false, blueFlagDone: false,
+      blueFlagTime: 0, blueFlagActive: false, blueFlagDone: false, blueLapper: null, blueGap: 0,
       position: 0, gridPosition: 0, intervalText: '', interval: null, intervalLaps: 0, gapAheadText: '', gapBehindText: '',
       finished: false, finishTime: null, dsq: false, dsqReason: null,
       aiPaceFactor: pace, aiLineBias: 0, launchDelay: 0, nextPitLap: Infinity, passOffset: 0, passOffsetTarget: 0, passTimer: 0,
@@ -372,6 +394,16 @@ export class RaceEngine {
     this.applyAssists();
   }
 
+  /** Change how often race incidents happen. Takes effect at once, even in a race. */
+  setIncidents(next: Incidents): void {
+    if (next === this.incidentLevel) return;
+    this.incidentLevel = next;
+    this.config.incidents = next;
+    if (this.mode === 'race' && this.phase !== 'finished' && !this.config.freeDrive && !this.config.timeTrial) {
+      this.scheduleScriptedIncidents();
+    }
+  }
+
   private initRace(): void {
     const grid = this.config.grid && this.config.grid.length >= 1 ? this.config.grid : DRIVERS.map((d) => d.id);
     const paceMul = paceFactor(this.config.pace);
@@ -395,14 +427,13 @@ export class RaceEngine {
       car.aiLineBias = (idxSeed() - 0.5) * 1.3;
       car.launchDelay = car.isPlayer ? 0 : 0.10 + this.rng() * 0.32 + (96 - driver.rating) * 0.003;
       if (!car.isPlayer) {
-        // Mechanical reliability: rare random problems (engine, gearbox). With 21 cars, most
-        // races have one or two, some races have none.
-        const hazard = 0.0026 / this.track.L; // chance per metre
+        // Mechanical reliability: random problems (engine, gearbox), scaled by the incident level.
+        const hazard = (0.0026 * INCIDENT_RATES[this.incidentLevel].mech) / this.track.L; // chance per metre
         const failDist = -Math.log(Math.max(1e-6, 1 - this.rng())) / hazard;
         car.mechAt = failDist < this.totalLaps * this.track.L * 1.02 ? failDist : Infinity;
       } else if (this.totalLaps >= 3 && !this.config.timeTrial) {
         // The player's car can break too, but less often than the 21 rival cars together.
-        const hazard = 0.0021 / this.track.L;
+        const hazard = (0.0021 * INCIDENT_RATES[this.incidentLevel].mech) / this.track.L;
         const failDist = -Math.log(Math.max(1e-6, 1 - this.rng())) / hazard;
         car.mechAt = failDist < this.totalLaps * this.track.L * 0.99 ? failDist : Infinity;
       }
@@ -475,6 +506,8 @@ export class RaceEngine {
       this.bestGhost = this.config.bestLapGhost;
       this.ensureBestGhostCar();
     }
+    // Races get a guaranteed set of yellow flags and retirements for the chosen level.
+    this.scheduleScriptedIncidents();
   }
 
   private initQuali(): void {
@@ -764,6 +797,7 @@ export class RaceEngine {
     }
     this.shake = Math.max(0, this.shake - dt * 5.5);
     this.updateBlueFlag(dt);
+    this.updateScriptedIncidents();
 
     this.computeOrder();
     this.computeGaps();
@@ -1010,6 +1044,10 @@ export class RaceEngine {
     }
     if (brake > 0.05) throttle = 0;
     else if (this.assistThrottle > 0) throttle = Math.max(throttle, 1);
+    // Full assists: when a faster car is lapping you, ease off so it can pass and clear the blue flag.
+    if (this.fullAssist && this.mode === 'race' && car.blueFlagActive && car.blueLapper && car.blueGap > -4 && car.blueGap < 80) {
+      throttle = Math.min(throttle, 0.78);
+    }
 
     // Smooth steering curve: a small stick move gives a small correction near the centre,
     // and full lock comes at the edge. This makes it much easier to hold a straight line.
@@ -1022,6 +1060,9 @@ export class RaceEngine {
       // A planned pit stop: the steering aid moves the car to the pit side.
       if (this.mode === 'race' && car.boxRequested && mod(this.track.pitEntryS - car.s, this.track.L) < 170) {
         targetOffset = this.track.pitSide * this.track.halfWidthAt(sAhead) * 0.72;
+      } else if (this.mode === 'race' && car.blueFlagActive && car.blueLapper) {
+        // Blue flag: the steering aid moves the car off the racing line so the lapping car can pass.
+        targetOffset = this.blueYieldOffset(car, this.track.halfWidthAt(sAhead) * 0.72);
       }
       const pa = this.track.posAt(sAhead, targetOffset);
       const errA = wrapAngle(Math.atan2(pa.y - car.y, pa.x - car.x) - car.angle);
@@ -1245,6 +1286,61 @@ export class RaceEngine {
     }
   }
 
+  /**
+   * Plan the guaranteed incidents for this race. The natural mistake and mechanical rates
+   * still add more. Incidents are spread across the race distance and never target the player.
+   */
+  private scheduleScriptedIncidents(): void {
+    const total = this.mode === 'race' && this.totalLaps > 0 ? this.totalLaps * this.track.L : 0;
+    if (!total || this.config.freeDrive || this.config.timeTrial) {
+      this.scriptedIncidents = [];
+      return;
+    }
+    const cfg = INCIDENT_RATES[this.incidentLevel];
+    const doneY = this.scriptedIncidents.filter((e) => e.done && e.kind === 'yellow').length;
+    const doneD = this.scriptedIncidents.filter((e) => e.done && e.kind === 'dnf').length;
+    const kinds: ('yellow' | 'dnf')[] = [
+      ...Array<'yellow'>(Math.max(0, cfg.yellows - doneY)).fill('yellow'),
+      ...Array<'dnf'>(Math.max(0, cfg.dnfs - doneD)).fill('dnf'),
+    ];
+    const leadDist = this.order[0]?.dist ?? 0;
+    const ordered = shuffle(kinds, this.rng);
+    const list: { atDist: number; kind: 'yellow' | 'dnf'; done: boolean }[] = [];
+    for (let i = 0; i < ordered.length; i++) {
+      const frac = 0.12 + ((i + 0.35 + this.rng() * 0.5) / ordered.length) * 0.7;
+      const atDist = Math.max(leadDist + total * 0.02, frac * total);
+      list.push({ atDist: Math.min(atDist, total * 0.94), kind: ordered[i], done: false });
+    }
+    list.sort((a, b) => a.atDist - b.atDist);
+    this.scriptedIncidents = list;
+  }
+
+  private updateScriptedIncidents(): void {
+    if (this.mode !== 'race' || this.phase !== 'racing' || this.config.freeDrive || this.config.timeTrial) return;
+    if (!this.scriptedIncidents.length) return;
+    const leader = this.order.find((c) => !c.ghost && !c.external && !c.retired);
+    const leadDist = leader?.dist ?? 0;
+    for (const ev of this.scriptedIncidents) {
+      if (ev.done || leadDist < ev.atDist) continue;
+      if (this.runScriptedIncident(ev.kind)) ev.done = true;
+    }
+  }
+
+  /** Run one guaranteed rival incident: a spin or run-wide with a yellow flag, or a crash DNF. */
+  private runScriptedIncident(kind: 'yellow' | 'dnf'): boolean {
+    if (this.raceTime < 6) return false;
+    const candidates = this.cars.filter((c) =>
+      !c.isPlayer && !c.ghost && !c.external && !c.retired && !c.finished && !c.inPit && !c.boxRequested
+      && c.spinUntil <= this.raceTime && c.lapsCompleted >= 1 && c.dist > 0);
+    if (!candidates.length) return false;
+    // Prefer cars outside the top three, so the fight for the win stays hard.
+    const lower = candidates.filter((c) => c.position > 3);
+    const pool = lower.length ? lower : candidates;
+    const car = pool[Math.floor(this.rng() * pool.length) % pool.length];
+    this.startMistake(car, mod(car.dist, this.track.L), { crash: kind === 'dnf', yellow: true });
+    return true;
+  }
+
   // ─────────────────────────────── AI ───────────────────────────────
 
   private stepGhost(car: CarState, dt: number): void {
@@ -1283,8 +1379,9 @@ export class RaceEngine {
       this.addMessage(`${car.driver.code.toUpperCase()} HAS ENGINE TROUBLE — SMOKE FROM THE BACK OF THE CAR`, 'flag', 'control');
     }
 
-    // A mistake in progress: spin, off-track moment or crash.
-    if (this.raceTime < car.spinUntil && !car.inPit) {
+    // A mistake in progress: spin, off-track moment or crash. Keep stepping until
+    // stepSpin clears it, so a crash can finish in retirement.
+    if (car.spinUntil > 0 && !car.inPit) {
       const spinState = this.aiStates.get(car);
       if (spinState) spinState.steer = 0;
       this.stepSpin(car, dt);
@@ -1363,9 +1460,12 @@ export class RaceEngine {
     const sAhead = mod(s + lookDist, L);
     const maxAhead = T.halfWidthAt(sAhead) * 0.72;
     const onPitApproach = this.mode === 'race' && car.boxRequested && mod(T.pitEntryS - s, L) <= 170;
+    const onBlueFlag = !onPitApproach && this.mode === 'race' && car.blueFlagActive && car.blueLapper != null;
     let aheadD: number;
     if (onPitApproach) {
       aheadD = T.pitSide * maxAhead;
+    } else if (onBlueFlag) {
+      aheadD = this.blueYieldOffset(car, maxAhead);
     } else if (st.passSide !== 0) {
       aheadD = clamp(st.passD, -maxAhead, maxAhead);
     } else {
@@ -1409,7 +1509,7 @@ export class RaceEngine {
     // Drivers can make mistakes: an off-track moment, a spin or a crash. Not every lap,
     // not never. The chance is per lap, higher in the wet and on worn tyres.
     if (this.mode === 'race' && !inGridPhase && now > 8 && !yellowHere && car.spinUntil <= 0 && car.v > 12) {
-      let rate = 0.013 / L;
+      let rate = (0.013 * INCIDENT_RATES[this.incidentLevel].mistakes) / L;
       if (this.wetness > 0.4) rate *= 1.7;
       if (car.tyreWear > 65) rate *= 1.5;
       if (this.rng() < rate * car.v * dt) {
@@ -1497,6 +1597,8 @@ export class RaceEngine {
     // When a stop is planned, move to the pit side before the entry line.
     const toPitEntry = mod(T.pitEntryS - s, L);
     const pitApproach = this.mode === 'race' && car.boxRequested && toPitEntry <= 170;
+    // A lapped car must let the faster car through: no fighting, move off the line and lift.
+    const blueYield = !pitApproach && this.mode === 'race' && car.blueFlagActive && car.blueLapper != null;
 
     // This driver's own line. On the grid, hold the grid lane first and blend onto it.
     let lane = aiLineOffsetAt(st.line, T, s);
@@ -1505,16 +1607,17 @@ export class RaceEngine {
       const k = launchAge * launchAge * (3 - 2 * launchAge);
       lane = gridLane + (lane - gridLane) * k;
     }
-    lane = pitApproach ? T.pitSide * maxD : clamp(lane, -maxD, maxD);
+    lane = pitApproach ? T.pitSide * maxD : blueYield ? clamp(this.blueYieldOffset(car, maxD), -maxD, maxD) : clamp(lane, -maxD, maxD);
 
     // Stop a pass when it is done, when the target lane gets blocked, or under yellow.
+    // A car under blue flags also gives up any fight for position.
     if (st.passSide !== 0) {
       const targetBlocked = this.cars.some((other) => {
         if (other === car || other.ghost || other.inPit || other.retired) return false;
         const gap = mod(other.dist - car.dist, L);
         return gap > 0.5 && gap < 13 && Math.abs(other.d - st.passD) < 2.9;
       });
-      if (yellowHere || inGridPhase || pitApproach || now > st.passUntil || targetBlocked) {
+      if (yellowHere || inGridPhase || pitApproach || blueYield || now > st.passUntil || targetBlocked) {
         st.passSide = 0;
         st.passD = 0;
         st.passUntil = 0;
@@ -1523,7 +1626,7 @@ export class RaceEngine {
 
     // Decide to pass: look for a slower car in this lane, then score both sides for
     // room and for how close the side is to this driver's own line ahead.
-    if (st.passSide === 0 && !inGridPhase && !yellowHere && !pitApproach && car.v > 18) {
+    if (st.passSide === 0 && !inGridPhase && !yellowHere && !pitApproach && !blueYield && car.v > 18) {
       let block: CarState | null = null;
       let blockGap = Infinity;
       for (const other of this.cars) {
@@ -1564,6 +1667,7 @@ export class RaceEngine {
       }
     }
     if (pitApproach) lane = T.pitSide * maxD;
+    else if (blueYield) lane = clamp(this.blueYieldOffset(car, maxD), -maxD, maxD);
     else if (st.passSide !== 0) lane = clamp(st.passD, -maxD, maxD);
 
     // Plan the speed: scan the road ahead and keep a speed from which this car can
@@ -1576,7 +1680,7 @@ export class RaceEngine {
       const allowed = Math.sqrt(corner * corner + 2 * AI_PLAN_BRAKE * k);
       if (allowed < target) target = allowed;
     }
-    const wantOvertake = car.overtakeEligible && car.ers > 0.12 && car.v > 20 && !yellowHere && !pitApproach;
+    const wantOvertake = car.overtakeEligible && car.ers > 0.12 && car.v > 20 && !yellowHere && !pitApproach && !blueYield;
     if (wantOvertake) target *= 1.032;
     if (yellowHere) target *= 0.72;
     // Brake smoothly down to the pit-lane speed limit before the entry line.
@@ -1584,6 +1688,8 @@ export class RaceEngine {
       const pitCap = Math.sqrt(PIT_LIMIT * PIT_LIMIT + 2 * AI_PLAN_BRAKE * toPitEntry);
       if (pitCap < target) target = pitCap;
     }
+    // Under blue flags: lift a little while the lapping car is close behind, so it passes soon.
+    if (blueYield && car.blueGap > -6 && car.blueGap < 80) target *= 0.9;
 
     // Traffic in the chosen lane: sit behind a car we cannot pass, with a safe gap.
     let ahead: CarState | null = null;
@@ -1655,10 +1761,10 @@ export class RaceEngine {
   }
 
   /** Start an AI mistake. Most are off-track moments; some end in the barrier. */
-  private startMistake(car: CarState, s: number): void {
+  private startMistake(car: CarState, s: number, opts: { crash?: boolean; yellow?: boolean } = {}): void {
     const T = this.track;
     const L = T.L;
-    const crash = this.rng() < 0.13;
+    const crash = opts.crash ?? this.rng() < INCIDENT_RATES[this.incidentLevel].crash;
     car.spinCrash = crash;
     const st = this.aiStates.get(car);
     const laneD = st ? aiLineOffsetAt(st.line, T, s) : T.racingOffsetAt(s);
@@ -1676,6 +1782,9 @@ export class RaceEngine {
       this.lastMistakeMsgAt = this.raceTime;
       this.addMessage(`${car.driver.code.toUpperCase()} RUNS WIDE AT SECTOR ${Math.floor(s / (L / 3)) + 1}`, 'flag', 'control');
     }
+    // A car sliding off the road brings out a local yellow flag. A crash brings out a
+    // longer yellow when the car retires (see retireCar).
+    if (!crash && this.mode === 'race' && (opts.yellow ?? true)) this.triggerYellow(s, 7);
   }
 
   /** A car out of control: slides to the run-off, slows, then rejoins or retires. */
@@ -1720,7 +1829,7 @@ export class RaceEngine {
 
   /** The car stops for good: parked off the racing line, yellow flag, DNF. */
   private retireCar(car: CarState, reason: string): void {
-    if (car.retired) return;
+    if (car.retired || car.finished) return;
     const T = this.track;
     const s = mod(car.dist, T.L);
     car.retired = true;
@@ -2041,44 +2150,96 @@ export class RaceEngine {
     else car.ers = Math.min(1, car.ers + dt * 0.012 + brake * dt * 0.075);
   }
 
+  /** Side offset a lapped car uses to let the lapping car pass. */
+  private blueYieldOffset(car: CarState, maxD: number): number {
+    const lapper = car.blueLapper;
+    if (!lapper) return clamp(car.d * 0.5, -maxD, maxD);
+    // Move to the side away from the lapping car.
+    const side = lapper.d >= car.d ? -1 : 1;
+    return clamp(side * maxD, -maxD, maxD);
+  }
+
+  /**
+   * Blue flags: a car that is a lap (or more) down and has a faster car close behind must
+   * let it through. Rivals move off the racing line and lift; the player gets the flag,
+   * a radio call and a time penalty only if they keep blocking on the racing line.
+   */
   private updateBlueFlag(dt: number): void {
-    const p = this.player;
-    if (this.mode !== 'race' || p.finished || p.inPit || p.retired) {
-      p.blueFlagActive = false;
-      p.blueFlagTime = 0;
+    const L = this.track.L;
+    const active = this.mode === 'race' && this.phase === 'racing' && !this.config.freeDrive && !this.config.timeTrial;
+    const clear = (car: CarState): void => {
+      car.blueFlagActive = false;
+      car.blueFlagTime = 0;
+      car.blueFlagDone = false;
+      car.blueLapper = null;
+      car.blueGap = 0;
+    };
+    if (!active) {
+      for (const car of this.cars) clear(car);
       return;
     }
-    let active = false;
-    for (const other of this.cars) {
-      if (other === p || other.ghost || other.inPit || other.finished || other.retired) continue;
-      const diff = other.dist - p.dist;
-      if (diff < this.track.L - 170) continue;
-      const r = mod(diff, this.track.L);
-      if (r > this.track.L - 170) {
-        active = true;
-        break;
+    for (const car of this.cars) {
+      if (car.ghost || car.external || car.finished || car.retired || car.inPit) {
+        clear(car);
+        continue;
       }
-    }
-    if (active) {
-      if (!p.blueFlagActive) {
-        p.blueFlagTime = 0;
-        p.blueFlagDone = false;
-        this.addMessage('BLUE FLAG — LET THE LEADING CAR THROUGH', 'flag', 'control');
-        this.callbacks.onFx?.('radio');
-      }
-      p.blueFlagActive = true;
-      if (!p.blueFlagDone) {
-        p.blueFlagTime += dt;
-        if (p.blueFlagTime > this.rules.blueFlagGrace && this.rules.blueFlagPenalty > 0) {
-          p.blueFlagDone = true;
-          this.addPenalty(p, this.rules.blueFlagPenalty, 'Ignoring blue flags');
-          this.callbacks.onFx?.('penalty');
+      // Find the closest car that is at least one lap ahead and catching from behind.
+      let lapper: CarState | null = null;
+      let bestGap = Infinity;
+      for (const other of this.cars) {
+        if (other === car || other.ghost || other.external || other.finished || other.retired || other.inPit) continue;
+        if (other.dist - car.dist < L - BLUE_RANGE) continue;
+        const behind = mod(car.dist - other.dist, L);
+        const gap = behind <= L / 2 ? behind : behind - L;
+        // Keep the flag up for a moment after the lapping car gets alongside, so it does not flicker.
+        const minGap = car.blueLapper === other && car.blueFlagActive ? -18 : 0.5;
+        if (gap > minGap && gap <= BLUE_RANGE && gap < bestGap) {
+          lapper = other;
+          bestGap = gap;
         }
       }
-    } else if (p.blueFlagActive) {
-      p.blueFlagActive = false;
-      p.blueFlagTime = 0;
-      p.blueFlagDone = false;
+      if (!lapper) {
+        clear(car);
+        continue;
+      }
+      car.blueLapper = lapper;
+      car.blueGap = bestGap;
+      if (car.isPlayer) {
+        if (!car.blueFlagActive) {
+          car.blueFlagTime = 0;
+          car.blueFlagDone = false;
+          this.addMessage('BLUE FLAG — LET THE LEADING CAR THROUGH', 'flag', 'control');
+          this.callbacks.onFx?.('radio');
+        }
+        car.blueFlagActive = true;
+        if (!car.blueFlagDone) {
+          // Moving off the racing line lets the lapping car through. Full assists move over
+          // for you. Only a driver who stays on the racing line and blocks is penalised.
+          const line = this.track.racingOffsetAt(mod(car.dist, L));
+          const yielding = this.fullAssist || Math.abs(car.d - line) > 1.5;
+          if (yielding) {
+            car.blueFlagTime = 0;
+          } else {
+            car.blueFlagTime += dt;
+            if (car.blueFlagTime > this.rules.blueFlagGrace && this.rules.blueFlagPenalty > 0) {
+              car.blueFlagDone = true;
+              this.addPenalty(car, this.rules.blueFlagPenalty, 'Ignoring blue flags');
+              this.callbacks.onFx?.('penalty');
+            }
+          }
+        }
+      } else {
+        if (!car.blueFlagActive) {
+          car.blueFlagTime = 0;
+          car.blueFlagDone = false;
+        }
+        car.blueFlagActive = true;
+        // When the player is lapping a rival, race control tells the player that the rival will yield.
+        if (lapper.isPlayer && bestGap < 70 && this.raceTime - this.lastBlueCallAt > 6 && !this.player.finished && !this.player.retired) {
+          this.lastBlueCallAt = this.raceTime;
+          this.addMessage(`BLUE FLAG — ${car.driver.code.toUpperCase()} MUST LET YOU THROUGH`, 'flag', 'control');
+        }
+      }
     }
   }
 

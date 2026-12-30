@@ -245,6 +245,7 @@ export class Renderer {
     this.drawPitBoxes(viewR);
     this.drawPitMarks(viewR);
     this.drawYellowFlags(viewR);
+    this.drawBlueFlags(viewR);
     this.drawCars(viewR, pal.night, wet);
     this.drawGantry();
     this.drawParticles();
@@ -1316,6 +1317,53 @@ export class Renderer {
         ctx.stroke();
         ctx.restore();
       }
+    }
+  }
+
+  /** Blue flag marshal posts near a lapped car that must let a faster car through. */
+  private drawBlueFlags(viewR: number): void {
+    const eng = this.eng;
+    if (eng.mode !== 'race') return;
+    const T = this.track;
+    const ctx = this.ctx;
+    const L = T.L;
+    const flap = Math.sin(this.time * 7.5) * 0.36;
+    let drawn = 0;
+    for (const car of eng.cars) {
+      if (!car.blueFlagActive || car.inPit || car.retired || car.ghost) continue;
+      if (Math.hypot(car.x - this.cam.x, car.y - this.cam.y) > viewR + 40) continue;
+      // One post on each side of the track, 90 m before the lapped car.
+      const s = mod(mod(car.dist, L) - 90, L);
+      const idx = Math.floor(s / T.ds) % T.N;
+      for (const side of [-1, 1] as const) {
+        const off = side * Math.min(T.halfW[idx] + 1.9, T.limit - 0.4);
+        const x = T.x[idx] + T.nx[idx] * off;
+        const y = T.y[idx] + T.ny[idx] * off;
+        if (Math.hypot(x - this.cam.x, y - this.cam.y) > viewR + 10) continue;
+        ctx.save();
+        ctx.translate(x, y);
+        // Pole.
+        ctx.strokeStyle = '#e8ecf2';
+        ctx.lineWidth = 0.24;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -4.6);
+        ctx.stroke();
+        // Waving blue flag.
+        ctx.fillStyle = '#2e8bff';
+        ctx.beginPath();
+        ctx.moveTo(0, -4.6);
+        ctx.lineTo(3.0, -4.2 + flap);
+        ctx.lineTo(2.7, -2.5 + flap * 0.6);
+        ctx.lineTo(0, -2.7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+        ctx.lineWidth = 0.09;
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (++drawn >= 2) break;
     }
   }
 

@@ -5,6 +5,8 @@ import type { Compound } from '../game/tyres';
 export type Pace = 'easy' | 'normal' | 'fast' | 'expert';
 /** How much help the player's car gives. */
 export type Assists = 'full' | 'some' | 'off';
+/** How often race incidents happen: yellow flags, mistakes, mechanical trouble and DNFs. */
+export type Incidents = 'low' | 'normal' | 'high' | 'chaos';
 export type CameraMode = 'chase' | 'north';
 
 /** Where the player put one HUD panel. x and y are a fraction of the screen (0 to 1). */
@@ -26,6 +28,8 @@ export interface Settings {
   strictness: Strictness;
   pace: Pace;
   assists: Assists;
+  /** How often yellow flags, crashes and retirements happen in a race. */
+  incidents: Incidents;
   /** Places and hidden state of the HUD panels, set in Edit HUD. Empty means the default layout. */
   hudLayout: HudLayout;
 }
@@ -98,6 +102,7 @@ export const DEFAULT_SETTINGS: Settings = {
   strictness: 'standard',
   pace: 'easy',
   assists: 'full',
+  incidents: 'normal',
   hudLayout: {},
 };
 
@@ -115,6 +120,7 @@ const KEY = 'superformula.save.v1';
 
 const PACES: Pace[] = ['easy', 'normal', 'fast', 'expert'];
 const ASSISTS: Assists[] = ['full', 'some', 'off'];
+const INCIDENTS: Incidents[] = ['low', 'normal', 'high', 'chaos'];
 
 /** Older saves had one "difficulty" setting. Map it to a pace and an assist level. */
 const LEGACY_DIFFICULTY: Record<string, { pace: Pace; assists: Assists }> = {
@@ -133,6 +139,7 @@ export function loadSave(): SaveData {
     const merged: Settings = { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) };
     if (!PACES.includes(merged.pace)) merged.pace = legacy?.pace ?? DEFAULT_SETTINGS.pace;
     if (!ASSISTS.includes(merged.assists)) merged.assists = legacy?.assists ?? DEFAULT_SETTINGS.assists;
+    if (!INCIDENTS.includes(merged.incidents)) merged.incidents = DEFAULT_SETTINGS.incidents;
     delete (merged as unknown as { difficulty?: string }).difficulty;
     return {
       ...structuredClone(DEFAULT_SAVE),

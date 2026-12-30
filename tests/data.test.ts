@@ -4,6 +4,7 @@ import { DRIVERS, DRIVER_MAP, TEAMS, TEAM_MAP } from '../src/data/teams';
 import { buildTrack } from '../src/game/track';
 import { createQualiPlan, paceFactor, simulateStartingGrid } from '../src/game/qualifying';
 import { DEFAULT_SETTINGS, pointsForPosition, type Pace } from '../src/core/storage';
+import { INCIDENT_META } from '../src/ui/setupModel';
 import { formatLapTime, mod } from '../src/core/format';
 import { RULES, STRICTNESS_ORDER } from '../src/game/rules';
 import { LEGAL_VERSION, legalMarkup } from '../src/ui/legal';
@@ -98,6 +99,12 @@ describe('driver pace and driving assists', () => {
     expect(DEFAULT_SETTINGS.pace).toBe('easy');
     expect(DEFAULT_SETTINGS.assists).toBe('full');
     for (const p of PACES) expect(paceFactor(p)).toBeLessThan(1);
+  });
+
+  it('lets the player choose how often race incidents happen', () => {
+    expect(DEFAULT_SETTINGS.incidents).toBe('normal');
+    expect(INCIDENT_META.map((d) => d.id)).toEqual(['low', 'normal', 'high', 'chaos']);
+    for (const d of INCIDENT_META) expect(d.desc.length).toBeGreaterThan(10);
   });
 
   it('builds a full 22-car grid on every pace, deterministic per seed', () => {

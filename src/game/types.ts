@@ -45,6 +45,8 @@ export interface EngineConfig {
   pace: import('../core/storage').Pace;
   /** How much the player's car helps. */
   assists: import('../core/storage').Assists;
+  /** How often yellow flags, mistakes, mechanical trouble and DNFs happen. */
+  incidents?: import('../core/storage').Incidents;
   totalLaps: number;
   /** Driver IDs in grid order (race only). */
   grid?: string[];

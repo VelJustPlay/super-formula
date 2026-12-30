@@ -2,9 +2,10 @@ import { TRACKS, TRACK_MAP, formatLapRecord, type TrackDef } from '../data/track
 import { TEAMS, TEAM_MAP, DRIVER_MAP, DRIVERS, teamDrivers } from '../data/teams';
 import { TYRES, type Compound } from '../game/tyres';
 import { RULES, STRICTNESS_ORDER, type Strictness } from '../game/rules';
-import type { Assists, Pace } from '../core/storage';
+import type { Assists, Incidents, Pace } from '../core/storage';
 import {
   ASSIST_META,
+  INCIDENT_META,
   PACE_META,
   distanceOptions,
   distanceSummary,
@@ -69,6 +70,7 @@ export class SetupScreen {
     const trackOptions = TRACKS.map((t) => `<option value="${t.id}">R${String(t.round).padStart(2, '0')} · ${escapeHtml(t.shortName)} — ${escapeHtml(t.circuitName)}</option>`).join('');
     const driverOptions = TEAMS.map((t) => `<optgroup label="${escapeHtml(t.name)}">${teamDrivers(t.id).map((d) => `<option value="${d.id}">${escapeHtml(d.name)} · #${d.number}</option>`).join('')}</optgroup>`).join('');
     const strictOptions = STRICTNESS_ORDER.map((id) => `<option value="${id}">${RULES[id].label} — ${escapeHtml(RULES[id].tag)}</option>`).join('');
+    const incidentOptions = INCIDENT_META.map((d) => `<option value="${d.id}">${d.label} — ${d.sub}</option>`).join('');
     const pacePills = PACE_META.map((d) => `
       <button class="pill pill-diff" type="button" data-pace="${d.id}" title="${escapeHtml(d.desc)}">
         <b>${d.label}</b><small>${d.sub}</small>
@@ -158,6 +160,10 @@ export class SetupScreen {
                 <span>FIA rules</span>
                 <select class="field-select" id="strict-select" aria-label="FIA strictness">${strictOptions}</select>
               </label>
+              <label class="field">
+                <span>Race incidents <em>· yellow flags, crashes and DNFs</em></span>
+                <select class="field-select" id="incident-select" aria-label="Race incidents">${incidentOptions}</select>
+              </label>
             </div>
 
             <div class="field-pair">
@@ -212,6 +218,7 @@ export class SetupScreen {
     else if (el.id === 'driver-select') this.commit({ playerDriverId: el.value });
     else if (el.id === 'distance-select') this.commit({ distanceKey: el.value as DistanceKey });
     else if (el.id === 'strict-select') this.commit({ strictness: el.value as Strictness });
+    else if (el.id === 'incident-select') this.commit({ incidents: el.value as Incidents });
   };
 
   private commit(patch: Partial<SetupState>): void {
@@ -241,6 +248,8 @@ export class SetupScreen {
     if (driverSel) driverSel.value = driver.id;
     const strictSel = this.page.querySelector<HTMLSelectElement>('#strict-select');
     if (strictSel) strictSel.value = this.state.strictness;
+    const incidentSel = this.page.querySelector<HTMLSelectElement>('#incident-select');
+    if (incidentSel) incidentSel.value = this.state.incidents;
 
     // Hero.
     const hero = this.page.querySelector<HTMLElement>('#setup-hero');
@@ -337,6 +346,7 @@ export class SetupScreen {
     });
     const paceExplain = this.page.querySelector<HTMLElement>('#pace-explain');
     if (paceExplain) paceExplain.textContent = PACE_META.find((d) => d.id === this.state.pace)?.desc ?? '';
+    const incidentDesc = INCIDENT_META.find((d) => d.id === this.state.incidents)?.desc ?? '';
     this.page.querySelectorAll<HTMLElement>('[data-assists]').forEach((el) => {
       const sel = el.dataset.assists === this.state.assists;
       el.classList.toggle('is-selected', sel);
@@ -356,6 +366,7 @@ export class SetupScreen {
       else if (sprint) bits.push('Sprint rules: no mandatory pit stop, reduced points.');
       else if (this.state.weather === 'wet') bits.push('Wet race: no two-compound rule. Intermediates and wets are available.');
       bits.push(`FIA rules “${rules.label}”: ${rules.summary}`);
+      bits.push(`Race incidents “${INCIDENT_META.find((d) => d.id === this.state.incidents)?.label ?? ''}”: ${incidentDesc}`);
       note.innerHTML = bits.map((b) => `<p>${icon('info')}<span>${escapeHtml(b)}</span></p>`).join('');
     }
 

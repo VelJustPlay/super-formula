@@ -27,12 +27,15 @@ Super Formula is a top-down 2D racing game for PC, phone and tablet. You sit abo
   - Track limits judged like real racing: a wheel on the kerb is legal, two wheels over the white line is legal, and only a clear cut at a corner counts (all four wheels clearly over the line, for 0.4 s, at speed). Standard rules: 5 warnings, then +5 s; a qualifying lap is deleted after two cuts.
   - Pit entry: box request with a live distance to the pit entry, a PIT board and entry line on track, and a stop box in the pit lane. Rivals move to the pit side and slow down before the entry line.
   - Smart stewards: incidents and cuts are reviewed before a decision, with warnings, time penalties or no further action.
-  - Yellow flags, driver mistakes (off-track moments, spins, crashes), engine trouble and retirements (DNF).
+  - All flags: green, yellow, blue and chequered. Yellow flags come out for spins, off-track moments and crashes, and waving yellow flag posts slow rivals in that sector.
+  - Driver mistakes (off-track moments, spins, crashes), engine trouble and retirements (DNF). Every race has at least one yellow flag; at Normal level or higher a rival also retires.
   - The player's car can break too: barrier hits and heavy contact add damage, a big hit ends the race, and engine trouble can stop the car for good. You can also retire from the pause menu.
-  - Blue flags, contact damage, penalties and disqualification.
+  - Blue flags: lapped cars get blue flags and let the faster car through. Rivals move off the racing line and lift when you are about to lap them. Blue flag marshal posts wave on track. If a car is lapping you, a full-assist car moves over by itself.
+  - Contact damage, penalties and disqualification.
   - Edit HUD: from the pause menu, drag any panel to any place on the screen and hide or show it. This also works for the joystick, pedals and buttons on a phone.
   - Phone layout keeps the centre of the screen clear so you can see your car and the track, and easier steering with a wide centre dead zone and straight-line help.
   - Selectable FIA strictness: Relaxed, Standard, Strict or Zero tolerance.
+  - **Race incidents:** choose how often yellow flags, crashes and DNFs happen: **Rare**, **Normal** (default), **High** or **Chaos**. Change it in Race Setup, in Settings, or in the pause menu during a race.
 - **2026-style aero:** automatic Straight Mode / Corner Mode plus electrical Overtake Mode inside the detection zones.
 - **Two separate settings: driver pace and driving assists.** You can change both at any time, even during a race.
   - **Driver pace** sets how fast the other drivers go: **Easy** (default, 86%), **Normal** (92%), **Fast** (96%) or **Expert** (98.5%).

@@ -1,6 +1,6 @@
 import type { Compound } from '../game/tyres';
 import type { Strictness } from '../game/rules';
-import type { Assists, Pace } from '../core/storage';
+import type { Assists, Incidents, Pace } from '../core/storage';
 import type { TrackDef } from '../data/tracks';
 
 export type DistanceKey = 'blitz' | 'short' | 'quarter' | 'half' | 'full';
@@ -16,6 +16,7 @@ export interface SetupState {
   strictness: Strictness;
   pace: Pace;
   assists: Assists;
+  incidents: Incidents;
   startTyre: Compound;
 }
 
@@ -41,6 +42,14 @@ export const ASSIST_META: { id: Assists; label: string; sub: string; desc: strin
   { id: 'full', label: 'Full', sub: 'Car drives itself', desc: 'The car steers, brakes and accelerates for you. Move the wheel to help it.' },
   { id: 'some', label: 'Some', sub: 'Steering and braking help', desc: 'The car helps with steering and brakes for corners. You control the throttle.' },
   { id: 'off', label: 'Off', sub: 'No help', desc: 'You control everything. Best for players who want the full challenge.' },
+];
+
+/** Section 3: how often yellow flags, crashes and retirements happen in a race. */
+export const INCIDENT_META: { id: Incidents; label: string; sub: string; desc: string }[] = [
+  { id: 'low', label: 'Rare', sub: 'Quiet race', desc: 'Few mistakes and yellow flags. Usually no retirements.' },
+  { id: 'normal', label: 'Normal', sub: 'Real race', desc: 'Some mistakes and yellow flags, plus a retirement or two.' },
+  { id: 'high', label: 'High', sub: 'Busy race', desc: 'More spins, crashes and mechanical problems. Yellow flags are common.' },
+  { id: 'chaos', label: 'Chaos', sub: 'Anything can happen', desc: 'Many incidents, yellow flags and DNFs. Even the leaders can retire.' },
 ];
 
 export function lapsForDistance(track: TrackDef, key: DistanceKey): number {
