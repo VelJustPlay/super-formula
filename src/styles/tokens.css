@@ -177,7 +177,7 @@ kbd {
 .track-map-svg .track-glow { fill: none; stroke: rgba(120, 180, 255, 0.13); stroke-width: 7.5; stroke-linecap: round; stroke-linejoin: round; }
 .track-map-svg .track-line { fill: none; stroke: #dbe2ee; stroke-width: 3.6; stroke-linecap: round; stroke-linejoin: round; }
 .track-map-svg .track-start-dot { fill: var(--red); stroke: #fff; stroke-width: 1; }
-.track-map-svg .track-comet { fill: #fff; filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.95)); }
+.track-map-svg .track-comet { fill: #fff; pointer-events: none; }
 
 /* ───────────────────────── Loading screen ───────────────────────── */
 .loading-screen {

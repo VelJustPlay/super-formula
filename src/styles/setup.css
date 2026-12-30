@@ -41,7 +41,7 @@
 .hero-track-svg .track-line { stroke-width: 2.55; stroke: #f2f6fb; filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.2)); }
 .hero-track-svg .track-shadow { stroke-width: 8.5; stroke: rgba(0, 0, 0, 0.62); }
 .hero-track-svg .track-glow { stroke-width: 7.5; stroke: color-mix(in srgb, var(--accent, #ff2d3f) 34%, transparent); }
-.hero-track-svg .track-comet { fill: var(--accent, #ff2d3f); filter: drop-shadow(0 0 6px #fff); }
+.hero-track-svg .track-comet { fill: var(--accent, #ff2d3f); pointer-events: none; }
 .hero-track-svg .track-start-dot { fill: var(--accent, #ff2d3f); }
 .hero-map-date { position: absolute; left: 14px; bottom: 10px; font-family: var(--mono); font-size: 0.58rem; color: var(--muted); font-weight: 700; background: rgba(0, 0, 0, 0.32); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
 .hero-map-tag { position: absolute; right: 14px; top: 4px; font-family: var(--display); font-weight: 900; font-size: 3.6rem; color: rgba(255, 255, 255, 0.06); line-height: 1; pointer-events: none; }

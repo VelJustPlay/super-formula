@@ -157,6 +157,9 @@ export class App {
   private settingsResetTimer = 0;
   private gamepadRaf = 0;
   private menuPreviewDriver = '';
+  private menuPreviewSize = '';
+  private menuResizeRaf = 0;
+  private menuAuthSig = '';
   private lastSpokenId = 0;
   private auth = new AuthManager();
   private accountReturn: 'menu' | 'tracktime' | 'online' = 'menu';
@@ -190,7 +193,9 @@ export class App {
     });
     this.overlayRoot.addEventListener('click', this.onOverlayClick);
     this.auth.onChange((state) => {
-      if (this.activePage === 'menu') this.openMenu();
+      // Rebuild the menu only when the account label really changes. Firebase can send
+      // several updates while the page opens, and each rebuild costs a full repaint.
+      if (this.activePage === 'menu' && this.accountSig(state.user?.username ?? null, state.configured) !== this.menuAuthSig) this.openMenu();
       if (state.redirectError) {
         this.toast(state.redirectError);
         this.auth.clearRedirectError();
@@ -214,12 +219,23 @@ export class App {
     window.addEventListener('touchstart', () => document.body.classList.add('touch-device'), { passive: true, once: true });
   }
 
+  private accountSig(username: string | null | undefined, configured: boolean): string {
+    return `${username ?? ''}|${configured ? '1' : '0'}`;
+  }
+
   private onGlobalResize = (): void => {
-    // Menu showroom preview follows its container.
-    const canvas = document.getElementById('menu-car-preview') as HTMLCanvasElement | null;
-    if (canvas && this.activePage === 'menu') {
+    // Menu showroom preview follows its container, at most once per animation frame.
+    if (this.activePage !== 'menu' || this.menuResizeRaf) return;
+    this.menuResizeRaf = requestAnimationFrame(() => {
+      this.menuResizeRaf = 0;
+      if (this.activePage !== 'menu') return;
+      const canvas = document.getElementById('menu-car-preview') as HTMLCanvasElement | null;
+      if (!canvas) return;
+      const size = `${canvas.clientWidth}x${canvas.clientHeight}`;
+      if (size === this.menuPreviewSize) return;
+      this.menuPreviewSize = size;
       drawMenuPreview(canvas, this.menuPreviewDriver || this.save.favouriteDriverId, this.save.customCar);
-    }
+    });
   };
 
   // ───────────────────────────── Page navigation ─────────────────────────────
@@ -286,10 +302,11 @@ export class App {
     this.app.classList.remove('is-session');
     this.sessionRoot.classList.remove('is-active');
     this.menuPreviewDriver = this.save.favouriteDriverId;
-    this.screenRoot.innerHTML = menuMarkup(this.save, {
-      username: this.auth.state.user?.username ?? null,
-      configured: this.auth.state.configured,
-    });
+    this.menuPreviewSize = '';
+    const username = this.auth.state.user?.username ?? null;
+    const configured = this.auth.state.configured;
+    this.menuAuthSig = this.accountSig(username, configured);
+    this.screenRoot.innerHTML = menuMarkup(this.save, { username, configured });
     const page = this.screenRoot.querySelector<HTMLElement>('.page-menu')!;
     page.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;

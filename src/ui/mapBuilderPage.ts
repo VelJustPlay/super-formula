@@ -75,6 +75,9 @@ export class MapBuilderPage {
   private deleteTimer = 0;
   private status = '';
   private statusTone: 'ok' | 'bad' | '' = '';
+  private modelDrag: { id: string; pointerId: number; startX: number; startY: number; active: boolean; overCanvas: boolean } | null = null;
+  private dragGhost: HTMLElement | null = null;
+  private lastModelPointerAt = 0;
 
   constructor(private root: HTMLElement, customTracks: CustomTrack[] | undefined, private cb: MapBuilderCallbacks) {
     this.tracks = [...(customTracks ?? [])].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -102,6 +105,7 @@ export class MapBuilderPage {
 
   destroy(): void {
     window.clearTimeout(this.deleteTimer);
+    this.cancelModelDrag();
     window.removeEventListener('keydown', this.onKeyDown);
   }
 
@@ -124,6 +128,7 @@ export class MapBuilderPage {
   // ───────────────────────────── Gallery ─────────────────────────────
 
   private renderGallery(message = ''): void {
+    this.cancelModelDrag();
     this.editing = null;
     this.selected = -1;
     const cards = this.tracks.length
@@ -146,7 +151,7 @@ export class MapBuilderPage {
             </div>
           </article>`;
       }).join('')
-      : `<div class="mb-empty card">${icon('grid')}<b>NO MAPS YET</b><p>Start from a template or build a circuit with model pieces, then move the points to make it yours. Your maps stay in this private gallery on this device only.</p><button class="btn btn-primary btn-lg" type="button" data-action="mb-new">${icon('play')}BUILD YOUR FIRST MAP</button></div>`;
+      : `<div class="mb-empty card">${icon('grid')}<b>NO MAPS YET</b><p>Start from a template or drag model pieces from the toolbox onto the map, then move the points to make it yours. Your maps stay in this private gallery on this device only.</p><button class="btn btn-primary btn-lg" type="button" data-action="mb-new">${icon('play')}BUILD YOUR FIRST MAP</button></div>`;
 
     this.root.innerHTML = `
       <section class="page page-mapbuilder" aria-label="Map Builder">
@@ -244,6 +249,7 @@ export class MapBuilderPage {
 
   /** Open a new map on a template (the template picker is shown on the new-map screen). */
   private openNew(): void {
+    this.cancelModelDrag();
     this.tracks; // gallery stays as is until save
     this.root.innerHTML = `
       <section class="page page-mapbuilder" aria-label="Map Builder">
@@ -256,14 +262,14 @@ export class MapBuilderPage {
           <div class="card mb-template-intro">
             <span class="eyebrow">START FROM A TEMPLATE OR A MODEL KIT</span>
             <h2>EVERY CIRCUIT STARTS WITH A SHAPE</h2>
-            <p>Start a Model Kit and place preset track pieces like in a building game. Or pick a full shape, then drag its points to make the track yours. The editor checks your track is closed, long enough and does not cross itself before it saves.</p>
+            <p>Start a Model Kit and drag preset track pieces from the toolbox onto the map, like in a building game. Or pick a full shape, then drag its points to make the track yours. The editor checks your track is closed, long enough and does not cross itself before it saves.</p>
           </div>
           <button class="mb-kit-card card" type="button" data-action="mb-model-kit">
             <span class="mb-kit-badge">NEW</span>
             <span class="mb-kit-text">
               <span class="eyebrow">BUILDING-GAME STYLE</span>
               <b>MODEL KIT</b>
-              <span class="mb-kit-desc">Start with a flag point. Pick a track model from the palette and click the map to place it. Every piece joins the end of the track and turns with it. Place pieces until the track meets the start to close the circuit.</span>
+              <span class="mb-kit-desc">Start with a flag point. Drag track models from the toolbox onto the map. Every piece joins the end of the track and turns with it. Place pieces until the track meets the start to close the circuit.</span>
             </span>
             <span class="mb-kit-go">${icon('play')}START MODEL KIT</span>
           </button>
@@ -306,7 +312,7 @@ export class MapBuilderPage {
               <button class="btn btn-secondary btn-sm" type="button" data-action="mb-add-mode" title="Click two points or click empty space to add">+ ADD POINT</button>
               <button class="btn btn-ghost btn-sm" type="button" data-action="mb-undo" title="Ctrl+Z">${icon('restart')}UNDO</button>
               <button class="btn btn-ghost btn-sm btn-danger-ghost" type="button" data-action="mb-remove-selected">REMOVE POINT</button>
-              <span class="hint">Drag points · click + to add · pick a model and click the map to place it · Delete removes</span>
+              <span class="hint">Drag a track from the toolbox onto the map · drag points to reshape · Delete removes</span>
             </div>
             ${this.paletteMarkup()}
             <div class="mb-canvas-wrap">
@@ -344,21 +350,142 @@ export class MapBuilderPage {
     if (sel('mb-theme')) sel('mb-theme')!.value = state.theme;
     if (sel('mb-runoff-style')) sel('mb-runoff-style')!.value = state.runoffStyle;
     this.canvas = this.page?.querySelector<HTMLCanvasElement>('#mb-canvas') ?? null;
+    this.cancelModelDrag();
     this.bindCanvas();
+    this.bindToolbox();
     this.refreshEditor();
+  }
+
+  // ───────────────────────── Toolbox drag and drop ─────────────────────────
+
+  private bindToolbox(): void {
+    this.page?.querySelectorAll<HTMLButtonElement>('#mb-palette .mb-model').forEach((btn) => {
+      btn.addEventListener('pointerdown', (e) => this.onModelPointerDown(e, btn));
+    });
+  }
+
+  private onModelPointerDown(e: PointerEvent, btn: HTMLButtonElement): void {
+    if (!this.editing || e.button > 0) return;
+    if (!this.editing.open) return;
+    const id = btn.dataset.model ?? null;
+    if (!id) return;
+    e.preventDefault();
+    this.cancelModelDrag();
+    this.modelDrag = { id, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, active: false, overCanvas: false };
+    window.addEventListener('pointermove', this.onModelDragMove);
+    window.addEventListener('pointerup', this.onModelDragEnd);
+    window.addEventListener('pointercancel', this.onModelDragEnd);
+  }
+
+  private pointerOverCanvas(x: number, y: number): boolean {
+    const c = this.canvas;
+    if (!c) return false;
+    const r = c.getBoundingClientRect();
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  }
+
+  private onModelDragMove = (e: PointerEvent): void => {
+    const d = this.modelDrag;
+    if (!d || e.pointerId !== d.pointerId) return;
+    if (!d.active) {
+      if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 6) return;
+      d.active = true;
+      if (this.modelTool !== d.id) {
+        this.modelTool = d.id;
+        this.modelRot = 0;
+        this.modelFlip = false;
+      }
+      this.showDragGhost(d.id);
+      this.status = '';
+      this.refreshEditor(false);
+    }
+    e.preventDefault();
+    this.moveDragGhost(e.clientX, e.clientY);
+    const over = this.pointerOverCanvas(e.clientX, e.clientY);
+    if (over !== d.overCanvas) {
+      d.overCanvas = over;
+      this.canvas?.classList.toggle('is-drop', over);
+      this.drawEditor();
+    }
+  };
+
+  private onModelDragEnd = (e: PointerEvent): void => {
+    const d = this.modelDrag;
+    if (!d || e.pointerId !== d.pointerId) return;
+    window.removeEventListener('pointermove', this.onModelDragMove);
+    window.removeEventListener('pointerup', this.onModelDragEnd);
+    window.removeEventListener('pointercancel', this.onModelDragEnd);
+    this.modelDrag = null;
+    this.hideDragGhost();
+    this.canvas?.classList.remove('is-drop');
+    this.lastModelPointerAt = performance.now();
+    if (d.active) {
+      if (e.type === 'pointerup' && d.overCanvas) {
+        this.status = '';
+        this.placeModel();
+      } else {
+        this.refreshEditor();
+      }
+      return;
+    }
+    // A plain click (no drag) selects or clears the model, so click-to-place still works.
+    if (!this.editing?.open) return;
+    if (this.modelTool === d.id) {
+      this.modelTool = null;
+      this.modelRot = 0;
+      this.modelFlip = false;
+    } else {
+      this.modelTool = d.id;
+      this.modelRot = 0;
+      this.modelFlip = false;
+    }
+    this.status = '';
+    this.refreshEditor();
+  };
+
+  private showDragGhost(id: string): void {
+    const model = MAP_MODELS.find((m) => m.id === id);
+    if (!model) return;
+    if (!this.dragGhost) {
+      this.dragGhost = document.createElement('div');
+      this.dragGhost.className = 'mb-drag-ghost';
+      this.dragGhost.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(this.dragGhost);
+    }
+    this.dragGhost.innerHTML = `${this.modelSvg(model)}<b>${escapeHtml(model.label)}</b>`;
+    this.dragGhost.classList.add('is-on');
+  }
+
+  private moveDragGhost(x: number, y: number): void {
+    if (!this.dragGhost) return;
+    this.dragGhost.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  }
+
+  private hideDragGhost(): void {
+    this.dragGhost?.remove();
+    this.dragGhost = null;
+  }
+
+  private cancelModelDrag(): void {
+    window.removeEventListener('pointermove', this.onModelDragMove);
+    window.removeEventListener('pointerup', this.onModelDragEnd);
+    window.removeEventListener('pointercancel', this.onModelDragEnd);
+    this.modelDrag = null;
+    this.hideDragGhost();
+    this.canvas?.classList.remove('is-drop');
   }
 
   // ───────────────────────────── Model pieces ─────────────────────────────
 
   private paletteMarkup(): string {
     const cards = MAP_MODELS.map((m) => `
-      <button class="mb-model" type="button" data-action="mb-model" data-model="${m.id}" title="${escapeHtml(m.desc)}" aria-pressed="false">
+      <button class="mb-model" type="button" draggable="false" data-action="mb-model" data-model="${m.id}" title="${escapeHtml(m.desc)} · drag it onto the map" aria-pressed="false">
         <span class="mb-model-svg">${this.modelSvg(m)}</span>
         <b>${escapeHtml(m.label)}</b>
       </button>`).join('');
     return `<div class="mb-palette" id="mb-palette">
       <div class="mb-palette-head">
-        <div class="mb-palette-title"><span class="eyebrow">TRACK MODELS</span><b>PLACE PIECES</b></div>
+        <div class="mb-palette-title"><span class="eyebrow">TOOLBOX</span><b>DRAG A TRACK TO THE MAP</b></div>
         <div class="mb-palette-tools">
           <button class="mb-tool-btn" type="button" data-action="mb-rot-l" title="Turn left 45 degrees (Q)">&#8630; Q</button>
           <button class="mb-tool-btn" type="button" data-action="mb-rot-r" title="Turn right 45 degrees (E)">&#8631; E</button>
@@ -415,9 +542,9 @@ export class MapBuilderPage {
       } else if (model) {
         const turns = ((this.modelRot % 8) + 8) % 8;
         const turnText = turns ? ` · turned ${turns * 45}° right` : '';
-        hint.innerHTML = `${icon('play')}<span>Placing <b>${escapeHtml(model.label)}</b>${turnText}${this.modelFlip ? ' · mirrored' : ''}. Click the map to place it. Q / E turn · F mirrors · Esc stops.</span>`;
+        hint.innerHTML = `${icon('play')}<span><b>${escapeHtml(model.label)}</b>${turnText}${this.modelFlip ? ' · mirrored' : ''} is selected. Drag it from the toolbox onto the map, or click the map to place it. Q / E turn · F mirrors · Esc stops.</span>`;
       } else {
-        hint.innerHTML = `${icon('grid')}<span>Pick a model, then click the map to place it at the end of your track. Each piece turns with the track.</span>`;
+        hint.innerHTML = `${icon('grid')}<span>Drag a track model from the toolbox onto the map. It joins the end of your track. You can also click a model, then click the map.</span>`;
       }
     }
     this.canvas?.classList.toggle('is-placing', open && !!this.modelTool);
@@ -760,7 +887,7 @@ export class MapBuilderPage {
         statusEl.innerHTML = `${icon(this.statusTone === 'bad' ? 'warning' : 'check')}<span>${escapeHtml(this.status)}</span>`;
       } else if (st.open) {
         statusEl.className = 'mb-editor-status is-open';
-        statusEl.innerHTML = `${icon('grid')}<span>Circuit is open (${openLen} m). Pick a track model and click the map to place it. When the end comes back near the start line, the circuit closes by itself.</span>`;
+        statusEl.innerHTML = `${icon('grid')}<span>Circuit is open (${openLen} m). Drag a track model from the toolbox onto the map. When the end comes back near the start line, the circuit closes by itself.</span>`;
       } else if (check.ok) {
         statusEl.className = 'mb-editor-status is-ok';
         statusEl.innerHTML = `${icon('check')}<span>Track looks good. Save it to your private gallery, or race it now.</span>`;
@@ -1060,6 +1187,8 @@ export class MapBuilderPage {
     }
     if (!this.editing) return;
     if (action === 'mb-model') {
+      // Pointer clicks are already handled by the toolbox drag code.
+      if (e.detail !== 0 && performance.now() - this.lastModelPointerAt < 1000) return;
       const modelId = actionEl.dataset.model ?? null;
       if (!this.editing.open) {
         this.setStatus('This circuit is closed. Use UNDO to remove pieces, or start a NEW KIT.', 'bad');
@@ -1074,8 +1203,7 @@ export class MapBuilderPage {
         this.modelFlip = false;
       }
       this.status = '';
-      this.refreshEditor(false);
-      this.syncPalette();
+      this.refreshEditor();
       return;
     }
     if (action === 'mb-rot-l') { this.rotateModel(-1); return; }
