@@ -51,6 +51,34 @@ const SPEED_TOP = 112;
 const LAT_A = 28.5;
 const LAT_B = 0.0026;
 
+/** Real pit-lane side for each circuit, relative to the driving direction: 1 = right, -1 = left. */
+const PIT_SIDES: Record<string, 1 | -1> = {
+  australia: 1,
+  china: 1,
+  japan: 1,
+  bahrain: 1,
+  saudi: -1,
+  miami: 1,
+  canada: -1,
+  monaco: 1,
+  barcelona: 1,
+  austria: 1,
+  britain: 1,
+  belgium: 1,
+  hungary: 1,
+  netherlands: 1,
+  italy: 1,
+  madrid: 1,
+  azerbaijan: -1,
+  singapore: 1,
+  austin: -1,
+  mexico: 1,
+  brazil: -1,
+  lasvegas: -1,
+  qatar: 1,
+  abudhabi: 1,
+};
+
 export class Track {
   readonly def: TrackDef;
   readonly L: number;
@@ -140,11 +168,12 @@ export class Track {
 
     // Pit lane along the main straight, like a real circuit: it leaves the outer edge of the
     // track near the start of the main straight, runs past the pit boxes at the start line,
-    // and merges back before the first corner.
-    const entryBefore = clamp(Math.min(this.mainBack - 25, 420), 110, 420);
-    const exitAfter = clamp(Math.min(this.mainFwd - 18, clamp(this.L * 0.045, 120, 260)), 22, 260);
-    this.pitShiftIn = clamp(entryBefore - 87, 35, 115);
-    this.pitShiftOut = clamp(exitAfter - 5, 18, 100);
+    // and merges back before the first corner. Keep it compact, so a stop does not take
+    // a very long time, but leave enough room for a smooth entry and exit.
+    const entryBefore = clamp(Math.min(this.mainBack - 22, 190), 105, 190);
+    const exitAfter = clamp(Math.min(this.mainFwd - 16, 115), 22, 115);
+    this.pitShiftIn = clamp(entryBefore - 90, 35, 70);
+    this.pitShiftOut = clamp(exitAfter - 8, 18, 55);
     this.pitEntryS = mod(this.L - entryBefore, this.L);
     this.pitExitS = exitAfter;
     this.pitBoxS = mod(this.L - 42, this.L);
@@ -152,7 +181,7 @@ export class Track {
     this.pitWallOffset = this.halfWidth + 1.3;
     this.pitLength = this.L - this.pitEntryS + this.pitExitS;
     this.pitBoxU = (this.L - 42) - this.pitEntryS;
-    this.pitSide = this.choosePitSide();
+    this.pitSide = PIT_SIDES[def.id] ?? this.choosePitSide();
     this.buildPitPath();
 
     this.centerLine = this.makeCenterLine(0);

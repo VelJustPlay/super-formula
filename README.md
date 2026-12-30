@@ -6,7 +6,7 @@ Super Formula is a top-down 2D racing game for PC, phone and tablet. You sit abo
 
 ## Features
 
-- **Top-down racing** on 24 real circuits (based on real geo coordinates) with kerbs, gravel, pit lanes along the main straight, grandstands, pit boards, marshal posts and a start/finish gantry. Cars have higher cornering grip and very light steering drag, so they keep their speed and can still gain speed in a corner.
+- **Top-down racing** on 24 real circuits (based on real geo coordinates) with kerbs, gravel, short pit lanes along the main straight on the real side of each circuit, grandstands, pit boards, marshal posts and a start/finish gantry. Cars have higher cornering grip and very light steering drag, so they keep their speed and can still gain speed in a corner.
 - **The 2026 grid:** 11 teams and 22 drivers with team colours, helmets, car numbers and performance levels.
 - **Smart rival drivers:** every rival plans ahead for corners, braking points and traffic. They can pass, defend or lift, each uses its own racing line, and they drive with the same car physics as you.
 - **Two ways to race:**
@@ -25,7 +25,7 @@ Super Formula is a top-down 2D racing game for PC, phone and tablet. You sit abo
   - If you start too early, you get a jump-start penalty under every rule set: **+5 s** (Relaxed, Standard) or **+10 s** (Strict, Zero tolerance).
   - Dry-tyre two-compound rule, mandatory pit stop in longer dry races, and tyre choice (Soft, Medium, Hard, Intermediate, Wet).
   - Track limits judged like real racing: a wheel on the kerb is legal, two wheels over the white line is legal, and only a clear cut at a corner counts (all four wheels clearly over the line, for 0.4 s, at speed). Standard rules: 5 warnings, then +5 s; a qualifying lap is deleted after two cuts.
-  - Pit entry: box request with a live distance to the pit entry, a PIT board and entry line on track, and a stop box in the pit lane.
+  - Pit entry: box request with a live distance to the pit entry, a PIT board and entry line on track, and a stop box in the pit lane. Rivals move to the pit side and slow down before the entry line.
   - Smart stewards: incidents and cuts are reviewed before a decision, with warnings, time penalties or no further action.
   - Yellow flags, driver mistakes (off-track moments, spins, crashes), engine trouble and retirements (DNF).
   - The player's car can break too: barrier hits and heavy contact add damage, a big hit ends the race, and engine trouble can stop the car for good. You can also retire from the pause menu.

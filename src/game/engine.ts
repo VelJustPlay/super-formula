@@ -997,6 +997,11 @@ export class RaceEngine {
         if (allowed < safeSpeed) safeSpeed = allowed;
       }
       safeSpeed *= 0.9;
+      // A planned pit stop: slow to the pit-lane limit before the entry line.
+      if (this.mode === 'race' && car.boxRequested) {
+        const toEntry = mod(this.track.pitEntryS - car.s, this.track.L);
+        if (toEntry < 160) safeSpeed = Math.min(safeSpeed, Math.sqrt(PIT_LIMIT * PIT_LIMIT + 2 * 24 * toEntry));
+      }
       if (v > safeSpeed + 0.4) {
         const need = clamp((v - safeSpeed) * 0.38 + 0.16, 0, 1) * this.assistBrake;
         if (need > brake) brake = need;
@@ -1013,7 +1018,12 @@ export class RaceEngine {
     // Steering assist: gently follow the racing line. Player input is always added.
     if (this.assistSteer > 0) {
       const sAhead = mod(car.s + 8 + v * 0.42, this.track.L);
-      const pa = this.track.posAt(sAhead, this.track.racingOffsetAt(sAhead) * 0.45);
+      let targetOffset = this.track.racingOffsetAt(sAhead) * 0.45;
+      // A planned pit stop: the steering aid moves the car to the pit side.
+      if (this.mode === 'race' && car.boxRequested && mod(this.track.pitEntryS - car.s, this.track.L) < 170) {
+        targetOffset = this.track.pitSide * this.track.halfWidthAt(sAhead) * 0.72;
+      }
+      const pa = this.track.posAt(sAhead, targetOffset);
       const errA = wrapAngle(Math.atan2(pa.y - car.y, pa.x - car.x) - car.angle);
       const autoSteer = clamp(errA * 3.2, -1, 1);
       steerInput = clamp(steerInput * (1 - this.assistSteer) + autoSteer * this.assistSteer, -1, 1);
@@ -1352,8 +1362,11 @@ export class RaceEngine {
     const lookDist = clamp(5.5 + car.v * 0.36, 5.5, 46);
     const sAhead = mod(s + lookDist, L);
     const maxAhead = T.halfWidthAt(sAhead) * 0.72;
+    const onPitApproach = this.mode === 'race' && car.boxRequested && mod(T.pitEntryS - s, L) <= 170;
     let aheadD: number;
-    if (st.passSide !== 0) {
+    if (onPitApproach) {
+      aheadD = T.pitSide * maxAhead;
+    } else if (st.passSide !== 0) {
       aheadD = clamp(st.passD, -maxAhead, maxAhead);
     } else {
       aheadD = aiLineOffsetAt(st.line, T, sAhead);
@@ -1481,6 +1494,9 @@ export class RaceEngine {
     const launchAge = this.mode === 'race' ? clamp((now - 4.6) / 5.4, 0, 1) : 1;
     const inGridPhase = launchAge < 1 && car.dist < 900;
     const yellowHere = this.yellowActive && this.yellowSector === Math.floor(s / (L / 3));
+    // When a stop is planned, move to the pit side before the entry line.
+    const toPitEntry = mod(T.pitEntryS - s, L);
+    const pitApproach = this.mode === 'race' && car.boxRequested && toPitEntry <= 170;
 
     // This driver's own line. On the grid, hold the grid lane first and blend onto it.
     let lane = aiLineOffsetAt(st.line, T, s);
@@ -1489,7 +1505,7 @@ export class RaceEngine {
       const k = launchAge * launchAge * (3 - 2 * launchAge);
       lane = gridLane + (lane - gridLane) * k;
     }
-    lane = clamp(lane, -maxD, maxD);
+    lane = pitApproach ? T.pitSide * maxD : clamp(lane, -maxD, maxD);
 
     // Stop a pass when it is done, when the target lane gets blocked, or under yellow.
     if (st.passSide !== 0) {
@@ -1498,7 +1514,7 @@ export class RaceEngine {
         const gap = mod(other.dist - car.dist, L);
         return gap > 0.5 && gap < 13 && Math.abs(other.d - st.passD) < 2.9;
       });
-      if (yellowHere || inGridPhase || now > st.passUntil || targetBlocked) {
+      if (yellowHere || inGridPhase || pitApproach || now > st.passUntil || targetBlocked) {
         st.passSide = 0;
         st.passD = 0;
         st.passUntil = 0;
@@ -1507,7 +1523,7 @@ export class RaceEngine {
 
     // Decide to pass: look for a slower car in this lane, then score both sides for
     // room and for how close the side is to this driver's own line ahead.
-    if (st.passSide === 0 && !inGridPhase && !yellowHere && car.v > 18) {
+    if (st.passSide === 0 && !inGridPhase && !yellowHere && !pitApproach && car.v > 18) {
       let block: CarState | null = null;
       let blockGap = Infinity;
       for (const other of this.cars) {
@@ -1547,7 +1563,8 @@ export class RaceEngine {
         }
       }
     }
-    if (st.passSide !== 0) lane = clamp(st.passD, -maxD, maxD);
+    if (pitApproach) lane = T.pitSide * maxD;
+    else if (st.passSide !== 0) lane = clamp(st.passD, -maxD, maxD);
 
     // Plan the speed: scan the road ahead and keep a speed from which this car can
     // still brake in time for every corner. The corner limit uses the real grip of
@@ -1559,9 +1576,14 @@ export class RaceEngine {
       const allowed = Math.sqrt(corner * corner + 2 * AI_PLAN_BRAKE * k);
       if (allowed < target) target = allowed;
     }
-    const wantOvertake = car.overtakeEligible && car.ers > 0.12 && car.v > 20 && !yellowHere;
+    const wantOvertake = car.overtakeEligible && car.ers > 0.12 && car.v > 20 && !yellowHere && !pitApproach;
     if (wantOvertake) target *= 1.032;
     if (yellowHere) target *= 0.72;
+    // Brake smoothly down to the pit-lane speed limit before the entry line.
+    if (pitApproach) {
+      const pitCap = Math.sqrt(PIT_LIMIT * PIT_LIMIT + 2 * AI_PLAN_BRAKE * toPitEntry);
+      if (pitCap < target) target = pitCap;
+    }
 
     // Traffic in the chosen lane: sit behind a car we cannot pass, with a safe gap.
     let ahead: CarState | null = null;
@@ -3055,7 +3077,7 @@ export class RaceEngine {
     if (p.dist < 0) return mod(this.track.pitEntryS - mod(p.dist, this.track.L), this.track.L);
     const toEntry = mod(this.track.pitEntryS - mod(p.dist, this.track.L), this.track.L);
     const toLine = this.track.L - mod(p.dist, this.track.L);
-    // The entry of this lap is 25-420 m before the line. If the line is closer than the
+    // The entry of this lap is 22-190 m before the line. If the line is closer than the
     // entry, the car has already gone past the pit entry and boxes on the next lap.
     return toEntry > toLine - 10 ? null : toEntry;
   }

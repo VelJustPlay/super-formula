@@ -65,6 +65,28 @@ describe('24 circuit maps', () => {
       expect(slots[0].dist).toBeLessThan(mod(slots[1].dist, track.L));
     }
   });
+
+  it('puts every pit lane on the real side and keeps it short', () => {
+    const realPitSide: Record<string, 1 | -1> = {
+      australia: 1, china: 1, japan: 1, bahrain: 1, saudi: -1, miami: 1, canada: -1, monaco: 1,
+      barcelona: 1, austria: 1, britain: 1, belgium: 1, hungary: 1, netherlands: 1, italy: 1,
+      madrid: 1, azerbaijan: -1, singapore: 1, austin: -1, mexico: 1, brazil: -1, lasvegas: -1,
+      qatar: 1, abudhabi: 1,
+    };
+    for (const def of TRACKS) {
+      const track = buildTrack(def.id);
+      expect(track.pitSide, def.id).toBe(realPitSide[def.id]);
+      // A short pit lane, but with room before and after the pit box.
+      expect(track.pitLength, def.id).toBeGreaterThanOrEqual(200);
+      expect(track.pitLength, def.id).toBeLessThanOrEqual(310);
+      expect(track.pitBoxU, def.id).toBeGreaterThan(track.pitShiftIn + 40);
+      expect(track.pitBoxU, def.id).toBeLessThan(track.pitLength - track.pitShiftOut - 20);
+      // The lane stays on its side from the track edge at entry to the exit merge.
+      expect(track.pitLaneOffsetAtU(0) * track.pitSide, def.id).toBeCloseTo(track.halfWidth, 5);
+      expect(track.pitLaneOffsetAtU(track.pitBoxU) * track.pitSide, def.id).toBeGreaterThan(track.halfWidth + 4);
+      expect(track.pitLaneOffsetAtU(track.pitLength) * track.pitSide, def.id).toBeCloseTo(track.halfWidth * 0.72, 5);
+    }
+  });
 });
 
 describe('driver pace and driving assists', () => {
