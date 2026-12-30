@@ -1,5 +1,7 @@
 import type { Compound } from './tyres';
 import type { SessionClassificationRow } from '../core/storage';
+import type { CarCustomization } from './customization';
+import type { CustomTrack } from './customTracks';
 
 export type Weather = 'dry' | 'wet';
 export type SessionMode = 'race' | 'quali';
@@ -70,6 +72,14 @@ export interface EngineConfig {
   freeDrive?: boolean;
   /** Track Time: the saved best clean lap, replayed as a faint ghost car. */
   bestLapGhost?: import('../core/storage').LapGhost | null;
+  /** The player's custom car, used when the custom team takes part. */
+  customCar?: CarCustomization;
+  /** The player's private maps, so a Map Builder circuit can be loaded. */
+  customTracks?: CustomTrack[];
+  /** Season development: effective pace delta (s/lap) for every team. */
+  teamPaceDeltas?: Record<string, number>;
+  /** Season development: mechanical failure multiplier for every team. */
+  teamReliability?: Record<string, number>;
 }
 
 export interface Controls {

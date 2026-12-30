@@ -1,6 +1,7 @@
-import { DRIVERS, DRIVER_MAP, TEAM_MAP, teamPaceFactor, type Driver, type Team } from '../data/teams';
+import { teamPaceFactor, type Driver, type Team } from '../data/teams';
 import { buildTrack, Track, type AeroZone } from './track';
-import { aiLineOffsetAt, cornerSpeedAt, createAiLine, prepareAiLine, CAR_LAT_A as LAT_A, CAR_LAT_B as LAT_B, type AiLine } from './ai';
+import { aiLineOffsetAt, cornerSpeedAt, createAiLine, prepareAiLine, rivalLineSeed, CAR_LAT_A as LAT_A, CAR_LAT_B as LAT_B, type AiLine, type AiLineMode } from './ai';
+import { customTeam, driverPaceFactor, rosterDrivers, rosterTeams } from './customization';
 import { ENGINE_TOP_SPEED, lapSpeedOk, lapTimeOk, stepDistanceOk } from './antiCheat';
 import { GHOST_HZ, MAX_GHOST_LAP, ghostPoseAt, isUsableGhost, packLapGhost } from './ghost';
 import { Renderer } from './renderer';
@@ -181,7 +182,7 @@ const TOP_REF = 112;
 const BRAKE_DECEL = 36;
 const TOP_SPEED = ENGINE_TOP_SPEED;
 /** Rivals plan their braking with a small reserve, so they reach the corner at the right speed. */
-const AI_PLAN_BRAKE = BRAKE_DECEL * 0.78;
+const AI_PLAN_BRAKE = BRAKE_DECEL * 0.86;
 /** Rivals think about corners and traffic this many times per second. */
 const AI_THINK_HZ = 30;
 /** A lapped car sees blue flags when the lapping car is this close behind (m). */
@@ -239,6 +240,9 @@ export class RaceEngine {
   private readonly rng: () => number;
   private readonly seed: string;
   private readonly teamFactor: number;
+  /** Every real driver and team, plus the player's custom team entry. */
+  private readonly driverMap: Record<string, Driver>;
+  private readonly teamMap: Record<string, Team>;
   private alive = false;
   private raf = 0;
   private lastFrame = 0;
@@ -280,7 +284,7 @@ export class RaceEngine {
   yellowS: number | null = null;
   yellowUntil = 0;
   yellowStart = -99;
-  private yellowSector = -1;
+  yellowSector = -1;
   /** How often race incidents happen. Can be changed during a race. */
   private incidentLevel: Incidents;
   /** Guaranteed rival incidents that keep every race lively (a yellow flag or a DNF). */
@@ -292,8 +296,11 @@ export class RaceEngine {
     this.config = config;
     this.callbacks = callbacks;
     this.mode = config.mode;
-    this.track = buildTrack(config.trackId);
+    this.track = buildTrack(config.trackId, config.customTracks);
     this.rules = getRules(config.strictness);
+    const custom = config.customCar;
+    this.driverMap = Object.fromEntries(rosterDrivers(custom, true).map((d) => [d.id, d]));
+    this.teamMap = Object.fromEntries(rosterTeams(custom, true).map((t) => [t.id, t]));
     this.weather = config.weather;
     this.wetness = config.weather === 'wet' ? 0.9 : 0;
     this.totalLaps = config.mode === 'race' && !config.freeDrive ? config.totalLaps : 0;
@@ -305,8 +312,8 @@ export class RaceEngine {
     this.showRacingLine = config.racingLine ?? true;
     // Driving assists: Full drives itself around the lap, Some gives light help.
     this.applyAssists();
-    const playerDriver = DRIVER_MAP[config.playerDriverId] ?? DRIVERS[0];
-    this.teamFactor = teamPaceFactor(playerDriver.teamId);
+    const playerDriver = this.driverMap[config.playerDriverId] ?? this.driverMap.antonelli ?? Object.values(this.driverMap)[0];
+    this.teamFactor = this.paceFactorForTeam(playerDriver.teamId);
 
     if (config.mode === 'race') {
       this.initRace();
@@ -321,10 +328,23 @@ export class RaceEngine {
 
   // ─────────────────────────────── Setup ───────────────────────────────
 
+  /** Pace factor of a team with this season's development applied. */
+  private paceFactorForTeam(teamId: string): number {
+    const override = this.config.teamPaceDeltas?.[teamId];
+    if (override != null) return teamPaceFactor(teamId, override);
+    const base = this.teamMap[teamId]?.paceDelta;
+    return teamPaceFactor(teamId, base);
+  }
+
+  /** Full car pace factor for one driver: team package, team development and driver skill. */
+  private paceFactorForDriver(driver: Driver): number {
+    return this.paceFactorForTeam(driver.teamId) * driverPaceFactor(driver);
+  }
+
   private makeCar(driver: Driver, ghost: boolean): CarState {
-    const team = TEAM_MAP[driver.teamId];
+    const team = this.teamMap[driver.teamId] ?? customTeam(this.config.customCar);
     const isPlayer = driver.id === this.config.playerDriverId;
-    const pace = teamPaceFactor(team.id) * (1 - driver.delta * 0.011);
+    const pace = this.paceFactorForDriver(driver);
     return {
       driver, team, isPlayer, ghost,
       x: 0, y: 0, angle: 0, v: 0, steer: 0, idxHint: 0, s: 0, d: 0, dist: 0,
@@ -352,10 +372,14 @@ export class RaceEngine {
     this.assistThrottle = a === 'full' ? 1 : 0;
   }
 
-  /** Each rival starts with its own line and a fresh plan. */
-  private makeAiState(driverId: string, slot: number): AiBrainState {
+  /**
+   * Each rival starts with its own line and a fresh plan. The race line and the
+   * qualifying line are different for every driver and every circuit.
+   */
+  private makeAiState(driverId: string, _slot: number, mode: AiLineMode = 'race'): AiBrainState {
+    const seed = rivalLineSeed(this.track.def.id, driverId, mode);
     return {
-      line: prepareAiLine(createAiLine(`${this.seed}:line:${driverId}:${slot}`), this.track),
+      line: prepareAiLine(createAiLine(seed, mode), this.track),
       passSide: 0,
       passD: 0,
       passUntil: 0,
@@ -405,11 +429,11 @@ export class RaceEngine {
   }
 
   private initRace(): void {
-    const grid = this.config.grid && this.config.grid.length >= 1 ? this.config.grid : DRIVERS.map((d) => d.id);
+    const grid = this.config.grid && this.config.grid.length >= 1 ? this.config.grid : rosterDrivers(this.config.customCar, false).map((d) => d.id);
     const paceMul = paceFactor(this.config.pace);
     const idxSeed = seededRng(this.seed + '-line');
     grid.forEach((id, slotIdx) => {
-      const driver = DRIVER_MAP[id];
+      const driver = this.driverMap[id];
       if (!driver) return;
       const car = this.makeCar(driver, false);
       car.gridPosition = slotIdx + 1;
@@ -423,17 +447,20 @@ export class RaceEngine {
       car.passOffset = slot.d;
       car.passOffsetTarget = slot.d;
       car.idxHint = Math.floor(car.s / this.track.ds) % this.track.N;
-      car.aiPaceFactor = teamPaceFactor(driver.teamId) * (1 - driver.delta * 0.011) * paceMul;
+      car.aiPaceFactor = this.paceFactorForDriver(driver) * paceMul;
       car.aiLineBias = (idxSeed() - 0.5) * 1.3;
-      car.launchDelay = car.isPlayer ? 0 : 0.10 + this.rng() * 0.32 + (96 - driver.rating) * 0.003;
+      // Spread the launches: the best starters get away cleanly, the rest lose a few tenths.
+      // This keeps the pack from arriving in turn 1 as one tight block.
+      car.launchDelay = car.isPlayer ? 0 : 0.10 + this.rng() * 0.42 + (96 - driver.rating) * 0.0045;
+      const reliability = this.config.teamReliability?.[driver.teamId] ?? 1;
       if (!car.isPlayer) {
         // Mechanical reliability: random problems (engine, gearbox), scaled by the incident level.
-        const hazard = (0.0026 * INCIDENT_RATES[this.incidentLevel].mech) / this.track.L; // chance per metre
+        const hazard = (0.0026 * INCIDENT_RATES[this.incidentLevel].mech * reliability) / this.track.L; // chance per metre
         const failDist = -Math.log(Math.max(1e-6, 1 - this.rng())) / hazard;
         car.mechAt = failDist < this.totalLaps * this.track.L * 1.02 ? failDist : Infinity;
       } else if (this.totalLaps >= 3 && !this.config.timeTrial) {
         // The player's car can break too, but less often than the 21 rival cars together.
-        const hazard = (0.0021 * INCIDENT_RATES[this.incidentLevel].mech) / this.track.L;
+        const hazard = (0.0021 * INCIDENT_RATES[this.incidentLevel].mech * reliability) / this.track.L;
         const failDist = -Math.log(Math.max(1e-6, 1 - this.rng())) / hazard;
         car.mechAt = failDist < this.totalLaps * this.track.L * 0.99 ? failDist : Infinity;
       }
@@ -466,12 +493,12 @@ export class RaceEngine {
         }
       }
       this.cars.push(car);
-      if (!car.isPlayer) this.aiStates.set(car, this.makeAiState(driver.id, slotIdx));
+      if (!car.isPlayer) this.aiStates.set(car, this.makeAiState(driver.id, slotIdx, 'race'));
     });
     // Online rivals: semi-transparent ghost cars. Their positions come from Realtime messages.
-    const fallbackDriver = DRIVER_MAP[this.config.playerDriverId] ?? DRIVERS[0];
+    const fallbackDriver = this.driverMap[this.config.playerDriverId] ?? this.driverMap.antonelli ?? Object.values(this.driverMap)[0];
     (this.config.ghostRivals ?? []).forEach((rival, idx) => {
-      const base = DRIVER_MAP[rival.driverId ?? ''] ?? fallbackDriver;
+      const base = this.driverMap[rival.driverId ?? ''] ?? fallbackDriver;
       const username = rival.username.trim() || 'Player';
       const synthetic: Driver = {
         ...base,
@@ -520,7 +547,7 @@ export class RaceEngine {
     let ghostIndex = 0;
     const ghostCount = Math.max(1, active.filter((id) => id !== this.config.playerDriverId).length);
     for (const id of active) {
-      const driver = DRIVER_MAP[id];
+      const driver = this.driverMap[id];
       if (!driver) continue;
       const isPlayer = id === this.config.playerDriverId;
       const car = this.makeCar(driver, !isPlayer);
@@ -529,8 +556,8 @@ export class RaceEngine {
       car.nextTyre = tyre;
       car.ers = 1;
       car.gridPosition = 0;
-      car.aiPaceFactor = teamPaceFactor(driver.teamId) * (1 - driver.delta * 0.011) * paceMul;
-      car.ghostFactor = teamPaceFactor(driver.teamId) * (1 - driver.delta * 0.011) * Math.max(0.9, paceMul + 0.012);
+      car.aiPaceFactor = this.paceFactorForDriver(driver) * paceMul;
+      car.ghostFactor = this.paceFactorForDriver(driver) * Math.max(0.9, paceMul + 0.012);
       if (isPlayer) {
         car.dist = 0;
         car.s = 0;
@@ -555,8 +582,8 @@ export class RaceEngine {
         car.angle = pos.angle;
         car.idxHint = Math.floor(s0 / this.track.ds) % this.track.N;
         car.v = this.track.speedAt(s0) * car.ghostFactor * 0.95;
-        // Rivals in qualifying also use their own racing line.
-        this.aiStates.set(car, this.makeAiState(driver.id, ghostIndex + 100));
+        // Rivals in qualifying use their own qualifying line, separate from their race line.
+        this.aiStates.set(car, this.makeAiState(driver.id, ghostIndex + 100, 'quali'));
       }
       this.cars.push(car);
     }
@@ -921,7 +948,7 @@ export class RaceEngine {
     this.trackZoneState(car, inZone);
 
     // Steering angle and yaw.
-    const teamFactor = car.isPlayer ? this.teamFactor : teamPaceFactor(car.team.id);
+    const teamFactor = car.isPlayer ? this.teamFactor : this.paceFactorForTeam(car.team.id);
     const wearGrip = this.mode === 'quali' ? 1 : baseTyreGrip(car.tyreWear);
     const suit = tyreSuitability(car.tyre, this.wetness);
     const progressFrac = this.mode === 'race' && this.totalLaps > 0 ? clamp(car.dist / (this.totalLaps * T.L), 0, 1) : 0;
@@ -1098,7 +1125,8 @@ export class RaceEngine {
 
     let info = this.track.nearest(car.x, car.y, car.idxHint);
     car.idxHint = info.idx;
-    if (Math.abs(info.d) > this.track.limit - 1.05) {
+    const playerBoundary = this.track.boundaryAt(info.idx, info.d >= 0 ? 1 : -1);
+    if (Math.abs(info.d) > playerBoundary - 1.05) {
       this.collideBarrier(car, info);
       if (car.retired) return;
       info = this.track.nearest(car.x, car.y, car.idxHint);
@@ -1142,7 +1170,7 @@ export class RaceEngine {
 
   private collideBarrier(car: CarState, info: { idx: number; d: number }): void {
     const side = info.d >= 0 ? 1 : -1;
-    const boundary = this.track.limit - 1.05;
+    const boundary = this.track.boundaryAt(info.idx, side) - 1.05;
     const excess = Math.abs(info.d) - boundary;
     car.x -= this.track.nx[info.idx] * side * excess;
     car.y -= this.track.ny[info.idx] * side * excess;
@@ -1398,7 +1426,7 @@ export class RaceEngine {
     const L = T.L;
     let st = this.aiStates.get(car);
     if (!st) {
-      st = this.makeAiState(car.driver.id, car.gridPosition);
+      st = this.makeAiState(car.driver.id, car.gridPosition, this.mode === 'quali' ? 'quali' : 'race');
       this.aiStates.set(car, st);
     }
     if (!Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) {
@@ -1539,7 +1567,7 @@ export class RaceEngine {
 
     let info = T.nearest(car.x, car.y, car.idxHint);
     car.idxHint = info.idx;
-    if (Math.abs(info.d) > T.limit - 1.05) {
+    if (Math.abs(info.d) > T.boundaryAt(info.idx, info.d >= 0 ? 1 : -1) - 1.05) {
       this.collideBarrier(car, info);
       if (car.retired) return;
       info = T.nearest(car.x, car.y, car.idxHint);
@@ -1578,7 +1606,7 @@ export class RaceEngine {
     const T = this.track;
     const L = T.L;
     const now = this.raceTime;
-    const teamFactor = teamPaceFactor(car.team.id);
+    const teamFactor = this.paceFactorForTeam(car.team.id);
     const wearGrip = this.mode === 'quali' ? 1 : baseTyreGrip(car.tyreWear);
     const suit = tyreSuitability(car.tyre, this.wetness);
     const progressFrac = this.mode === 'race' && this.totalLaps > 0 ? clamp(car.dist / (this.totalLaps * L), 0, 1) : 0;
@@ -1586,8 +1614,8 @@ export class RaceEngine {
     const gripMult = teamFactor * wearGrip * suit * fuelMult * (1 - 0.1 * car.damage);
     const paceMul = clamp(car.aiPaceFactor / Math.max(teamFactor, 0.8), 0.5, 1.15);
     // Better drivers use more of the grip and make fewer small errors. Rain makes everyone careful.
-    let caution = clamp(0.965 - (97 - car.driver.rating) * 0.0016, 0.93, 0.975);
-    if (this.wetness > 0.4) caution *= 0.94;
+    let caution = clamp(0.985 - (97 - car.driver.rating) * 0.0014, 0.955, 0.99);
+    if (this.wetness > 0.4) caution *= 0.95;
     if (car.engineTrouble) caution *= 0.95;
 
     const maxD = T.halfWidthAt(s) * 0.72;
@@ -1797,7 +1825,8 @@ export class RaceEngine {
     const maxD = T.halfWidthAt(car.dist) * 0.72;
     const laneD = clamp(T.racingOffsetAt(mod(car.dist + 6, L)), -maxD, maxD);
     const rejoining = !car.spinCrash && remain < 1.4;
-    const targetD = rejoining ? laneD : car.spinSide * Math.min(T.limit - 1.5, T.halfWidthAt(car.dist) + 2.0);
+    const spinBoundary = T.limitAtS(car.dist, car.spinSide) - 1.5;
+    const targetD = rejoining ? laneD : car.spinSide * Math.min(spinBoundary, T.halfWidthAt(car.dist) + 2.0);
     const targetV = car.spinCrash ? 6 + remain * 9 : 32;
     car.v = approach(car.v, targetV, dt * (car.spinCrash ? 30 : 20));
     car.d = approach(car.d, targetD, dt * (rejoining ? 4.2 : car.spinCrash ? 7.5 : 5.5));
@@ -1805,7 +1834,8 @@ export class RaceEngine {
     car.dist += car.v * dt;
     const ns = mod(car.dist, L);
     car.s = ns;
-    const pos = T.posAt(ns, clamp(car.d, -T.limit + 1.3, T.limit - 1.3));
+    const spinClamp = T.boundaryAt(Math.floor(ns / T.ds) % T.N, car.d >= 0 ? 1 : -1) - 1.3;
+    const pos = T.posAt(ns, clamp(car.d, -spinClamp, spinClamp));
     car.x = pos.x;
     car.y = pos.y;
     const wobble = Math.sin(now * 12 + car.gridPosition * 1.7) * (0.35 + 0.5 * Math.min(1, remain / 1.6));
@@ -1845,7 +1875,7 @@ export class RaceEngine {
     car.s = s;
     // Park off the racing line, beside the track and inside the barrier.
     const side: 1 | -1 = car.spinCrash ? car.spinSide : car.d >= 0 ? 1 : -1;
-    car.d = side * Math.min(T.limit - 1.5, T.halfWidthAt(s) + 2.3);
+    car.d = side * Math.min(T.limitAtS(s, side) - 1.5, T.halfWidthAt(s) + 2.3);
     car.passOffset = car.d;
     const pos = T.posAt(s, car.d);
     car.x = pos.x;
@@ -2432,7 +2462,7 @@ export class RaceEngine {
     if (!car) return;
     const L = this.track.L;
     car.s = mod(state.s, L);
-    car.d = clamp(state.d, -this.track.limit, this.track.limit);
+    car.d = clamp(state.d, -this.track.limitAtS(car.s, state.d >= 0 ? 1 : -1), this.track.limitAtS(car.s, state.d >= 0 ? 1 : -1));
     const pos = this.track.posAt(car.s, car.d);
     car.x = pos.x;
     car.y = pos.y;
@@ -2476,14 +2506,14 @@ export class RaceEngine {
   private finishLapGhost(lapTime: number, endProgress: number): LapGhost {
     const lastD = this.lapGhostD[this.lapGhostD.length - 1] ?? this.track.racingOffsetAt(0);
     this.lapGhostS.push(Math.max(endProgress, this.lapGhostS[this.lapGhostS.length - 1] ?? 0));
-    this.lapGhostD.push(clamp(lastD, -this.track.limit, this.track.limit));
+    this.lapGhostD.push(clamp(lastD, -this.track.limitAtS(0, lastD >= 0 ? 1 : -1), this.track.limitAtS(0, lastD >= 0 ? 1 : -1)));
     return packLapGhost(lapTime, GHOST_HZ, this.lapGhostS, this.lapGhostD);
   }
 
   private placeGhost(car: CarState, sRaw: number, dRaw: number): void {
     const L = this.track.L;
     const s = mod(sRaw, L);
-    const d = clamp(dRaw, -this.track.limit, this.track.limit);
+    const d = clamp(dRaw, -this.track.limitAtS(s, dRaw >= 0 ? 1 : -1), this.track.limitAtS(s, dRaw >= 0 ? 1 : -1));
     const pos = this.track.posAt(s, d);
     car.s = s;
     car.d = d;
@@ -2500,7 +2530,7 @@ export class RaceEngine {
     const g = this.bestGhost;
     if (!g) return;
     if (!this.ghostCar) {
-      const base = DRIVER_MAP[this.config.playerDriverId] ?? DRIVERS[0];
+      const base = this.driverMap[this.config.playerDriverId] ?? this.driverMap.antonelli ?? Object.values(this.driverMap)[0];
       const ghostDriver: Driver = { ...base, id: 'ghost-best-lap', name: 'GHOST', firstName: 'GHOST', lastName: 'GHOST', code: 'GHO', number: 0 };
       const ghostCar = this.makeCar(ghostDriver, true);
       ghostCar.external = true;
@@ -2949,7 +2979,7 @@ export class RaceEngine {
     if (this.phase === 'finished') return;
     this.phase = 'finished';
     const q = this.config.quali!;
-    const rows = rankQualiRows(q.activeDrivers, q.plan, this.config.playerDriverId, this.player.bestLap, this.qualiLaps);
+    const rows = rankQualiRows(q.activeDrivers, q.plan, this.config.playerDriverId, this.player.bestLap, this.qualiLaps, this.config.customCar);
     // Replace the plan times with what was actually revealed (handles odd configs).
     for (const row of rows) {
       if (row.driverId !== this.config.playerDriverId) {

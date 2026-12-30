@@ -1,6 +1,20 @@
 import { TRACKS } from '../data/tracks';
-import { TEAMS, TEAM_MAP, DRIVERS, DRIVER_MAP, teamDrivers } from '../data/teams';
+import { DRIVERS, type Team } from '../data/teams';
 import { RULES } from '../game/rules';
+import { customTeam, resolveDriver, resolveTeam, rosterDrivers, rosterTeams } from '../game/customization';
+import {
+  UPGRADE_INFO,
+  UPGRADE_MAX,
+  ensureDevelopment,
+  teamUpgrades,
+  upgradePaceGain,
+  effectivePaceDelta,
+  teamIdsForSeason,
+  teamNameFor,
+  latestDevelopmentNews,
+  type UpgradeKey,
+} from '../game/development';
+import { isCustomDriverId } from '../game/customization';
 import {
   computeDriverStandings,
   computeTeamStandings,
@@ -26,6 +40,7 @@ export interface SeasonCallbacks {
   onCreateSeason(pending: SeasonPending): void;
   onResetSeason(): void;
   onOpenRaceForTrack(trackId: string): void;
+  onUpgrade(key: UpgradeKey): void;
 }
 
 
@@ -37,7 +52,7 @@ export class SeasonPage {
 
   constructor(root: HTMLElement, private save: SaveData, private cb: SeasonCallbacks) {
     this.pending = {
-      driverId: DRIVER_MAP[save.favouriteDriverId] ? save.favouriteDriverId : DRIVERS[0].id,
+      driverId: resolveDriver(save.favouriteDriverId, save.customCar) ? save.favouriteDriverId : DRIVERS[0].id,
       format: 'weekend',
       distance: 0.25,
       weather: 'dry',
@@ -64,8 +79,9 @@ export class SeasonPage {
   private drawPreviews(): void {
     const champ = this.save.championship;
     const driverId = champ ? champ.playerDriverId : this.pending.driverId;
-    const driver = DRIVER_MAP[driverId] ?? DRIVERS[0];
-    const team = TEAM_MAP[driver.teamId];
+    const customCar = champ?.customCar ?? this.save.customCar;
+    const driver = resolveDriver(driverId, customCar) ?? DRIVERS[0];
+    const team = resolveTeam(driver.teamId, customCar) ?? customTeam(customCar);
     this.page.querySelectorAll<HTMLCanvasElement>('.car-preview-canvas').forEach((canvas) => {
       drawCarPreview(canvas, team, driver.helmet, driver.number, { angled: true, aero: true });
     });
@@ -74,7 +90,12 @@ export class SeasonPage {
   // ───────────────────────────── New season start screen ─────────────────────────────
 
   private startTemplate(): string {
-    const driverOptions = TEAMS.map((t) => `<optgroup label="${escapeHtml(t.name)}">${teamDrivers(t.id).map((d) => `<option value="${d.id}">${escapeHtml(d.name)} · #${d.number} · OVR ${d.rating}</option>`).join('')}</optgroup>`).join('');
+    const allDrivers = rosterDrivers(this.save.customCar, true);
+    const driverOptions = rosterTeams(this.save.customCar, true).map((t) => {
+      const list = allDrivers.filter((d) => d.teamId === t.id);
+      if (!list.length) return '';
+      return `<optgroup label="${escapeHtml(t.name)}">${list.map((d) => `<option value="${d.id}">${escapeHtml(d.name)} · #${d.number} · OVR ${d.rating}${d.id === 'custom' ? ' · YOUR CAR' : ''}</option>`).join('')}</optgroup>`;
+    }).join('');
     return `
       <header class="topbar">
         <button class="btn btn-ghost btn-back" type="button" data-action="back">${icon('chevronLeft')}<span>BACK</span></button>
@@ -88,8 +109,8 @@ export class SeasonPage {
           <h1 class="season-intro-title">TWENTY-FOUR ROUNDS.<br><span>ONE CHAMPION.</span></h1>
           <p class="season-intro-copy">Pick your driver and race all 24 real circuits, from Melbourne in March to Abu Dhabi in December. Your points count for the Drivers' and Constructors' Championships.</p>
           <div class="season-pillars">
-            <div><span>01</span><b>PICK YOUR SEAT</b><p>Choose any of the 22 drivers. Your team stays locked for the season.</p></div>
-            <div><span>02</span><b>RACE THE ROUNDS</b><p>Each round is a Grand Prix weekend or a quick race. You choose in each round.</p></div>
+            <div><span>01</span><b>PICK YOUR SEAT</b><p>Choose one of the 22 drivers, or your own custom team and car. Your seat stays locked for the season.</p></div>
+            <div><span>02</span><b>RACE &amp; DEVELOP</b><p>Each round is a Grand Prix weekend or a quick race. Earn upgrade tokens and make your car faster. Other teams bring upgrades too.</p></div>
             <div><span>03</span><b>WIN THE TITLE</b><p>Points go to the top ten: 25-18-15-12-10-8-6-4-2-1.</p></div>
           </div>
         </div>
@@ -148,11 +169,18 @@ export class SeasonPage {
   // ───────────────────────────── Championship hub ─────────────────────────────
 
   private hubTemplate(state: ChampionshipState): string {
-    const drivers = computeDriverStandings(state.results);
-    const teams = computeTeamStandings(state.results);
+    const dev = ensureDevelopment(state);
+    const drivers = computeDriverStandings(state.results, state.customCar);
+    const teams = computeTeamStandings(state.results, state.customCar);
     const recap = championshipRecap(state);
-    const driverDef = DRIVER_MAP[state.playerDriverId] ?? DRIVERS[0];
-    const teamDef = TEAM_MAP[driverDef.teamId];
+    const driverDef = resolveDriver(state.playerDriverId, state.customCar) ?? DRIVERS[0];
+    const teamDef = resolveTeam(driverDef.teamId, state.customCar) ?? customTeam(state.customCar);
+    const isCustomSeat = isCustomDriverId(driverDef.id);
+    const driverCount = drivers.length || 22;
+    const teamCount = teams.length || 11;
+    const tokens = state.upgradeTokens ?? 0;
+    const myUpgrades = teamUpgrades(dev, teamDef.id);
+    const news = latestDevelopmentNews(state);
     const playerRow = drivers.find((d) => d.id === driverDef.id) ?? drivers[0];
     const playerPos = drivers.findIndex((d) => d.id === driverDef.id) + 1;
     const teamPos = teams.findIndex((t) => t.id === teamDef.id) + 1;
@@ -168,7 +196,9 @@ export class SeasonPage {
     let heroCard: string;
     if (complete) {
       const championDriver = drivers[0];
-      const championTeam = TEAM_MAP[DRIVER_MAP[championDriver.id]?.teamId ?? 'mercedes'];
+      const championDef = resolveDriver(championDriver.id, state.customCar);
+      const championTeam: Team = resolveTeam(championDef?.teamId ?? 'mercedes', state.customCar) ?? customTeam(state.customCar) ?? teams[0] as unknown as Team;
+      const championTeamName = championTeam?.name ?? teamNameFor(championDef?.teamId ?? 'mercedes', state.customCar);
       const top3 = drivers.slice(0, 3).map((d, i) => `
         <div class="champ-podium-row p${i + 1}"><span class="cp-pos">${i + 1}</span><i style="background:${d.color}"></i><b>${escapeHtml(d.name)}</b><span>${d.points} PTS</span></div>`).join('');
       heroCard = `
@@ -176,7 +206,7 @@ export class SeasonPage {
           <div class="champion-art" aria-hidden="true">${icon('trophy')}</div>
           <span class="eyebrow">2026 SEASON COMPLETE · ${doneCount} ROUNDS RACED</span>
           <h2 class="champion-title">${escapeHtml(championDriver.name)} <span>IS WORLD CHAMPION</span></h2>
-          <p class="champion-sub">${escapeHtml(championTeam.name)} win the 2026 Constructors' Championship.</p>
+          <p class="champion-sub">${escapeHtml(championTeamName)} win the 2026 Constructors' Championship.</p>
           <div class="champ-podium">${top3}</div>
           <div class="champion-actions">
             <button class="btn btn-primary btn-lg" type="button" data-action="new-season">${icon('restart')}START A NEW SEASON</button>
@@ -253,10 +283,68 @@ export class SeasonPage {
     }).join('');
 
     const statCards = `
-      <div class="stat-card"><span>YOUR POSITION</span><b>P${playerPos || 22}<small>/22</small></b><em>${playerRow.wins} wins · ${playerRow.podiums} podiums</em></div>
+      <div class="stat-card"><span>YOUR POSITION</span><b>P${playerPos || driverCount}<small>/${driverCount}</small></b><em>${playerRow.wins} wins · ${playerRow.podiums} podiums</em></div>
       <div class="stat-card"><span>POINTS</span><b>${playerRow.points}</b><em>${recap.roundsDone}/24 rounds scored</em></div>
-      <div class="stat-card"><span>YOUR TEAM</span><b>P${teamPos || 11}<small> · ${playerTeamRow.points} pts</small></b><em>${escapeHtml(teamDef.shortName)}</em></div>
-      <div class="stat-card"><span>SEASON PROGRESS</span><b>${doneCount}<small>/24</small></b><em>${complete ? 'Season complete' : `Next: ${nextTrack.country}`}</em></div>`;
+      <div class="stat-card"><span>YOUR TEAM</span><b>P${teamPos || teamCount}<small> · ${playerTeamRow.points} pts</small></b><em>${escapeHtml(teamDef.shortName)}</em></div>
+      <div class="stat-card"><span>SEASON PROGRESS</span><b>${doneCount}<small>/24</small></b><em>${complete ? 'Season complete' : `Next: ${nextTrack.round ? nextTrack.country : nextTrack.shortName}`}</em></div>`;
+
+    // Car development: the player's upgrade garage, the news feed and the grid's pace order.
+    const devTeamIds = teamIdsForSeason(state.playerDriverId, state.customCar);
+    const devRows = devTeamIds.map((id) => {
+      const u = teamUpgrades(dev, id);
+      return {
+        id,
+        name: teamNameFor(id, state.customCar),
+        color: (resolveTeam(id, state.customCar) ?? customTeam(state.customCar))?.color ?? '#9aa7ba',
+        levels: u.aero + u.power + u.grip + u.reliability,
+        gain: upgradePaceGain(u),
+        delta: effectivePaceDelta(id, dev, state.customCar),
+        isMine: id === teamDef.id,
+      };
+    }).sort((a, b) => a.delta - b.delta);
+    const upgradeRows = UPGRADE_INFO.map((u) => {
+      const level = myUpgrades[u.key];
+      const maxed = level >= UPGRADE_MAX;
+      const canBuy = !maxed && tokens >= 1;
+      const pips = Array.from({ length: UPGRADE_MAX }, (_, i) => `<i class="${i < level ? 'is-on' : ''}" style="--c:${u.color}"></i>`).join('');
+      return `
+        <div class="dev-upgrade" style="--c:${u.color}">
+          <div class="dev-up-head"><b>${escapeHtml(u.label)}</b><span>LV ${level}/${UPGRADE_MAX}</span></div>
+          <div class="dev-pips">${pips}</div>
+          <p>${escapeHtml(u.desc)} <em>+${u.gain.toFixed(3)} s/lap per level</em></p>
+          <button class="btn btn-sm ${canBuy ? 'btn-secondary' : 'btn-ghost'} dev-up-btn" type="button" data-action="upgrade" data-upgrade="${u.key}" ${canBuy ? '' : 'disabled'}>${maxed ? 'MAXED OUT' : icon('bolt') + 'UPGRADE · 1 TOKEN'}</button>
+        </div>`;
+    }).join('');
+    const devPanel = `
+      <div class="card dev-card">
+        <div class="section-head">
+          <div><span class="eyebrow">IN-SEASON DEVELOPMENT</span><h3>CAR UPGRADES</h3></div>
+          <span class="dev-token-chip">${icon('bolt')}<b>${tokens}</b> TOKEN${tokens === 1 ? '' : 'S'}</span>
+        </div>
+        <div class="dev-layout">
+          <div class="dev-upgrades">
+            <p class="dev-intro">Make your car faster for the next rounds. Each upgrade costs <b>1 token</b>. You earn <b>2 tokens</b> every round, <b>+1</b> for a podium and <b>+1</b> for a win.</p>
+            <div class="dev-upgrade-grid">${upgradeRows}</div>
+          </div>
+          <div class="dev-side">
+            <div class="dev-news">
+              <span class="eyebrow">PADDOCK NEWS · OTHER TEAMS</span>
+              ${news.length
+                ? `<ul>${news.slice(0, 5).map((n) => `<li>${icon('arrowUp')}<span>${escapeHtml(n)}</span></li>`).join('')}</ul>`
+                : `<p class="dev-empty">No team has brought an upgrade yet. Other teams develop their cars after every round, like in real life.</p>`}
+            </div>
+            <div class="dev-order">
+              <span class="eyebrow">CAR PACE ORDER · AFTER ROUND ${doneCount}</span>
+              <div class="dev-order-rows">${devRows.map((r, i) => `
+                <div class="dev-order-row${r.isMine ? ' is-mine' : ''}">
+                  <span>${i + 1}</span><i style="background:${r.color}"></i>
+                  <b>${escapeHtml(r.name)}${r.isMine ? '<em>YOUR CAR</em>' : ''}</b>
+                  <small>${r.gain > 0 ? `+${r.gain.toFixed(3)}s` : 'BASE'} · L${r.levels}</small>
+                </div>`).join('')}</div>
+            </div>
+          </div>
+        </div>
+      </div>`;
 
     return `
       <header class="topbar">
@@ -269,17 +357,18 @@ export class SeasonPage {
         <div class="season-main">
           ${heroCard}
           <div class="season-stats-row">${statCards}</div>
+          ${devPanel}
           <div class="standings-grid">
             <div class="card standings-card">
               <div class="section-head"><div><span class="eyebrow">CHAMPIONSHIP</span><h3>DRIVERS' STANDINGS</h3></div><span class="hint">${doneCount}/24 rounds</span></div>
               <div class="standings-table">${driverRows}</div>
             </div>
             <div class="card standings-card">
-              <div class="section-head"><div><span class="eyebrow">CHAMPIONSHIP</span><h3>CONSTRUCTORS' STANDINGS</h3></div><span class="hint">11 teams</span></div>
+              <div class="section-head"><div><span class="eyebrow">CHAMPIONSHIP</span><h3>CONSTRUCTORS' STANDINGS</h3></div><span class="hint">${teamCount} teams</span></div>
               <div class="standings-table">${teamRows}</div>
               <div class="team-card-preview">
                 <canvas class="car-preview-canvas" aria-label="Your championship car"></canvas>
-                <div><span class="eyebrow">YOUR CAR</span><b>${escapeHtml(teamDef.chassis)} · #${driverDef.number}</b><small>${escapeHtml(teamDef.powerUnit)} power unit</small></div>
+                <div><span class="eyebrow">${isCustomSeat ? 'YOUR CUSTOM CAR' : 'YOUR CAR'}</span><b>${escapeHtml(teamDef.chassis)} · #${driverDef.number}</b><small>${isCustomSeat ? 'Private team · upgraded in your garage' : `${escapeHtml(teamDef.powerUnit)} power unit`}</small></div>
               </div>
             </div>
           </div>
@@ -324,6 +413,11 @@ export class SeasonPage {
       const action = actionEl.dataset.action;
       if (action === 'back') { this.cb.onBack(); return; }
       if (action === 'enter-round') { this.cb.onEnterRound(); return; }
+      if (action === 'upgrade') {
+        const key = actionEl.dataset.upgrade as UpgradeKey | undefined;
+        if (key) this.cb.onUpgrade(key);
+        return;
+      }
       if (action === 'new-season') {
         // Keep the reset confirmation pattern for the completed season as well.
         this.resetWithConfirm(actionEl, () => this.cb.onResetSeason());
@@ -343,7 +437,10 @@ export class SeasonPage {
   private onChange = (e: Event): void => {
     const el = e.target as HTMLSelectElement | null;
     if (!el || el.tagName !== 'SELECT') return;
-    if (el.id === 'season-driver-select') { this.pending.driverId = el.value; this.drawPreviews(); }
+    if (el.id === 'season-driver-select') {
+      this.pending.driverId = resolveDriver(el.value, this.save.customCar) ? el.value : DRIVERS[0].id;
+      this.drawPreviews();
+    }
     else if (el.id === 'season-format-select') this.pending.format = el.value as 'quick' | 'weekend';
     else if (el.id === 'season-distance-select') this.pending.distance = Number(el.value);
     else if (el.id === 'season-weather-select') this.pending.weather = el.value as 'dry' | 'wet';

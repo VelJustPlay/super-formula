@@ -1,6 +1,7 @@
 import type { SaveData } from '../core/storage';
-import { DRIVER_MAP, TEAM_MAP } from '../data/teams';
+import { TEAM_MAP } from '../data/teams';
 import { getTrack } from '../data/tracks';
+import { resolveDriver, resolveTeam, customTeam, isCustomDriverId } from '../game/customization';
 import { drawCarPreview } from '../game/carArt';
 import { trackSvg } from './trackSvg';
 import { icon } from './icons';
@@ -9,7 +10,9 @@ import { LEGAL_SHORT } from './legal';
 import { logoSvg } from './logo';
 
 export function menuMarkup(save: SaveData, account: { username: string | null; configured: boolean } = { username: null, configured: false }): string {
-  const driver = DRIVER_MAP[save.favouriteDriverId] ?? DRIVER_MAP.antonelli;
+  const driver = resolveDriver(save.favouriteDriverId, save.customCar) ?? resolveDriver('antonelli', save.customCar)!;
+  const driverTeam = resolveTeam(driver.teamId, save.customCar) ?? customTeam(save.customCar);
+  const isCustom = isCustomDriverId(driver.id);
   const accountLabel = account.username ? escapeHtml(account.username) : 'LOG IN';
   const accountTitle = account.username ? 'Account' : account.configured ? 'Log in or create an account' : 'Not available right now';
   const accountIcon = account.username ? 'check' : 'lock';
@@ -18,7 +21,7 @@ export function menuMarkup(save: SaveData, account: { username: string | null; c
   const seasonSub = champ
     ? champ.roundIndex >= 24
       ? 'Season complete · view final standings'
-      : `Round ${champ.roundIndex + 1} of 24 · ${DRIVER_MAP[champ.playerDriverId]?.lastName ?? 'Continue'}`
+      : `Round ${champ.roundIndex + 1} of 24 · ${(resolveDriver(champ.playerDriverId, champ.customCar ?? save.customCar)?.lastName) ?? 'Continue'}`
     : '24 rounds · become world champion';
   return `
   <section class="page page-menu" aria-label="Main menu">
@@ -58,6 +61,16 @@ export function menuMarkup(save: SaveData, account: { username: string | null; c
               <span><b>ONLINE RACE</b><small>Private rooms · race friends</small></span>
             </button>
           </div>
+          <div class="menu-cta-split">
+            <button class="btn btn-secondary btn-hero btn-garage-entry" id="btn-garage" type="button">
+              ${icon('steer')}
+              <span><b>GARAGE</b><small>Customise your car · name, colours, helmet</small></span>
+            </button>
+            <button class="btn btn-secondary btn-hero btn-map-entry" id="btn-mapbuilder" type="button">
+              ${icon('lock')}
+              <span><b>MAP BUILDER</b><small>Build private maps on a PC · race or drive alone</small></span>
+            </button>
+          </div>
         </div>
         <div class="menu-mini-actions">
           <a class="btn btn-discord btn-sm" href="https://discord.gg/jx3RhUfqHh" target="_blank" rel="noopener noreferrer" title="Join the Super Formula Discord server" aria-label="Join the Discord server (opens in a new tab)">${icon('discord')}JOIN THE DISCORD SERVER</a>
@@ -67,15 +80,15 @@ export function menuMarkup(save: SaveData, account: { username: string | null; c
       </div>
 
       <div class="menu-showcase">
-        <div class="showcase-card" id="menu-showcase-card">
+        <div class="showcase-card" id="menu-showcase-card" style="--team:${driverTeam.color};--team2:${driverTeam.color2}">
           <div class="showcase-head">
-            <span class="eyebrow">YOUR CAR</span>
+            <span class="eyebrow">${isCustom ? 'YOUR CUSTOM CAR' : 'YOUR CAR'}</span>
             <span class="showcase-num" id="menu-showcase-num">#${driver.number}</span>
           </div>
           <canvas id="menu-car-preview" class="menu-car-canvas" aria-label="${escapeHtml(driver.name)}'s 2026 car seen from above"></canvas>
           <div class="showcase-foot">
             <div><b id="menu-showcase-driver">${flagBadge(driver.flag)} ${escapeHtml(driver.name)}</b><span id="menu-showcase-team"></span></div>
-            <span class="showcase-tag">2026 GRID</span>
+            <span class="showcase-tag">${isCustom ? 'YOUR TEAM' : '2026 GRID'}</span>
           </div>
         </div>
         <div class="spotlight-card">
@@ -92,15 +105,16 @@ export function menuMarkup(save: SaveData, account: { username: string | null; c
 
     <footer class="menu-footer">
       <span>${LEGAL_SHORT}</span>
-      <span>24 real circuits · 22 drivers · 11 teams</span>
+      <span>24 real circuits + your maps · 22 drivers + you · 11 teams + yours</span>
     </footer>
   </section>`;
 }
 
-export function drawMenuPreview(canvas: HTMLCanvasElement | null, driverId: string): void {
+export function drawMenuPreview(canvas: HTMLCanvasElement | null, driverId: string, customCar?: SaveData['customCar']): void {
   if (!canvas) return;
-  const driver = DRIVER_MAP[driverId] ?? DRIVER_MAP.antonelli;
-  const team = TEAM_MAP[driver.teamId] ?? TEAM_MAP.mercedes;
+  const driver = resolveDriver(driverId, customCar) ?? resolveDriver('antonelli', customCar) ?? null;
+  if (!driver) return;
+  const team = resolveTeam(driver.teamId, customCar) ?? TEAM_MAP[driver.teamId] ?? customTeam(customCar);
   const card = canvas.closest<HTMLElement>('.showcase-card');
   if (card && team) {
     card.style.setProperty('--team', team.color);

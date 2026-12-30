@@ -1,4 +1,5 @@
 import { buildTrack } from './track';
+import type { CustomTrack } from './customTracks';
 
 /**
  * Lap validity checks ("anti-cheat").
@@ -61,11 +62,12 @@ export function lapTimeOk(lapTimeSeconds: number, track: TrackForLapCheck, topSp
 const floorCache = new Map<string, number>();
 
 /** Cached minimum lap time (seconds) for a circuit id, built from its real speed profile. */
-export function minimumLapTimeForCircuit(trackId: string, topSpeed = ENGINE_TOP_SPEED): number {
-  const cached = floorCache.get(trackId);
+export function minimumLapTimeForCircuit(trackId: string, customTracks?: CustomTrack[] | null, topSpeed = ENGINE_TOP_SPEED): number {
+  const key = `${trackId}:${customTracks?.find((t) => t.id === trackId)?.updatedAt ?? 0}:${topSpeed}`;
+  const cached = floorCache.get(key);
   if (cached != null) return cached;
-  const floor = minimumLapTimeSeconds(buildTrack(trackId), topSpeed);
-  floorCache.set(trackId, floor);
+  const floor = minimumLapTimeSeconds(buildTrack(trackId, customTracks), topSpeed);
+  floorCache.set(key, floor);
   return floor;
 }
 

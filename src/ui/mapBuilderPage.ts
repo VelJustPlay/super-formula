@@ -1,0 +1,1138 @@
+import {
+  CUSTOM_TRACK_PREFIX,
+  MAP_AUTO_CLOSE_GAP,
+  MAP_EDITOR_HEIGHT,
+  MAP_EDITOR_WIDTH,
+  MAP_MAX_POINTS,
+  MAP_MODEL_START,
+  MAP_MODELS,
+  MAP_OPEN_CLOSE_MIN,
+  MAP_THEMES,
+  MAP_TEMPLATES,
+  RUNOFF_STYLES,
+  cleanMapPoints,
+  customTrackDef,
+  normalizeCustomTrack,
+  openPathLength,
+  placeModelPoints,
+  validateMap,
+  type CustomTrack,
+  type TrackModel,
+} from '../game/customTracks';
+import { icon } from './icons';
+import { escapeHtml } from '../core/format';
+
+export interface MapBuilderCallbacks {
+  onBack(): void;
+  onSave(track: CustomTrack): void;
+  onDelete(id: string): void;
+  onDrive(track: CustomTrack, mode: 'race' | 'alone'): void;
+}
+
+interface EditorState {
+  id: string | null;
+  createdAt: number | null;
+  name: string;
+  coords: [number, number][];
+  halfWidth: number;
+  runoff: number;
+  runoffStyle: CustomTrack['runoffStyle'];
+  laps: number;
+  theme: CustomTrack['theme'];
+  /** True while the track is an open line that is still being built with model pieces. */
+  open: boolean;
+}
+
+const THEME_BG: Record<string, { grass: string; grid: string }> = {
+  park: { grass: '#1d4a35', grid: 'rgba(255,255,255,0.07)' },
+  forest: { grass: '#173c2c', grid: 'rgba(255,255,255,0.07)' },
+  desert: { grass: '#5a4a32', grid: 'rgba(255,255,255,0.08)' },
+  marina: { grass: '#123f52', grid: 'rgba(255,255,255,0.08)' },
+  airfield: { grass: '#3a434c', grid: 'rgba(255,255,255,0.08)' },
+  mountain: { grass: '#2f3f47', grid: 'rgba(255,255,255,0.08)' },
+  urban: { grass: '#242a33', grid: 'rgba(255,255,255,0.07)' },
+};
+
+function isPcOnlyBlocked(): boolean {
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  const touch = document.body.classList.contains('touch-device') || (navigator.maxTouchPoints > 0 && window.matchMedia('(any-pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches);
+  return coarse || touch;
+}
+
+export class MapBuilderPage {
+  private page: HTMLElement | null = null;
+  private tracks: CustomTrack[];
+  private editing: EditorState | null = null;
+  private selected = -1;
+  private hoverMid = -1;
+  private undoStack: { coords: [number, number][]; open: boolean }[] = [];
+  private drag: { kind: 'point' | 'new'; index: number; pointerId: number } | null = null;
+  private modelTool: string | null = null;
+  private modelRot = 0;
+  private modelFlip = false;
+  private canvas: HTMLCanvasElement | null = null;
+  private deleteArmed: string | null = null;
+  private deleteTimer = 0;
+  private status = '';
+  private statusTone: 'ok' | 'bad' | '' = '';
+
+  constructor(private root: HTMLElement, customTracks: CustomTrack[] | undefined, private cb: MapBuilderCallbacks) {
+    this.tracks = [...(customTracks ?? [])].sort((a, b) => b.updatedAt - a.updatedAt);
+    if (isPcOnlyBlocked()) {
+      root.innerHTML = `
+        <section class="page page-mapbuilder" aria-label="Map Builder">
+          <header class="topbar">
+            <button class="btn btn-ghost btn-back" type="button" data-action="mb-back">${icon('chevronLeft')}<span>MENU</span></button>
+            <div class="topbar-title"><span class="eyebrow">PRIVATE GALLERY</span><h1>MAP BUILDER</h1></div>
+            <div class="topbar-side"><span class="ctx-chip">${icon('lock')} PC ONLY</span></div>
+          </header>
+          <div class="mb-pc-gate card">
+            <div class="mb-gate-icon">${icon('lock')}</div>
+            <span class="eyebrow">COMPUTER ONLY</span>
+            <h2>BUILD MAPS ON A PC OR LAPTOP</h2>
+            <p>Map Builder needs a mouse or trackpad and a keyboard. Open the game on a computer to draw and save your own circuits. Any maps saved on this device can still be driven on a phone or tablet.</p>
+            <button class="btn btn-primary" type="button" data-action="mb-back">${icon('chevronLeft')}BACK TO MENU</button>
+          </div>
+        </section>`;
+      this.bindRoot();
+      return;
+    }
+    this.renderGallery();
+  }
+
+  destroy(): void {
+    window.clearTimeout(this.deleteTimer);
+    window.removeEventListener('keydown', this.onKeyDown);
+  }
+
+  private bindRoot(): void {
+    this.page = this.root.querySelector<HTMLElement>('.page-mapbuilder');
+    if (!this.page) return;
+    this.page.addEventListener('click', this.onClick);
+    this.page.addEventListener('change', this.onChange);
+    this.page.addEventListener('input', this.onChange);
+  }
+
+  private reattach(): void {
+    this.page = this.root.querySelector<HTMLElement>('.page-mapbuilder');
+    if (!this.page) return;
+    this.page.addEventListener('click', this.onClick);
+    this.page.addEventListener('change', this.onChange);
+    this.page.addEventListener('input', this.onChange);
+  }
+
+  // ───────────────────────────── Gallery ─────────────────────────────
+
+  private renderGallery(message = ''): void {
+    this.editing = null;
+    this.selected = -1;
+    const cards = this.tracks.length
+      ? this.tracks.map((t) => {
+        const def = customTrackDef(t);
+        const check = validateMap(t.coords, t.halfWidth);
+        return `
+          <article class="mb-card card${this.deleteArmed === t.id ? ' is-armed' : ''}">
+            <div class="mb-card-preview">${this.previewSvg(t)}</div>
+            <div class="mb-card-info">
+              <span class="eyebrow">PRIVATE MAP · ${escapeHtml((MAP_THEMES.find((m) => m.id === t.theme)?.label ?? 'Parkland').toUpperCase())}</span>
+              <h3>${escapeHtml(t.name)}</h3>
+              <p>${(def.length / 1000).toFixed(2)} km · ${Math.max(4, check.corners)} turns · ${t.laps} laps · ${t.halfWidth.toFixed(1)} m half width</p>
+              <div class="mb-card-actions">
+                <button class="btn btn-primary btn-sm" type="button" data-action="mb-race" data-id="${t.id}">${icon('flag')}RACE</button>
+                <button class="btn btn-secondary btn-sm" type="button" data-action="mb-alone" data-id="${t.id}">${icon('clock')}DRIVE ALONE</button>
+                <button class="btn btn-ghost btn-sm" type="button" data-action="mb-edit" data-id="${t.id}">EDIT</button>
+                <button class="btn btn-ghost btn-sm btn-danger-ghost" type="button" data-action="mb-delete" data-id="${t.id}">${this.deleteArmed === t.id ? 'CLICK AGAIN TO DELETE' : 'DELETE'}</button>
+              </div>
+            </div>
+          </article>`;
+      }).join('')
+      : `<div class="mb-empty card">${icon('grid')}<b>NO MAPS YET</b><p>Start from a template or build a circuit with model pieces, then move the points to make it yours. Your maps stay in this private gallery on this device only.</p><button class="btn btn-primary btn-lg" type="button" data-action="mb-new">${icon('play')}BUILD YOUR FIRST MAP</button></div>`;
+
+    this.root.innerHTML = `
+      <section class="page page-mapbuilder" aria-label="Map Builder">
+        <header class="topbar">
+          <button class="btn btn-ghost btn-back" type="button" data-action="mb-back">${icon('chevronLeft')}<span>MENU</span></button>
+          <div class="topbar-title"><span class="eyebrow">PRIVATE GALLERY · THIS DEVICE ONLY</span><h1>MAP BUILDER</h1></div>
+          <div class="topbar-side"><span class="ctx-chip">${icon('grid')} ${this.tracks.length} PRIVATE MAP${this.tracks.length === 1 ? '' : 'S'}</span></div>
+        </header>
+        <div class="mb-gallery">
+          <div class="mb-gallery-head">
+            <div>
+              <span class="eyebrow">YOUR CIRCUITS</span>
+              <h2>MY PRIVATE MAPS</h2>
+              <p>${icon('lock')}Only you can see these maps. They are saved in this browser and are never shared or uploaded.</p>
+            </div>
+            <button class="btn btn-primary btn-lg" type="button" data-action="mb-new">${icon('flag')}NEW MAP</button>
+          </div>
+          ${message ? `<div class="mb-status is-ok">${icon('check')}${escapeHtml(message)}</div>` : ''}
+          <div class="mb-grid">${cards}</div>
+        </div>
+      </section>`;
+    this.reattach();
+  }
+
+  private previewSvg(t: CustomTrack): string {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const [x, y] of t.coords) {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    }
+    const pad = 24;
+    const w = Math.max(1, maxX - minX), h = Math.max(1, maxY - minY);
+    const scale = Math.min((300 - pad * 2) / w, (170 - pad * 2) / h);
+    const ox = (300 - w * scale) / 2 - minX * scale;
+    const oy = (170 - h * scale) / 2 - minY * scale;
+    const pts = t.coords.map(([x, y]) => `${(x * scale + ox).toFixed(1)},${(y * scale + oy).toFixed(1)}`).join(' ');
+    const roadW = Math.max(5, t.halfWidth * 2 * scale);
+    const runW = Math.max(roadW + 5, (t.halfWidth + t.runoff) * 2 * scale);
+    return `<svg viewBox="0 0 300 170" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+      <rect x="0" y="0" width="300" height="170" rx="12" fill="#13202b"/>
+      <polygon points="${pts}" fill="none" stroke="${t.runoffStyle === 'asphalt' ? '#46566a' : '#9b845c'}" stroke-width="${runW.toFixed(1)}" stroke-linejoin="round"/>
+      <polygon points="${pts}" fill="none" stroke="#2b333d" stroke-width="${roadW.toFixed(1)}" stroke-linejoin="round"/>
+      <polygon points="${pts}" fill="none" stroke="#f0f4f8" stroke-width="1.1" stroke-linejoin="round" stroke-dasharray="5 5"/>
+    </svg>`;
+  }
+
+  // ───────────────────────────── Editor ─────────────────────────────
+
+  private templateState(templateId: string): EditorState {
+    const tpl = MAP_TEMPLATES.find((m) => m.id === templateId) ?? MAP_TEMPLATES[0];
+    return {
+      id: null,
+      createdAt: null,
+      name: `${tpl.label} circuit`,
+      coords: tpl.coords.map(([x, y]) => [x, y] as [number, number]),
+      halfWidth: 6.5,
+      runoff: 3.8,
+      runoffStyle: 'mixed',
+      laps: 12,
+      theme: 'park',
+      open: false,
+    };
+  }
+
+  /** Building-game start: one flag point and an open line that grows piece by piece. */
+  private modelKitState(): EditorState {
+    return {
+      id: null,
+      createdAt: null,
+      name: 'Model circuit',
+      coords: [[MAP_MODEL_START[0], MAP_MODEL_START[1]]],
+      halfWidth: 6.5,
+      runoff: 3.8,
+      runoffStyle: 'mixed',
+      laps: 12,
+      theme: 'park',
+      open: true,
+    };
+  }
+
+  private editTrack(track: CustomTrack): EditorState {
+    return {
+      id: track.id,
+      createdAt: track.createdAt,
+      name: track.name,
+      coords: cleanMapPoints(track.coords),
+      halfWidth: track.halfWidth,
+      runoff: track.runoff,
+      runoffStyle: track.runoffStyle,
+      laps: track.laps,
+      theme: track.theme,
+      open: false,
+    };
+  }
+
+  /** Open a new map on a template (the template picker is shown on the new-map screen). */
+  private openNew(): void {
+    this.tracks; // gallery stays as is until save
+    this.root.innerHTML = `
+      <section class="page page-mapbuilder" aria-label="Map Builder">
+        <header class="topbar">
+          <button class="btn btn-ghost btn-back" type="button" data-action="mb-gallery">${icon('chevronLeft')}<span>GALLERY</span></button>
+          <div class="topbar-title"><span class="eyebrow">NEW PRIVATE MAP</span><h1>PICK A STARTING SHAPE</h1></div>
+          <div class="topbar-side"><span class="ctx-chip">${icon('grid')} PC BUILDER</span></div>
+        </header>
+        <div class="mb-templates">
+          <div class="card mb-template-intro">
+            <span class="eyebrow">START FROM A TEMPLATE OR A MODEL KIT</span>
+            <h2>EVERY CIRCUIT STARTS WITH A SHAPE</h2>
+            <p>Start a Model Kit and place preset track pieces like in a building game. Or pick a full shape, then drag its points to make the track yours. The editor checks your track is closed, long enough and does not cross itself before it saves.</p>
+          </div>
+          <button class="mb-kit-card card" type="button" data-action="mb-model-kit">
+            <span class="mb-kit-badge">NEW</span>
+            <span class="mb-kit-text">
+              <span class="eyebrow">BUILDING-GAME STYLE</span>
+              <b>MODEL KIT</b>
+              <span class="mb-kit-desc">Start with a flag point. Pick a track model from the palette and click the map to place it. Every piece joins the end of the track and turns with it. Place pieces until the track meets the start to close the circuit.</span>
+            </span>
+            <span class="mb-kit-go">${icon('play')}START MODEL KIT</span>
+          </button>
+          <div class="mb-template-grid">
+            ${MAP_TEMPLATES.map((tpl) => {
+              const check = validateMap(tpl.coords, 6.5);
+              return `<button class="mb-template card" type="button" data-action="mb-template" data-template="${tpl.id}">
+                <div class="mb-template-map">${this.previewSvg({ id: 'custom-tpl', name: tpl.label, coords: tpl.coords, halfWidth: 6.5, runoff: 3.8, runoffStyle: 'mixed', laps: 12, theme: 'park', createdAt: 0, updatedAt: 0 })}</div>
+                <b>${escapeHtml(tpl.label)}</b>
+                <span>${(check.length / 1000).toFixed(2)} km · ${Math.max(4, check.corners)} turns</span>
+              </button>`;
+            }).join('')}
+          </div>
+        </div>
+      </section>`;
+    this.reattach();
+  }
+
+  private openEditor(state: EditorState): void {
+    this.editing = state;
+    this.undoStack = [];
+    this.selected = -1;
+    this.hoverMid = -1;
+    this.modelTool = null;
+    this.modelRot = 0;
+    this.modelFlip = false;
+    this.status = '';
+    this.statusTone = '';
+    this.root.innerHTML = `
+      <section class="page page-mapbuilder is-editing" aria-label="Map Builder editor">
+        <header class="topbar">
+          <button class="btn btn-ghost btn-back" type="button" data-action="mb-gallery">${icon('chevronLeft')}<span>GALLERY</span></button>
+          <div class="topbar-title"><span class="eyebrow">${state.id ? 'EDIT PRIVATE MAP' : 'NEW PRIVATE MAP'}</span><h1>MAP BUILDER</h1></div>
+          <div class="topbar-side"><span class="ctx-chip">${icon('lock')} SAVED ON THIS DEVICE ONLY</span></div>
+        </header>
+
+        <div class="mb-editor-layout">
+          <div class="mb-canvas-panel card">
+            <div class="mb-canvas-toolbar">
+              <button class="btn btn-secondary btn-sm" type="button" data-action="mb-add-mode" title="Click two points or click empty space to add">+ ADD POINT</button>
+              <button class="btn btn-ghost btn-sm" type="button" data-action="mb-undo" title="Ctrl+Z">${icon('restart')}UNDO</button>
+              <button class="btn btn-ghost btn-sm btn-danger-ghost" type="button" data-action="mb-remove-selected">REMOVE POINT</button>
+              <span class="hint">Drag points · click + to add · pick a model and click the map to place it · Delete removes</span>
+            </div>
+            ${this.paletteMarkup()}
+            <div class="mb-canvas-wrap">
+              <canvas id="mb-canvas" class="mb-canvas" width="${MAP_EDITOR_WIDTH}" height="${MAP_EDITOR_HEIGHT}" aria-label="Map Builder drawing area"></canvas>
+            </div>
+            <div class="mb-editor-status" id="mb-editor-status"></div>
+          </div>
+
+          <aside class="mb-side">
+            <div class="card garage-block">
+              <div class="section-head"><div><span class="eyebrow">CIRCUIT</span><h3>DETAILS</h3></div></div>
+              <div class="field-grid">
+                <label class="field field-wide"><span>Map name</span><input class="field-input" id="mb-name" type="text" maxlength="28" value="${escapeHtml(state.name)}" autocomplete="off" spellcheck="false"></label>
+                <label class="field"><span>Theme</span><select class="field-select" id="mb-theme">${MAP_THEMES.map((m) => `<option value="${m.id}">${m.label}</option>`).join('')}</select></label>
+                <label class="field"><span>Default race laps</span><input class="field-input" id="mb-laps" type="number" min="3" max="80" value="${state.laps}"></label>
+                <label class="field field-wide"><span>Run-off style</span><select class="field-select" id="mb-runoff-style">${RUNOFF_STYLES.map((s) => `<option value="${s.id}">${s.label} — ${escapeHtml(s.desc)}</option>`).join('')}</select></label>
+                <label class="field field-wide"><span>Track half width <em>· <b id="mb-width-val">${state.halfWidth.toFixed(1)}</b> m each side of the centre line</em></span><input class="mb-range" id="mb-width" type="range" min="4.8" max="9.5" step="0.1" value="${state.halfWidth}"></label>
+                <label class="field field-wide"><span>Run-off width <em>· <b id="mb-runoff-val">${state.runoff.toFixed(1)}</b> m of space outside the asphalt</em></span><input class="mb-range" id="mb-runoff" type="range" min="1.4" max="7.5" step="0.1" value="${state.runoff}"></label>
+              </div>
+            </div>
+            <div class="mb-metrics card" id="mb-metrics"></div>
+            <div class="mb-side-actions">
+              <button class="btn btn-primary btn-lg btn-block" type="button" data-action="mb-save">${icon('check')}SAVE MAP</button>
+              <div class="mb-drive-row">
+                <button class="btn btn-secondary" type="button" data-action="mb-drive-race">${icon('flag')}RACE IT</button>
+                <button class="btn btn-secondary" type="button" data-action="mb-drive-alone">${icon('clock')}DRIVE ALONE</button>
+              </div>
+              <button class="btn btn-ghost btn-block" type="button" data-action="mb-gallery">CANCEL</button>
+            </div>
+          </aside>
+        </div>
+      </section>`;
+    this.reattach();
+    const sel = <T extends HTMLInputElement | HTMLSelectElement>(id: string): T | null => this.page?.querySelector<T>(`#${id}`) ?? null;
+    if (sel('mb-theme')) sel('mb-theme')!.value = state.theme;
+    if (sel('mb-runoff-style')) sel('mb-runoff-style')!.value = state.runoffStyle;
+    this.canvas = this.page?.querySelector<HTMLCanvasElement>('#mb-canvas') ?? null;
+    this.bindCanvas();
+    this.refreshEditor();
+  }
+
+  // ───────────────────────────── Model pieces ─────────────────────────────
+
+  private paletteMarkup(): string {
+    const cards = MAP_MODELS.map((m) => `
+      <button class="mb-model" type="button" data-action="mb-model" data-model="${m.id}" title="${escapeHtml(m.desc)}" aria-pressed="false">
+        <span class="mb-model-svg">${this.modelSvg(m)}</span>
+        <b>${escapeHtml(m.label)}</b>
+      </button>`).join('');
+    return `<div class="mb-palette" id="mb-palette">
+      <div class="mb-palette-head">
+        <div class="mb-palette-title"><span class="eyebrow">TRACK MODELS</span><b>PLACE PIECES</b></div>
+        <div class="mb-palette-tools">
+          <button class="mb-tool-btn" type="button" data-action="mb-rot-l" title="Turn left 45 degrees (Q)">&#8630; Q</button>
+          <button class="mb-tool-btn" type="button" data-action="mb-rot-r" title="Turn right 45 degrees (E)">&#8631; E</button>
+          <button class="mb-tool-btn" type="button" data-action="mb-flip" title="Mirror left and right (F)">&#8646; F</button>
+          <button class="mb-tool-btn" type="button" data-action="mb-cancel-model" title="Stop placing pieces (Esc)">STOP</button>
+          <button class="mb-tool-btn mb-tool-new" type="button" data-action="mb-model-kit" title="Start a new Model Kit">NEW KIT</button>
+        </div>
+      </div>
+      <div class="mb-palette-grid">${cards}</div>
+      <div class="mb-palette-hint" id="mb-palette-hint"></div>
+    </div>`;
+  }
+
+  private modelSvg(model: TrackModel): string {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const [x, y] of model.points) {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    }
+    const w = Math.max(1, maxX - minX), h = Math.max(1, maxY - minY);
+    const scale = Math.min(48 / w, 28 / h);
+    const ox = (56 - w * scale) / 2 - minX * scale;
+    const oy = (36 - h * scale) / 2 - minY * scale;
+    const pts = model.points.map(([x, y]) => `${(x * scale + ox).toFixed(1)},${(y * scale + oy).toFixed(1)}`).join(' ');
+    const [sx, sy] = model.points[0];
+    return `<svg viewBox="0 0 56 36" aria-hidden="true">
+      <polyline points="${pts}" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+      <polyline points="${pts}" fill="none" stroke="#2b333d" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      <polyline points="${pts}" fill="none" stroke="#eef4fa" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 2.5"/>
+      <circle cx="${(sx * scale + ox).toFixed(1)}" cy="${(sy * scale + oy).toFixed(1)}" r="2.1" fill="#31e0ff"/>
+    </svg>`;
+  }
+
+  private syncPalette(): void {
+    const st = this.editing;
+    const pal = this.page?.querySelector<HTMLElement>('#mb-palette');
+    if (!st || !pal) return;
+    const open = st.open;
+    pal.classList.toggle('is-locked', !open);
+    pal.querySelectorAll<HTMLButtonElement>('.mb-model').forEach((b) => {
+      const on = open && b.dataset.model === this.modelTool;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.disabled = !open;
+    });
+    pal.querySelectorAll<HTMLButtonElement>('[data-action="mb-rot-l"], [data-action="mb-rot-r"], [data-action="mb-flip"], [data-action="mb-cancel-model"]').forEach((b) => {
+      b.disabled = !open || !this.modelTool;
+    });
+    const hint = pal.querySelector<HTMLElement>('#mb-palette-hint');
+    if (hint) {
+      const model = MAP_MODELS.find((m) => m.id === this.modelTool) ?? null;
+      if (!open) {
+        hint.innerHTML = `${icon('lock')}<span>This circuit is closed. Use UNDO (Ctrl+Z) to remove the last piece, or start a NEW KIT to place pieces.</span>`;
+      } else if (model) {
+        const turns = ((this.modelRot % 8) + 8) % 8;
+        const turnText = turns ? ` · turned ${turns * 45}° right` : '';
+        hint.innerHTML = `${icon('play')}<span>Placing <b>${escapeHtml(model.label)}</b>${turnText}${this.modelFlip ? ' · mirrored' : ''}. Click the map to place it. Q / E turn · F mirrors · Esc stops.</span>`;
+      } else {
+        hint.innerHTML = `${icon('grid')}<span>Pick a model, then click the map to place it at the end of your track. Each piece turns with the track.</span>`;
+      }
+    }
+    this.canvas?.classList.toggle('is-placing', open && !!this.modelTool);
+  }
+
+  private rotateModel(delta: number): void {
+    if (!this.editing?.open || !this.modelTool) return;
+    this.modelRot = (this.modelRot + delta + 8) % 8;
+    this.refreshEditor();
+  }
+
+  private flipModel(): void {
+    if (!this.editing?.open || !this.modelTool) return;
+    this.modelFlip = !this.modelFlip;
+    this.refreshEditor();
+  }
+
+  private cancelModel(): void {
+    if (!this.modelTool) return;
+    this.modelTool = null;
+    this.modelRot = 0;
+    this.modelFlip = false;
+    this.refreshEditor(false);
+  }
+
+  /** Try to close an open circuit when the end has come back near the start line. */
+  private tryAutoClose(): boolean {
+    const st = this.editing;
+    if (!st || !st.open) return false;
+    const n = st.coords.length;
+    if (n < 4) return false;
+    const first = st.coords[0];
+    const last = st.coords[n - 1];
+    const gap = Math.hypot(last[0] - first[0], last[1] - first[1]);
+    if (openPathLength(st.coords) < MAP_OPEN_CLOSE_MIN || gap > MAP_AUTO_CLOSE_GAP) return false;
+    if (gap <= 10) {
+      // The piece ended on or just past the start point. Remove the end point and any
+      // duplicate points on the start, then close the loop through the last real point.
+      st.coords.pop();
+      while (st.coords.length > 3) {
+        const a = st.coords[0];
+        const b = st.coords[st.coords.length - 1];
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 1) break;
+        st.coords.pop();
+      }
+      this.selected = Math.min(this.selected, st.coords.length - 1);
+    }
+    st.open = false;
+    return true;
+  }
+
+  private placeModel(): void {
+    const st = this.editing;
+    if (!st || !st.open || !this.modelTool) return;
+    const model = MAP_MODELS.find((m) => m.id === this.modelTool);
+    if (!model) return;
+    const placed = placeModelPoints(st.coords, model.id, this.modelRot, this.modelFlip);
+    if (st.coords.length - 1 + placed.length - 1 > MAP_MAX_POINTS) {
+      this.setStatus(`A map can have up to ${MAP_MAX_POINTS} points. Undo or place a shorter piece.`, 'bad');
+      return;
+    }
+    if (placed.some(([x, y]) => x < 30 || x > MAP_EDITOR_WIDTH - 30 || y < 30 || y > MAP_EDITOR_HEIGHT - 30)) {
+      this.setStatus('That piece goes outside the drawing area. Turn it (Q / E), mirror it (F), or undo the last piece.', 'bad');
+      return;
+    }
+    this.pushUndo();
+    st.coords.push(...placed.slice(1));
+    this.selected = st.coords.length - 1;
+    const closed = this.tryAutoClose();
+    this.status = closed
+      ? 'Circuit closed! Check the circuit in the panel, then save it or drive it.'
+      : `${model.label} placed. Place another piece, or press Esc to stop.`;
+    this.statusTone = 'ok';
+    this.refreshEditor();
+    this.clearStatusSoon(this.status);
+  }
+
+  private bindCanvas(): void {
+    const c = this.canvas;
+    if (!c) return;
+    c.addEventListener('pointerdown', this.onPointerDown);
+    c.addEventListener('pointermove', this.onPointerMove);
+    c.addEventListener('pointerup', this.onPointerUp);
+    c.addEventListener('pointercancel', this.onPointerUp);
+    c.addEventListener('pointerleave', () => { this.hoverMid = -1; this.drawEditor(); });
+    c.addEventListener('contextmenu', (e) => { e.preventDefault(); this.cancelModel(); });
+    window.addEventListener('keydown', this.onKeyDown);
+  }
+
+  private onKeyDown = (e: KeyboardEvent): void => {
+    if (!this.editing || !this.page?.isConnected) return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      this.undo();
+      return;
+    }
+    const key = e.key.toLowerCase();
+    if (this.editing.open && this.modelTool) {
+      if (key === 'q') { e.preventDefault(); this.rotateModel(-1); return; }
+      if (key === 'e') { e.preventDefault(); this.rotateModel(1); return; }
+      if (key === 'f') { e.preventDefault(); this.flipModel(); return; }
+      if (key === 'escape') { e.preventDefault(); this.cancelModel(); return; }
+    }
+    const st = this.editing;
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (this.selected >= 0) { e.preventDefault(); this.removeSelected(); }
+      return;
+    }
+    const step = e.shiftKey ? 10 : 2;
+    const delta: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    const d = delta[e.key];
+    if (d && this.selected >= 0 && st.coords[this.selected]) {
+      e.preventDefault();
+      this.pushUndo();
+      const p = st.coords[this.selected];
+      st.coords[this.selected] = [Math.max(30, Math.min(MAP_EDITOR_WIDTH - 30, p[0] + d[0])), Math.max(30, Math.min(MAP_EDITOR_HEIGHT - 30, p[1] + d[1]))];
+      this.refreshEditor(false);
+    }
+  };
+
+  private canvasPoint(e: PointerEvent): [number, number] {
+    const c = this.canvas!;
+    const rect = c.getBoundingClientRect();
+    return [
+      ((e.clientX - rect.left) / rect.width) * MAP_EDITOR_WIDTH,
+      ((e.clientY - rect.top) / rect.height) * MAP_EDITOR_HEIGHT,
+    ];
+  }
+
+  private hitPoint(p: [number, number], radius: number): number {
+    const st = this.editing;
+    if (!st) return -1;
+    let best = -1;
+    let bestD = radius;
+    st.coords.forEach(([x, y], i) => {
+      const d = Math.hypot(x - p[0], y - p[1]);
+      if (d <= bestD) { bestD = d; best = i; }
+    });
+    return best;
+  }
+
+  private hitMidpoint(p: [number, number], radius: number): number {
+    const st = this.editing;
+    if (!st || st.coords.length >= MAP_MAX_POINTS) return -1;
+    let best = -1;
+    let bestD = radius;
+    const edges = st.open ? Math.max(0, st.coords.length - 1) : st.coords.length;
+    for (let i = 0; i < edges; i++) {
+      const a = st.coords[i];
+      const b = st.coords[(i + 1) % st.coords.length];
+      const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+      const d = Math.hypot(mx - p[0], my - p[1]);
+      if (d <= bestD) { bestD = d; best = i; }
+    }
+    return best;
+  }
+
+  private onPointerDown = (e: PointerEvent): void => {
+    if (!this.editing || !this.canvas || e.button > 0) return;
+    if (this.editing.open && this.modelTool) {
+      this.placeModel();
+      e.preventDefault();
+      return;
+    }
+    const p = this.canvasPoint(e);
+    let idx = this.hitPoint(p, 20);
+    if (idx >= 0) {
+      this.pushUndo();
+      this.selected = idx;
+      this.drag = { kind: 'point', index: idx, pointerId: e.pointerId };
+    } else {
+      const mid = this.hitMidpoint(p, 15);
+      if (mid >= 0) {
+        this.addPointAfter(mid, p, e.pointerId);
+      } else {
+        // Click on empty ground: add a point on the nearest edge if close, else append at the end.
+        this.addPointSmart(p, e.pointerId);
+      }
+    }
+    this.canvas.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    this.refreshEditor(false);
+  };
+
+  private onPointerMove = (e: PointerEvent): void => {
+    if (!this.editing || !this.canvas) return;
+    const p = this.canvasPoint(e);
+    if (this.drag && this.drag.pointerId === e.pointerId && this.editing.coords[this.drag.index]) {
+      this.editing.coords[this.drag.index] = [Math.max(30, Math.min(MAP_EDITOR_WIDTH - 30, Math.round(p[0]))), Math.max(30, Math.min(MAP_EDITOR_HEIGHT - 30, Math.round(p[1])))];
+      this.refreshEditor(false);
+      return;
+    }
+    if (this.editing.open && this.modelTool) {
+      if (this.hoverMid !== -1) { this.hoverMid = -1; this.drawEditor(); }
+      return;
+    }
+    const mid = this.hitPoint(p, 20) >= 0 ? -1 : this.hitMidpoint(p, 15);
+    if (mid !== this.hoverMid) {
+      this.hoverMid = mid;
+      this.drawEditor();
+    }
+  };
+
+  private onPointerUp = (e: PointerEvent): void => {
+    if (this.drag && this.drag.pointerId === e.pointerId) {
+      const movedEnd = this.drag.kind === 'point' && !!this.editing && this.selected === this.editing.coords.length - 1;
+      this.drag = null;
+      if (movedEnd && this.tryAutoClose()) {
+        this.setStatus('Circuit closed! Check the circuit in the panel, then save it or drive it.', 'ok');
+        return;
+      }
+      this.refreshEditor(false);
+    }
+  };
+
+  private pushUndo(): void {
+    if (!this.editing) return;
+    this.undoStack.push({
+      coords: this.editing.coords.map(([x, y]) => [x, y] as [number, number]),
+      open: this.editing.open,
+    });
+    if (this.undoStack.length > 60) this.undoStack.shift();
+  }
+
+  private undo(): void {
+    const prev = this.undoStack.pop();
+    if (!prev || !this.editing) return;
+    this.editing.coords = prev.coords;
+    this.editing.open = prev.open;
+    this.selected = Math.min(this.selected, prev.coords.length - 1);
+    this.status = '';
+    this.refreshEditor();
+  }
+
+  private addPointAfter(after: number, p: [number, number], pointerId: number): void {
+    const st = this.editing!;
+    if (st.coords.length >= MAP_MAX_POINTS) return;
+    this.pushUndo();
+    let insertAt = after + 1;
+    if (insertAt >= st.coords.length) insertAt = 0;
+    // Project the click onto the segment so new points sit on the line.
+    const a = st.coords[after];
+    const b = st.coords[(after + 1) % st.coords.length];
+    const vx = b[0] - a[0], vy = b[1] - a[1];
+    const len2 = vx * vx + vy * vy || 1;
+    const t = Math.max(0.1, Math.min(0.9, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / len2));
+    const nx = Math.round(a[0] + vx * t);
+    const ny = Math.round(a[1] + vy * t);
+    st.coords.splice(insertAt, 0, [nx, ny]);
+    this.selected = insertAt;
+    this.drag = { kind: 'point', index: insertAt, pointerId };
+  }
+
+  private addPointSmart(p: [number, number], pointerId: number): void {
+    const st = this.editing!;
+    if (st.coords.length >= MAP_MAX_POINTS) return;
+    // Find the nearest edge to insert on; if far from every edge, append to the end of the list.
+    let bestEdge = -1;
+    let bestD = Infinity;
+    const edges = st.open ? Math.max(0, st.coords.length - 1) : st.coords.length;
+    for (let i = 0; i < edges; i++) {
+      const a = st.coords[i];
+      const b = st.coords[(i + 1) % st.coords.length];
+      const vx = b[0] - a[0], vy = b[1] - a[1];
+      const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / (vx * vx + vy * vy || 1)));
+      const d = Math.hypot(p[0] - (a[0] + vx * t), p[1] - (a[1] + vy * t));
+      if (d < bestD) { bestD = d; bestEdge = i; }
+    }
+    const clamped: [number, number] = [Math.max(30, Math.min(MAP_EDITOR_WIDTH - 30, Math.round(p[0]))), Math.max(30, Math.min(MAP_EDITOR_HEIGHT - 30, Math.round(p[1])))];
+    if (bestEdge >= 0 && bestD < 55) {
+      this.addPointAfter(bestEdge, clamped, pointerId);
+    } else {
+      this.pushUndo();
+      st.coords.push(clamped);
+      this.selected = st.coords.length - 1;
+      this.drag = { kind: 'point', index: this.selected, pointerId };
+    }
+  }
+
+  private removeSelected(): void {
+    const st = this.editing;
+    if (!st || this.selected < 0) return;
+    if (st.coords.length <= 4) {
+      this.setStatus('A circuit needs at least 4 points.', 'bad');
+      return;
+    }
+    this.pushUndo();
+    st.coords.splice(this.selected, 1);
+    this.selected = Math.min(this.selected, st.coords.length - 1);
+    this.refreshEditor();
+  }
+
+  private readEditorInputs(): void {
+    const st = this.editing;
+    if (!st || !this.page) return;
+    const get = <T extends HTMLInputElement | HTMLSelectElement>(id: string): T | null => this.page!.querySelector<T>(`#${id}`);
+    const name = get<HTMLInputElement>('mb-name');
+    if (name) st.name = name.value.slice(0, 28);
+    const theme = get<HTMLSelectElement>('mb-theme');
+    if (theme && MAP_THEMES.some((m) => m.id === theme.value)) st.theme = theme.value as CustomTrack['theme'];
+    const style = get<HTMLSelectElement>('mb-runoff-style');
+    if (style && RUNOFF_STYLES.some((s) => s.id === style.value)) st.runoffStyle = style.value as CustomTrack['runoffStyle'];
+    const laps = get<HTMLInputElement>('mb-laps');
+    if (laps) st.laps = Math.max(3, Math.min(80, Math.round(Number(laps.value) || 12)));
+    const width = get<HTMLInputElement>('mb-width');
+    if (width) st.halfWidth = Math.max(4.8, Math.min(9.5, Number(width.value)));
+    const runoff = get<HTMLInputElement>('mb-runoff');
+    if (runoff) st.runoff = Math.max(1.4, Math.min(7.5, Number(runoff.value)));
+  }
+
+  /** Redraw metrics, status and canvas. Does not rebuild the side panel controls. */
+  private refreshEditor(redraw = true): void {
+    const st = this.editing;
+    if (!st || !this.page) return;
+    const widthVal = this.page.querySelector<HTMLElement>('#mb-width-val');
+    if (widthVal) widthVal.textContent = st.halfWidth.toFixed(1);
+    const runoffVal = this.page.querySelector<HTMLElement>('#mb-runoff-val');
+    if (runoffVal) runoffVal.textContent = st.runoff.toFixed(1);
+    const check = validateMap(st.coords, st.halfWidth);
+    const openLen = st.open ? Math.round(openPathLength(st.coords)) : 0;
+    const metrics = this.page.querySelector<HTMLElement>('#mb-metrics');
+    if (metrics) {
+      metrics.innerHTML = `
+        <span class="eyebrow">CIRCUIT CHECK</span>
+        <div class="mb-metric-row">
+          <div><span>${st.open ? 'OPEN LENGTH' : 'LENGTH'}</span><b>${st.open ? `${(openLen / 1000).toFixed(3)} km` : check.length ? `${(check.length / 1000).toFixed(3)} km` : '—'}</b></div>
+          <div><span>TURNS</span><b>${st.open ? '—' : check.length ? Math.max(4, check.corners) : '—'}</b></div>
+          <div><span>POINTS</span><b>${st.coords.length}/${MAP_MAX_POINTS}</b></div>
+          <div><span>TRACK WIDTH</span><b>${(st.halfWidth * 2).toFixed(1)} m</b></div>
+          <div><span>RUN-OFF</span><b>${st.runoff.toFixed(1)} m</b></div>
+          <div><span>LAPS</span><b>${st.laps}</b></div>
+        </div>`;
+    }
+    const statusEl = this.page.querySelector<HTMLElement>('#mb-editor-status');
+    if (statusEl) {
+      if (this.status) {
+        statusEl.className = `mb-editor-status is-${this.statusTone || 'ok'}`;
+        statusEl.innerHTML = `${icon(this.statusTone === 'bad' ? 'warning' : 'check')}<span>${escapeHtml(this.status)}</span>`;
+      } else if (st.open) {
+        statusEl.className = 'mb-editor-status is-open';
+        statusEl.innerHTML = `${icon('grid')}<span>Circuit is open (${openLen} m). Pick a track model and click the map to place it. When the end comes back near the start line, the circuit closes by itself.</span>`;
+      } else if (check.ok) {
+        statusEl.className = 'mb-editor-status is-ok';
+        statusEl.innerHTML = `${icon('check')}<span>Track looks good. Save it to your private gallery, or race it now.</span>`;
+      } else {
+        statusEl.className = 'mb-editor-status is-bad';
+        statusEl.innerHTML = `${icon('warning')}<span>${escapeHtml(check.error)}</span>`;
+      }
+    }
+    this.syncPalette();
+    if (redraw) this.drawEditor();
+  }
+
+  private clearStatusSoon(text: string): void {
+    window.setTimeout(() => {
+      if (this.status === text) {
+        this.status = '';
+        this.refreshEditor();
+      }
+    }, 3600);
+  }
+
+  private setStatus(text: string, tone: 'ok' | 'bad'): void {
+    this.status = text;
+    this.statusTone = tone;
+    this.refreshEditor();
+    this.clearStatusSoon(text);
+  }
+
+  private drawEditor(): void {
+    const c = this.canvas;
+    const st = this.editing;
+    if (!c || !st) return;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    const W = MAP_EDITOR_WIDTH, H = MAP_EDITOR_HEIGHT;
+    const bg = THEME_BG[st.theme] ?? { grass: '#1d4a35', grid: 'rgba(255,255,255,0.07)' };
+    const check = validateMap(st.coords, st.halfWidth);
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = bg.grass;
+    ctx.fillRect(0, 0, W, H);
+    // 50 m grid.
+    ctx.strokeStyle = bg.grid;
+    ctx.lineWidth = 1;
+    for (let x = 50; x < W; x += 50) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 50; y < H; y += 50) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    // Drawing bounds.
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.setLineDash([8, 8]);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(30, 30, W - 60, H - 60);
+    ctx.setLineDash([]);
+
+    const pts = st.coords;
+    const n = pts.length;
+    const trace = () => {
+      ctx.beginPath();
+      pts.forEach(([x, y], i) => { if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+      if (!st.open) ctx.closePath();
+    };
+    if (n >= 2) {
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      // Run-off / barrier zone.
+      const runW = (st.halfWidth + st.runoff) * 2;
+      ctx.strokeStyle = st.runoffStyle === 'asphalt' ? '#3a4a5d' : 'rgba(184,154,104,0.82)';
+      ctx.lineWidth = runW;
+      trace();
+      ctx.stroke();
+      // Barrier outline.
+      ctx.strokeStyle = 'rgba(240,244,248,0.35)';
+      ctx.lineWidth = 2;
+      trace();
+      ctx.stroke();
+      // Asphalt.
+      ctx.strokeStyle = check.ok ? '#262d36' : '#3b2a2e';
+      ctx.lineWidth = st.halfWidth * 2;
+      trace();
+      ctx.stroke();
+      // White edge lines.
+      ctx.strokeStyle = '#f2f5f9';
+      ctx.lineWidth = Math.max(1.6, st.halfWidth * 0.14);
+      trace();
+      ctx.stroke();
+      // Centre dashes.
+      if (st.halfWidth > 5.5) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([14, 16]);
+        trace();
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      // Start/finish line on the first point.
+      const [sx, sy] = pts[0];
+      const [nx, ny] = pts[1] ?? [sx + 1, sy];
+      const ang = Math.atan2(ny - sy, nx - sx);
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(ang);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-3, -st.halfWidth, 6, st.halfWidth * 2);
+      ctx.fillStyle = '#11161d';
+      for (let row = 0; row < 6; row++) ctx.fillRect(-3, -st.halfWidth + row * (st.halfWidth / 3), 6, st.halfWidth / 6);
+      ctx.restore();
+    }
+
+    // Start flag for a new Model Kit before the first piece is placed.
+    if (n === 1) {
+      const [fx, fy] = pts[0];
+      ctx.beginPath();
+      ctx.arc(fx, fy, 21, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(49,224,255,0.16)';
+      ctx.fill();
+      ctx.strokeStyle = '#31e0ff';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fillStyle = '#eaf4fb';
+      ctx.font = '800 16px ui-sans-serif, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('START', fx, fy + 42);
+    }
+
+    // Midpoint "+" handles.
+    const midEdges = st.open ? Math.max(0, n - 1) : n;
+    for (let i = 0; i < midEdges; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+      const active = this.hoverMid === i && n < MAP_MAX_POINTS;
+      ctx.beginPath();
+      ctx.arc(mx, my, active ? 11 : 7, 0, Math.PI * 2);
+      ctx.fillStyle = active ? '#ff7a1a' : 'rgba(255,255,255,0.55)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(10,14,20,0.6)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.strokeStyle = active ? '#11161d' : '#11161d';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(mx - 4, my); ctx.lineTo(mx + 4, my);
+      ctx.moveTo(mx, my - 4); ctx.lineTo(mx, my + 4);
+      ctx.stroke();
+    }
+
+    // Control points.
+    pts.forEach(([x, y], i) => {
+      const sel = i === this.selected;
+      ctx.beginPath();
+      ctx.arc(x, y, sel ? 17 : 13, 0, Math.PI * 2);
+      ctx.fillStyle = sel ? '#ff7a1a' : i === 0 ? '#31e0ff' : '#f5f8fc';
+      ctx.fill();
+      ctx.strokeStyle = '#0c1219';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.fillStyle = '#0c1219';
+      ctx.font = '700 15px ui-sans-serif, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(i + 1), x, y + 1);
+    });
+
+    // Ghost of the selected model piece at the end of an open track.
+    if (st.open && this.modelTool) {
+      const ghost = placeModelPoints(pts, this.modelTool, this.modelRot, this.modelFlip);
+      const fits = ghost.every(([x, y]) => x >= 30 && x <= W - 30 && y >= 30 && y <= H - 30) && (n - 1 + ghost.length - 1 <= MAP_MAX_POINTS);
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      const path = () => {
+        ctx.beginPath();
+        ghost.forEach(([x, y], i) => { if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+      };
+      ctx.strokeStyle = fits ? 'rgba(49,224,255,0.22)' : 'rgba(255,60,80,0.24)';
+      ctx.lineWidth = (st.halfWidth + st.runoff) * 2;
+      path();
+      ctx.stroke();
+      ctx.strokeStyle = fits ? 'rgba(49,224,255,0.9)' : 'rgba(255,60,80,0.9)';
+      ctx.lineWidth = st.halfWidth * 2 * 0.82;
+      path();
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([10, 9]);
+      path();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const [ex, ey] = ghost[ghost.length - 1];
+      ctx.beginPath();
+      ctx.arc(ex, ey, 9, 0, Math.PI * 2);
+      ctx.fillStyle = fits ? '#31e0ff' : '#ff3b4e';
+      ctx.fill();
+      ctx.strokeStyle = '#0c1219';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // ───────────────────────────── Saving & actions ─────────────────────────────
+
+  private currentTrackFromEditor(): CustomTrack | null {
+    const st = this.editing;
+    if (!st) return null;
+    this.readEditorInputs();
+    if (st.open) {
+      this.status = '';
+      this.setStatus('Close the circuit first: place pieces until the end meets the start line.', 'bad');
+      return null;
+    }
+    const check = validateMap(st.coords, st.halfWidth);
+    if (!check.ok) {
+      this.status = '';
+      this.setStatus(check.error, 'bad');
+      return null;
+    }
+    const now = Date.now();
+    const id = st.id ?? `${CUSTOM_TRACK_PREFIX}${now.toString(36)}${Math.floor(Math.random() * 1296).toString(36).padStart(2, '0')}`;
+    return normalizeCustomTrack({
+      id,
+      name: st.name,
+      coords: st.coords,
+      halfWidth: st.halfWidth,
+      runoff: st.runoff,
+      runoffStyle: st.runoffStyle,
+      laps: st.laps,
+      theme: st.theme,
+      createdAt: st.createdAt ?? now,
+      updatedAt: now,
+    });
+  }
+
+  private saveEditor(): CustomTrack | null {
+    const track = this.currentTrackFromEditor();
+    if (!track) return null;
+    const existing = this.tracks.findIndex((t) => t.id === track.id);
+    if (existing >= 0) this.tracks[existing] = track;
+    else this.tracks.unshift(track);
+    this.editing!.id = track.id;
+    this.editing!.createdAt = track.createdAt;
+    this.cb.onSave(track);
+    this.setStatus('Saved to your private gallery. Only you can see and drive this map.', 'ok');
+    return track;
+  }
+
+  private onClick = (e: MouseEvent): void => {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    const actionEl = target.closest<HTMLElement>('[data-action]');
+    if (!actionEl) return;
+    const action = actionEl.dataset.action;
+    const id = actionEl.dataset.id;
+    if (action === 'mb-back') { this.cb.onBack(); return; }
+    if (action === 'mb-gallery') {
+      window.removeEventListener('keydown', this.onKeyDown);
+      this.renderGallery();
+      return;
+    }
+    if (action === 'mb-new') { this.openNew(); return; }
+    if (action === 'mb-template') {
+      const state = this.templateState(actionEl.dataset.template ?? 'club');
+      this.pushUndo();
+      this.openEditor(state);
+      return;
+    }
+    if (action === 'mb-edit' && id) {
+      const t = this.tracks.find((x) => x.id === id);
+      if (t) this.openEditor(this.editTrack(t));
+      return;
+    }
+    if (action === 'mb-race' || action === 'mb-alone') {
+      const t = this.tracks.find((x) => x.id === id);
+      if (t) this.cb.onDrive(t, action === 'mb-race' ? 'race' : 'alone');
+      return;
+    }
+    if (action === 'mb-delete' && id) {
+      if (this.deleteArmed !== id) {
+        this.deleteArmed = id;
+        this.renderGallery();
+        window.clearTimeout(this.deleteTimer);
+        this.deleteTimer = window.setTimeout(() => {
+          this.deleteArmed = null;
+          if (!this.editing) this.renderGallery();
+        }, 3200);
+        return;
+      }
+      this.deleteArmed = null;
+      window.clearTimeout(this.deleteTimer);
+      this.tracks = this.tracks.filter((t) => t.id !== id);
+      this.cb.onDelete(id);
+      this.renderGallery(`Map deleted from your private gallery.`);
+      return;
+    }
+    if (action === 'mb-model-kit') {
+      this.openEditor(this.modelKitState());
+      return;
+    }
+    if (!this.editing) return;
+    if (action === 'mb-model') {
+      const modelId = actionEl.dataset.model ?? null;
+      if (!this.editing.open) {
+        this.setStatus('This circuit is closed. Use UNDO to remove pieces, or start a NEW KIT.', 'bad');
+        return;
+      }
+      if (!modelId) return;
+      if (this.modelTool === modelId) {
+        this.modelTool = null;
+      } else {
+        this.modelTool = modelId;
+        this.modelRot = 0;
+        this.modelFlip = false;
+      }
+      this.status = '';
+      this.refreshEditor(false);
+      this.syncPalette();
+      return;
+    }
+    if (action === 'mb-rot-l') { this.rotateModel(-1); return; }
+    if (action === 'mb-rot-r') { this.rotateModel(1); return; }
+    if (action === 'mb-flip') { this.flipModel(); return; }
+    if (action === 'mb-cancel-model') { this.cancelModel(); return; }
+    if (action === 'mb-undo') { this.undo(); return; }
+    if (action === 'mb-remove-selected') { this.removeSelected(); return; }
+    if (action === 'mb-add-mode') {
+      // Append a sensible new point in the middle of an open stretch, then let the player drag it.
+      const st = this.editing;
+      if (st.coords.length >= MAP_MAX_POINTS) { this.setStatus(`A map can have up to ${MAP_MAX_POINTS} points.`, 'bad'); return; }
+      this.pushUndo();
+      let worst = 0, worstI = 0;
+      const edgeCount = st.open ? Math.max(1, st.coords.length - 1) : st.coords.length;
+      for (let i = 0; i < edgeCount; i++) {
+        const a = st.coords[i], b = st.coords[(i + 1) % st.coords.length];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (len > worst) { worst = len; worstI = i; }
+      }
+      const a = st.coords[worstI], b = st.coords[(worstI + 1) % st.coords.length];
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const len = Math.hypot(dx, dy) || 1;
+      // Offset to the outside of the loop so the new point is clearly visible.
+      const cx = st.coords.reduce((s, p) => s + p[0], 0) / st.coords.length;
+      const cy = st.coords.reduce((s, p) => s + p[1], 0) / st.coords.length;
+      const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+      let nx = -dy / len, ny = dx / len;
+      if ((mx - cx) * nx + (my - cy) * ny < 0) { nx = -nx; ny = -ny; }
+      const px = Math.max(30, Math.min(MAP_EDITOR_WIDTH - 30, Math.round(mx + nx * 55)));
+      const py = Math.max(30, Math.min(MAP_EDITOR_HEIGHT - 30, Math.round(my + ny * 55)));
+      st.coords.splice(worstI + 1, 0, [px, py]);
+      this.selected = worstI + 1;
+      this.refreshEditor();
+      this.setStatus('New point added. Drag it to shape the corner.', 'ok');
+      return;
+    }
+    if (action === 'mb-save') {
+      this.saveEditor();
+      return;
+    }
+    if (action === 'mb-drive-race' || action === 'mb-drive-alone') {
+      let track = this.tracks.find((t) => t.id === this.editing!.id) ?? null;
+      // Always save the current edits before driving.
+      track = this.saveEditor();
+      if (!track) return;
+      window.removeEventListener('keydown', this.onKeyDown);
+      this.cb.onDrive(track, action === 'mb-drive-race' ? 'race' : 'alone');
+    }
+  };
+
+  private onChange = (e: Event): void => {
+    const el = e.target as HTMLElement | null;
+    if (!el || !this.editing) return;
+    if (!el.closest('.mb-side')) return;
+    this.readEditorInputs();
+    this.status = '';
+    this.refreshEditor();
+  };
+}

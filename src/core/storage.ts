@@ -1,5 +1,8 @@
 import type { Strictness } from '../game/rules';
 import type { Compound } from '../game/tyres';
+import { sanitizeCustomCar, type CarCustomization } from '../game/customization';
+import { normalizeCustomTrack, type CustomTrack } from '../game/customTracks';
+import type { TeamUpgrades } from '../game/development';
 
 /** How fast the other drivers (AI) go. This is separate from the driving assists. */
 export type Pace = 'easy' | 'normal' | 'fast' | 'expert';
@@ -69,6 +72,14 @@ export interface ChampionshipState {
   weatherMode: 'dynamic' | 'dry' | 'wet';
   results: RoundResult[];
   createdAt: number;
+  /** Snapshot of the player's custom car at the start of the season. */
+  customCar?: CarCustomization;
+  /** Car development levels for every team in the season. */
+  development?: Record<string, TeamUpgrades>;
+  /** Upgrade tokens the player can spend on their team's car. */
+  upgradeTokens?: number;
+  /** Recent development news from other teams. */
+  developmentNews?: string[];
 }
 
 /** A saved Track Time best-lap ghost: positions around the lap at a fixed sample rate. */
@@ -92,6 +103,10 @@ export interface SaveData {
   /** Best clean Track Time lap as a ghost car, saved on this device for each circuit. */
   trackGhosts: Record<string, LapGhost>;
   championship: ChampionshipState | null;
+  /** The player's own car: name, number, colours, pattern and helmet. */
+  customCar: CarCustomization;
+  /** Private maps made in Map Builder. They stay in this browser only. */
+  customTracks: CustomTrack[];
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -114,6 +129,8 @@ export const DEFAULT_SAVE: SaveData = {
   bestLaps: {},
   trackGhosts: {},
   championship: null,
+  customCar: { ...sanitizeCustomCar(null) },
+  customTracks: [],
 };
 
 const KEY = 'superformula.save.v1';
@@ -148,6 +165,10 @@ export function loadSave(): SaveData {
       bestLaps: parsed.bestLaps ?? {},
       trackGhosts: parsed.trackGhosts && typeof parsed.trackGhosts === 'object' ? parsed.trackGhosts : {},
       championship: parsed.championship ?? null,
+      customCar: sanitizeCustomCar(parsed.customCar),
+      customTracks: Array.isArray(parsed.customTracks)
+        ? parsed.customTracks.map((t) => normalizeCustomTrack(t)).filter((t): t is CustomTrack => !!t)
+        : [],
     };
   } catch {
     return structuredClone(DEFAULT_SAVE);

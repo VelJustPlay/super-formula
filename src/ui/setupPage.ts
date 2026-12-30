@@ -1,5 +1,7 @@
-import { TRACKS, TRACK_MAP, formatLapRecord, type TrackDef } from '../data/tracks';
-import { TEAMS, TEAM_MAP, DRIVER_MAP, DRIVERS, teamDrivers } from '../data/teams';
+import { TRACKS, formatLapRecord, type TrackDef } from '../data/tracks';
+import { DRIVERS, type Driver, type Team } from '../data/teams';
+import { resolveTrackDef, type CustomTrack } from '../game/customTracks';
+import { customTeam, resolveDriver, resolveTeam, rosterDrivers, rosterTeams, type CarCustomization } from '../game/customization';
 import { TYRES, type Compound } from '../game/tyres';
 import { RULES, STRICTNESS_ORDER, type Strictness } from '../game/rules';
 import type { Assists, Incidents, Pace } from '../core/storage';
@@ -25,8 +27,11 @@ export interface SetupCallbacks {
   onBack(): void;
   onStart(state: SetupState): void;
   onChange(state: SetupState): void;
+  onMapBuilder?(state: SetupState): void;
   getBest(trackId: string): { time: number; compound: Compound; driverId: string } | null;
   championshipRound?: number;
+  customTracks?: CustomTrack[];
+  customCar?: CarCustomization;
 }
 
 /**
@@ -41,8 +46,12 @@ export class SetupScreen {
 
   constructor(root: HTMLElement, state: SetupState, cb: SetupCallbacks) {
     this.cb = cb;
-    this.state = { ...state, trackId: TRACK_MAP[state.trackId] ? state.trackId : TRACKS[0].id, playerDriverId: DRIVER_MAP[state.playerDriverId] ? state.playerDriverId : DRIVERS[0].id };
-    const opts = distanceOptions(TRACK_MAP[this.state.trackId], this.state.context);
+    this.state = {
+      ...state,
+      trackId: resolveTrackDef(state.trackId, cb.customTracks) ? state.trackId : TRACKS[0].id,
+      playerDriverId: resolveDriver(state.playerDriverId, cb.customCar) ? state.playerDriverId : DRIVERS[0].id,
+    };
+    const opts = distanceOptions(this.track(), this.state.context);
     if (!opts.some((o) => o.key === this.state.distanceKey)) this.state.distanceKey = 'quarter';
     this.state.startTyre = validTyre(this.state.weather, this.state.startTyre);
     root.innerHTML = this.template();
@@ -62,13 +71,22 @@ export class SetupScreen {
   };
 
   private track(): TrackDef {
-    return TRACK_MAP[this.state.trackId] ?? TRACKS[0];
+    return resolveTrackDef(this.state.trackId, this.cb.customTracks) ?? TRACKS[0];
   }
 
   private template(): string {
     const isChamp = this.state.context === 'championship';
-    const trackOptions = TRACKS.map((t) => `<option value="${t.id}">R${String(t.round).padStart(2, '0')} · ${escapeHtml(t.shortName)} — ${escapeHtml(t.circuitName)}</option>`).join('');
-    const driverOptions = TEAMS.map((t) => `<optgroup label="${escapeHtml(t.name)}">${teamDrivers(t.id).map((d) => `<option value="${d.id}">${escapeHtml(d.name)} · #${d.number}</option>`).join('')}</optgroup>`).join('');
+    const customTracks = this.cb.customTracks ?? [];
+    const realOptions = TRACKS.map((t) => `<option value="${t.id}">R${String(t.round).padStart(2, '0')} · ${escapeHtml(t.shortName)} — ${escapeHtml(t.circuitName)}</option>`).join('');
+    const customOptions = customTracks.map((t) => `<option value="${t.id}">${escapeHtml(t.name)} — private map</option>`).join('');
+    const trackOptions = realOptions + (customOptions ? `<optgroup label="Your private maps">${customOptions}</optgroup>` : '');
+    const customCar = this.cb.customCar;
+    const allDrivers = rosterDrivers(customCar, true);
+    const driverOptions = rosterTeams(customCar, true).map((t) => {
+      const list = allDrivers.filter((d) => d.teamId === t.id);
+      if (!list.length) return '';
+      return `<optgroup label="${escapeHtml(t.name)}">${list.map((d) => `<option value="${d.id}">${escapeHtml(d.name)} · #${d.number}${d.id === 'custom' ? ' · YOUR CAR' : ''}</option>`).join('')}</optgroup>`;
+    }).join('');
     const strictOptions = STRICTNESS_ORDER.map((id) => `<option value="${id}">${RULES[id].label} — ${escapeHtml(RULES[id].tag)}</option>`).join('');
     const incidentOptions = INCIDENT_META.map((d) => `<option value="${d.id}">${d.label} — ${d.sub}</option>`).join('');
     const pacePills = PACE_META.map((d) => `
@@ -98,13 +116,17 @@ export class SetupScreen {
           ${isChamp ? '' : `
           <div class="setup-section card">
             <div class="section-head">
-              <div><span class="eyebrow">CIRCUIT</span><h3>CHOOSE A REAL CIRCUIT</h3></div>
-              <span class="hint">24 circuits</span>
+              <div><span class="eyebrow">CIRCUIT</span><h3>CHOOSE A CIRCUIT</h3></div>
+              <span class="hint">${TRACKS.length} real${customTracks.length ? ` + ${customTracks.length} private` : ''}</span>
             </div>
             <label class="field">
               <span>Circuit</span>
               <select class="field-select" id="track-select" aria-label="Circuit">${trackOptions}</select>
             </label>
+            <div class="setup-circuit-foot">
+              <button class="btn btn-secondary btn-sm" type="button" data-action="map-builder">${icon('grid')}MAP BUILDER</button>
+              <span class="hint">Make your own private map on a PC</span>
+            </div>
           </div>`}
           <div class="setup-hero card" id="setup-hero"></div>
         </aside>
@@ -113,7 +135,7 @@ export class SetupScreen {
           <div class="setup-section card seat-section">
             <div class="section-head">
               <div><span class="eyebrow">YOUR SEAT</span><h3>${isChamp ? 'CHAMPIONSHIP DRIVER' : 'DRIVER'}</h3></div>
-              <span class="hint">${isChamp ? 'Locked for the season' : '11 teams · 22 drivers'}</span>
+              <span class="hint">${isChamp ? 'Locked for the season' : '11 teams · 22 drivers + your car'}</span>
             </div>
             ${isChamp ? `<div class="locked-seat-body" id="locked-seat-body"></div>` : `
             <div class="seat-simple">
@@ -197,6 +219,7 @@ export class SetupScreen {
     const target = e.target as HTMLElement | null;
     if (!target) return;
     if (target.closest('[data-action="back"]')) { this.cb.onBack(); return; }
+    if (target.closest('[data-action="map-builder"]')) { this.cb.onMapBuilder?.({ ...this.state }); return; }
     if (target.closest('#start-session-btn')) {
       this.cb.onStart({ ...this.state });
       return;
@@ -232,9 +255,10 @@ export class SetupScreen {
 
   private refresh(userAction: boolean): void {
     const def = this.track();
-    const driver = DRIVER_MAP[this.state.playerDriverId] ?? DRIVERS[0];
-    const team = TEAM_MAP[driver.teamId];
+    const driver = resolveDriver(this.state.playerDriverId, this.cb.customCar) ?? DRIVERS[0];
+    const team = resolveTeam(driver.teamId, this.cb.customCar) ?? customTeam(this.cb.customCar);
     const isChamp = this.state.context === 'championship';
+    const isPrivate = !!def.isCustom;
     const best = this.cb.getBest(def.id);
     const laps = lapsForDistance(def, this.state.distanceKey);
     const sprint = isSprintDistance(this.state.distanceKey, this.state.context);
@@ -256,19 +280,19 @@ export class SetupScreen {
     if (hero) {
       hero.innerHTML = `
         <div class="hero-badges">
-          <span class="round-chip">ROUND ${String(def.round).padStart(2, '0')} <small>/ 24</small></span>
+          ${isPrivate ? '<span class="round-chip">PRIVATE MAP <small>· YOUR GALLERY</small></span>' : `<span class="round-chip">ROUND ${String(def.round).padStart(2, '0')} <small>/ 24</small></span>`}
           ${def.sprint ? '<span class="tag tag-sprint">SPRINT WEEKEND</span>' : ''}
           ${def.night ? '<span class="tag tag-night">NIGHT RACE</span>' : ''}
-          <span class="tag tag-country">${flagBadge(def.flag)} ${escapeHtml(def.country)}</span>
+          <span class="tag tag-country">${flagBadge(def.flag)} ${escapeHtml(isPrivate ? 'Only you can see this map' : def.country)}</span>
         </div>
         <div class="hero-title">
           <h2>${escapeHtml(def.gpName)}</h2>
-          <p>${escapeHtml(def.circuitName)} · ${escapeHtml(def.city)}, ${escapeHtml(def.country)}</p>
+          <p>${escapeHtml(def.circuitName)} · ${escapeHtml(def.city)}</p>
         </div>
         <div class="hero-map" style="--accent:${team.color}">
-          ${trackSvg(def.id, 'hero-track-svg', true)}
-          <span class="hero-map-date">${escapeHtml(def.date)} 2026</span>
-          <span class="hero-map-tag">${String(def.round).padStart(2, '0')}</span>
+          ${trackSvg(def.id, 'hero-track-svg', true, this.cb.customTracks)}
+          <span class="hero-map-date">${isPrivate ? 'PRIVATE CIRCUIT' : `${escapeHtml(def.date)} 2026`}</span>
+          <span class="hero-map-tag">${isPrivate ? 'MAP' : String(def.round).padStart(2, '0')}</span>
         </div>
         <div class="hero-stats">
           <div><span>LENGTH</span><b>${(def.length / 1000).toFixed(3)}<small> KM</small></b></div>
@@ -279,7 +303,7 @@ export class SetupScreen {
         <p class="hero-blurb">${escapeHtml(def.blurb)}</p>
         <div class="hero-foot">
           <span class="best-chip${best ? '' : ' is-empty'}">${icon('clock')} ${best ? `YOUR BEST ${formatLapTime(best.time)} · ${TYRES[best.compound].short}` : 'NO PERSONAL BEST YET'}</span>
-          <span class="hero-theme">REAL CIRCUIT · ${(def.length / 1000).toFixed(3)} KM</span>
+          <span class="hero-theme">${isPrivate ? 'PRIVATE MAP' : 'REAL CIRCUIT'} · ${(def.length / 1000).toFixed(3)} KM</span>
         </div>`;
     }
 
@@ -306,7 +330,7 @@ export class SetupScreen {
           <span class="locked-team">${escapeHtml(team.name)}</span>
           <b class="locked-name">${flagBadge(driver.flag)} ${escapeHtml(driver.name)}</b>
           <span class="locked-meta">#${driver.number} · ${escapeHtml(team.chassis)} · ${escapeHtml(team.powerUnit)} power unit</span>
-          <span class="locked-note">${icon('info')} Your driver and team stay fixed for all 24 rounds. Change them by starting a new season.</span>
+          <span class="locked-note">${icon('info')} ${driver.id === 'custom' ? 'Your custom car is locked in for all 24 rounds. You can upgrade it in the season hub between races.' : 'Your driver and team stay fixed for all 24 rounds. Change them by starting a new season.'}</span>
         </div>`;
     }
 
@@ -392,13 +416,13 @@ export class SetupScreen {
   }
 
   private drawPreviews(): void {
-    const driver = DRIVER_MAP[this.state.playerDriverId] ?? DRIVERS[0];
-    const team = TEAM_MAP[driver.teamId];
+    const driver = resolveDriver(this.state.playerDriverId, this.cb.customCar) ?? DRIVERS[0];
+    const team = resolveTeam(driver.teamId, this.cb.customCar) ?? customTeam(this.cb.customCar);
     const canvases = this.page.querySelectorAll<HTMLCanvasElement>('.car-preview-canvas');
     canvases.forEach((canvas) => {
       const cid = canvas.dataset.previewDriver ?? driver.id;
-      const d = DRIVER_MAP[cid] ?? driver;
-      const t = TEAM_MAP[d.teamId] ?? team;
+      const d: Driver = resolveDriver(cid, this.cb.customCar) ?? driver;
+      const t: Team = resolveTeam(d.teamId, this.cb.customCar) ?? team;
       drawCarPreview(canvas, t, d.helmet, d.number, {
         compoundColor: TYRES[validTyre(this.state.weather, this.state.startTyre)].color,
         angled: true,

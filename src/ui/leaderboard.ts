@@ -26,6 +26,7 @@ export class Leaderboard {
   private rowH = 28;
   private visibleCount = 0;
   private defaultH = 28;
+  private total = 22;
 
   constructor(
     private root: HTMLElement,
@@ -34,7 +35,7 @@ export class Leaderboard {
     opts.toggle?.addEventListener('click', () => {
       this.expanded = !this.expanded;
       if (this.opts.toggle) {
-        this.opts.toggle.textContent = this.expanded ? 'TOP 6' : 'ALL 22';
+        this.opts.toggle.textContent = this.expanded ? 'TOP 6' : `ALL ${this.total}`;
         this.opts.toggle.setAttribute('aria-pressed', String(this.expanded));
       }
       this.relayout();
@@ -48,13 +49,15 @@ export class Leaderboard {
     this.expanded = false;
     if (this.opts.toggle) {
       this.opts.toggle.hidden = true;
-      this.opts.toggle.textContent = 'ALL 22';
+      this.opts.toggle.textContent = `ALL ${this.total}`;
       this.opts.toggle.setAttribute('aria-pressed', 'false');
     }
     if (this.opts.sub) this.opts.sub.textContent = 'INTERVAL';
   }
 
   private build(cars: CarSnapshot[]): void {
+    this.total = cars.length;
+    if (this.opts.toggle) this.opts.toggle.textContent = this.expanded ? 'TOP 6' : `ALL ${this.total}`;
     this.root.innerHTML = '';
     this.rows.clear();
     for (const car of cars) {

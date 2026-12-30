@@ -1,5 +1,6 @@
 import geo from '../data/circuits.geo.json';
 import { getTrack, type TrackDef } from '../data/tracks';
+import { resolveTrackDef, type CustomTrack } from './customTracks';
 import { clamp, mod, smoothstep, wrapAngle } from '../core/format';
 
 export interface AeroZone {
@@ -86,7 +87,8 @@ export class Track {
   readonly N: number;
   readonly halfWidth: number;
   readonly runoff: number;
-  readonly limit: number;
+  /** Largest distance from the centre line to the barrier anywhere on the lap. */
+  limit: number;
   readonly x: Float64Array;
   readonly y: Float64Array;
   readonly tx: Float64Array;
@@ -96,8 +98,17 @@ export class Track {
   readonly angle: Float64Array;
   readonly kappa: Float64Array;
   readonly kappaSmooth: Float64Array;
-  /** Half width of the road at each node (m). Some corners are wider than the straights. */
+  /** Half width of the asphalt at each node (m). Some corners are wider than the straights. */
   readonly halfW: Float64Array;
+  /** Run-off width beyond the road edge on the left (negative d) and right (positive d) at each node. */
+  readonly runoffL: Float64Array;
+  readonly runoffR: Float64Array;
+  /** 1 where the run-off is a gravel trap, 0 where it is asphalt. */
+  readonly gravelL: Uint8Array;
+  readonly gravelR: Uint8Array;
+  /** Distance from the centre line to the barrier on each side at each node. */
+  readonly boundaryL: Float64Array;
+  readonly boundaryR: Float64Array;
   readonly racingD: Float64Array;
   readonly speedBase: Float64Array;
   readonly zones: AeroZone[] = [];
@@ -130,12 +141,11 @@ export class Track {
 
   constructor(def: TrackDef) {
     this.def = def;
-    this.L = def.length;
     this.halfWidth = def.halfWidth;
     this.runoff = def.runoff;
-    this.limit = def.halfWidth + def.runoff;
 
     const built = this.buildCenterline(def);
+    this.L = built.length;
     this.N = built.x.length;
     this.ds = this.L / this.N;
     this.x = built.x;
@@ -153,6 +163,12 @@ export class Track {
     this.limitZone = new Uint8Array(this.N);
     this.halfW = new Float64Array(this.N);
     this.halfW.fill(this.halfWidth);
+    this.runoffL = new Float64Array(this.N);
+    this.runoffR = new Float64Array(this.N);
+    this.gravelL = new Uint8Array(this.N);
+    this.gravelR = new Uint8Array(this.N);
+    this.boundaryL = new Float64Array(this.N);
+    this.boundaryR = new Float64Array(this.N);
 
     this.computeFrames();
     this.computeCurvature();
@@ -160,7 +176,10 @@ export class Track {
     const main = this.scanMainStraight();
     this.mainBack = main.back;
     this.mainFwd = main.fwd;
+    this.limit = this.halfWidth + this.runoff;
+    this.computeRunoffs();
     this.computeCornerWidth();
+    this.computeBoundaryLimits();
     this.computeRacingLine();
     this.computeZones();
     this.computeSpeedProfile();
@@ -193,10 +212,11 @@ export class Track {
     this.sectorS = [this.L / 3, (this.L * 2) / 3];
   }
 
-  private buildCenterline(def: TrackDef): { x: Float64Array; y: Float64Array } {
+  private buildCenterline(def: TrackDef): { x: Float64Array; y: Float64Array; length: number } {
     const entry = GEO[def.id];
-    const coords = entry?.coords ?? [];
-    if (coords.length < 4) {
+    const custom = !!def.customGeometry && def.customGeometry.length >= 4;
+    const source: number[][] = custom ? def.customGeometry! : (entry?.coords ?? []);
+    if (source.length < 4) {
       // Extremely defensive fallback: an oval.
       const N = 800;
       const x = new Float64Array(N);
@@ -206,22 +226,28 @@ export class Track {
         x[i] = Math.cos(a) * 500;
         y[i] = Math.sin(a) * 300;
       }
-      return { x, y };
+      return { x, y, length: def.length };
     }
 
-    let lon0 = 0;
-    let lat0 = 0;
-    for (const [lon, lat] of coords) {
-      lon0 += lon;
-      lat0 += lat;
+    let pts: [number, number][];
+    if (custom) {
+      // Private map coordinates are already metres in the editor frame.
+      pts = source.map(([x, y]) => [x, y] as [number, number]);
+    } else {
+      let lon0 = 0;
+      let lat0 = 0;
+      for (const [lon, lat] of source) {
+        lon0 += lon;
+        lat0 += lat;
+      }
+      lon0 /= source.length;
+      lat0 /= source.length;
+      const cosLat = Math.cos((lat0 * Math.PI) / 180);
+      pts = source.map(([lon, lat]) => [
+        (lon - lon0) * 111320 * cosLat,
+        -(lat - lat0) * 110540,
+      ]);
     }
-    lon0 /= coords.length;
-    lat0 /= coords.length;
-    const cosLat = Math.cos((lat0 * Math.PI) / 180);
-    let pts: [number, number][] = coords.map(([lon, lat]) => [
-      (lon - lon0) * 111320 * cosLat,
-      -(lat - lat0) * 110540,
-    ]);
 
     // Remove duplicate closing point, then smooth with Chaikin (two passes).
     if (pts.length > 3 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 0.05) {
@@ -245,14 +271,17 @@ export class Track {
       rawCum.push(rawCum[i] + Math.hypot(b[0] - a[0], b[1] - a[1]));
     }
     const rawLen = rawCum[rawCum.length - 1];
-    const scale = def.length / rawLen;
+    // Real circuits keep their official length. A private map uses the real length of the
+    // smoothed line, so lap times and the speed profile match the track that is drawn.
+    const length = custom ? Math.max(400, rawLen) : def.length;
+    const scale = custom ? 1 : length / rawLen;
     pts = pts.map((p) => [p[0] * scale, p[1] * scale]);
     // Cumulative lengths must be scaled with the points, or the resampling
     // runs past the last point and folds the track at the start line.
     const cum = rawCum.map((v) => v * scale);
 
-    const N = Math.round(def.length / 3);
-    const step = def.length / N;
+    const N = Math.max(260, Math.min(2600, Math.round(length / 3)));
+    const step = length / N;
     const x = new Float64Array(N);
     const y = new Float64Array(N);
     let j = 0;
@@ -279,7 +308,7 @@ export class Track {
       x[i] -= cx;
       y[i] -= cy;
     }
-    return { x, y };
+    return { x, y, length };
   }
 
   private computeFrames(): void {
@@ -350,6 +379,112 @@ export class Track {
       if (res.back + res.fwd >= 300) break;
     }
     return res;
+  }
+
+  /**
+   * Real circuits do not have the same run-off everywhere. The outside of a corner has
+   * more room for a gravel trap or asphalt apron; the inside is tight, and a street
+   * circuit has asphalt and walls close to the road. Build one run-off width and
+   * surface type for each side of every node.
+   */
+  private computeRunoffs(): void {
+    const { N, kappaSmooth } = this;
+    const base = Math.max(1.8, this.runoff);
+    const style: 'asphalt' | 'gravel' | 'mixed' = this.def.runoffStyle
+      ?? (this.def.theme === 'street' || this.def.theme === 'urban' || this.def.theme === 'marina' ? 'asphalt' : 'mixed');
+    const rawR = new Float64Array(N);
+    const rawL = new Float64Array(N);
+    const gR = new Uint8Array(N);
+    const gL = new Uint8Array(N);
+    const win = Math.max(3, Math.round(42 / this.ds));
+    for (let i = 0; i < N; i++) {
+      // Find the strongest corner near this point (entry, apex and exit zones).
+      let cMax = 0;
+      for (let w = -win; w <= win; w++) {
+        const k = kappaSmooth[(i + w + N) % N];
+        const a = Math.abs(k);
+        // Near the node counts more than far away along the straight.
+        const weight = 1 - Math.abs(w) / (win + 1) * 0.55;
+        if (a * weight > cMax) { cMax = a * weight; }
+      }
+      const corner = clamp((cMax - 0.0035) / 0.011, 0, 1);
+      const local = Math.abs(kappaSmooth[i]);
+      const insideSign = Math.sign(kappaSmooth[i]);
+      for (const side of [-1, 1] as const) {
+        const isInside = insideSign !== 0 && side === insideSign && local > 0.0045;
+        let width: number;
+        let gravel = false;
+        if (style === 'asphalt') {
+          width = base * (1 + corner * 0.14);
+        } else if (isInside) {
+          // Inside of a corner: a short asphalt apron, never a gravel trap.
+          width = base * (0.55 + 0.18 * corner);
+        } else {
+          // Outside of a corner and the braking zone: the most run-off space.
+          width = base * (0.9 + 0.58 * corner);
+          gravel = corner > 0.22 && (style === 'gravel' || style === 'mixed');
+          if (gravel) width += base * 0.24 * corner;
+        }
+        width = clamp(width, 1.8, 9.5);
+        if (side === 1) { rawR[i] = width; gR[i] = gravel ? 1 : 0; }
+        else { rawL[i] = width; gL[i] = gravel ? 1 : 0; }
+      }
+    }
+    // Smooth the run-off edges so the barriers flow from corner to straight.
+    const smoothSide = (src: Float64Array): Float64Array => {
+      let cur = src;
+      const r = Math.max(2, Math.round(18 / this.ds));
+      for (let pass = 0; pass < 2; pass++) {
+        const dst = new Float64Array(N);
+        let sum = 0;
+        for (let k = -r; k <= r; k++) sum += cur[(k + N) % N];
+        for (let i = 0; i < N; i++) {
+          dst[i] = sum / (r * 2 + 1);
+          sum += cur[(i + r + 1) % N] - cur[(i - r + N) % N];
+        }
+        cur = dst;
+      }
+      return cur;
+    };
+    const sR = smoothSide(rawR);
+    const sL = smoothSide(rawL);
+    let maxRunoff = 1.8;
+    for (let i = 0; i < N; i++) {
+      this.runoffR[i] = clamp(sR[i], 1.8, 9.5);
+      this.runoffL[i] = clamp(sL[i], 1.8, 9.5);
+      this.gravelR[i] = gR[i];
+      this.gravelL[i] = gL[i];
+      maxRunoff = Math.max(maxRunoff, this.runoffR[i], this.runoffL[i]);
+    }
+    this.limit = this.halfWidth + maxRunoff;
+  }
+
+  private computeBoundaryLimits(): void {
+    let maxLimit = this.halfWidth + 1.8;
+    for (let i = 0; i < this.N; i++) {
+      this.boundaryR[i] = this.halfW[i] + this.runoffR[i];
+      this.boundaryL[i] = this.halfW[i] + this.runoffL[i];
+      maxLimit = Math.max(maxLimit, this.boundaryR[i], this.boundaryL[i]);
+    }
+    this.limit = maxLimit;
+  }
+
+  /** Distance from the centre line to the barrier on one side of a node (side: 1 = right, -1 = left). */
+  boundaryAt(idx: number, side: 1 | -1): number {
+    const i = ((idx % this.N) + this.N) % this.N;
+    return side === 1 ? this.boundaryR[i] : this.boundaryL[i];
+  }
+
+  /** Distance from the centre line to the barrier at distance s along the lap. */
+  limitAtS(s: number, side: 1 | -1): number {
+    const i = Math.floor(mod(s, this.L) / this.ds) % this.N;
+    return this.boundaryAt(i, side);
+  }
+
+  /** Run-off width beyond the road edge at one node. */
+  runoffAt(idx: number, side: 1 | -1): number {
+    const i = ((idx % this.N) + this.N) % this.N;
+    return side === 1 ? this.runoffR[i] : this.runoffL[i];
   }
 
   private computeCornerWidth(): void {
@@ -729,10 +864,12 @@ export class Track {
     for (let i = 0; i < 24; i++) {
       const row = Math.floor(i / 2);
       // F1 grid: cars alternate left/right every slot (P1 left, P2 right, P3 left ...).
+      // Each row is 18 m apart and the two cars in a row are staggered by 8.5 m, so
+      // every car has clear air and the pack is not one tight block at the start.
       const left = i % 2 === 0;
-      const dist = -(20 + row * 12);
+      const dist = -(24 + row * 18 + (left ? 0 : 8.5));
       const s = mod(dist, this.L);
-      const d = (left ? -1 : 1) * this.halfWidth * 0.32;
+      const d = (left ? -1 : 1) * this.halfWidth * 0.36;
       const pos = this.posAt(s, d);
       this.grid.push({ x: pos.x, y: pos.y, angle: pos.angle, s, d, dist });
     }
@@ -853,11 +990,17 @@ export class Track {
 
 const trackCache = new Map<string, Track>();
 
-export function buildTrack(id: string): Track {
-  let t = trackCache.get(id);
+/**
+ * Build a circuit. Pass the player's private maps to resolve a Map Builder track id.
+ * Private maps are cached by their update time, so an edited map is rebuilt at once.
+ */
+export function buildTrack(id: string, customTracks?: CustomTrack[] | null): Track {
+  const def = resolveTrackDef(id, customTracks) ?? getTrack(id);
+  const key = def.isCustom ? `${def.id}:${def.customUpdatedAt ?? 0}` : def.id;
+  let t = trackCache.get(key);
   if (!t) {
-    t = new Track(getTrack(id));
-    trackCache.set(id, t);
+    t = new Track(def);
+    trackCache.set(key, t);
   }
   return t;
 }

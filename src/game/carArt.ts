@@ -164,6 +164,64 @@ function drawSidepodAccent(ctx: CanvasRenderingContext2D, livery: Team['livery']
       ctx.fillStyle = accent;
       ctx.fillRect(-1.1, s * 0.62 - 0.045, 1.25, 0.09);
       break;
+    case 'stripe':
+      // Two clean racing stripes down the sidepod.
+      ctx.fillStyle = secondary;
+      ctx.save();
+      ctx.translate(0, s * 0.6);
+      ctx.rotate(-0.06 * s);
+      ctx.fillRect(-1.5, -0.2, 2.3, 0.14);
+      ctx.fillRect(-1.5, 0.12, 2.3, 0.06);
+      ctx.restore();
+      ctx.fillStyle = accent;
+      ctx.fillRect(0.1, s * 0.82 - 0.06, 0.5, 0.12);
+      break;
+    case 'split':
+      // The rear half of the sidepod takes the second colour, with a diagonal cut.
+      ctx.fillStyle = secondary;
+      ctx.beginPath();
+      ctx.moveTo(-1.5, s * 0.2);
+      ctx.lineTo(-0.34, s * 0.2);
+      ctx.lineTo(-0.72, s * 1.0);
+      ctx.lineTo(-1.5, s * 1.0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.moveTo(-0.34, s * 0.2);
+      ctx.lineTo(-0.22, s * 0.2);
+      ctx.lineTo(-0.6, s * 1.0);
+      ctx.lineTo(-0.72, s * 1.0);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    case 'chevron':
+      // Forward-pointing chevrons on the sidepod.
+      ctx.fillStyle = secondary;
+      for (let i = 0; i < 3; i++) {
+        const x = -1.05 + i * 0.48;
+        ctx.beginPath();
+        ctx.moveTo(x, s * 0.36);
+        ctx.lineTo(x + 0.22, s * 0.36);
+        ctx.lineTo(x + 0.1, s * 0.9);
+        ctx.lineTo(x - 0.12, s * 0.9);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = accent;
+      ctx.fillRect(0.32, s * 0.76 - 0.06, 0.3, 0.12);
+      break;
+    case 'solar':
+      // Rising sun blocks from the rear of the sidepod.
+      ctx.fillStyle = secondary;
+      ctx.beginPath();
+      ctx.arc(-1.0, s * 0.86, 0.62, Math.PI, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = accent;
+      for (let i = 0; i < 3; i++) {
+        ctx.fillRect(-1.56, s * 0.52 - i * 0.14, 1.14, 0.06);
+      }
+      break;
   }
   // Cooler louvres
   ctx.strokeStyle = 'rgba(0,0,0,0.36)';
@@ -258,6 +316,9 @@ export function drawCar(ctx: CanvasRenderingContext2D, spec: CarDrawSpec): void 
   if (pattern === 'audi') cover = '#101317';
   if (pattern === 'papaya') cover = '#15181d';
   if (pattern === 'bull') cover = '#0e1c4f';
+  if (pattern === 'split') cover = secondary;
+  if (pattern === 'chevron') cover = dark;
+  if (pattern === 'solar') cover = '#12151c';
   ctx.fillStyle = cover;
   ctx.fill();
   ctx.strokeStyle = 'rgba(255,255,255,0.16)';
@@ -271,13 +332,18 @@ export function drawCar(ctx: CanvasRenderingContext2D, spec: CarDrawSpec): void 
   if (pattern === 'audi') finColor = secondary;
   if (pattern === 'haas') finColor = secondary;
   if (pattern === 'silver') finColor = secondary;
+  if (pattern === 'split' || pattern === 'chevron') finColor = accent;
+  if (pattern === 'stripe' || pattern === 'solar') finColor = secondary;
   fillRR(ctx, -2.2, -0.065, 1.82, 0.13, 0.05, finColor);
   if (pattern === 'silver' || pattern === 'alpine' || pattern === 'papaya' || pattern === 'racing') {
     fillRR(ctx, -1.85, -0.13, 0.22, 0.26, 0.06, dark);
   }
 
   // Roll hoop / airbox.
-  fillRR(ctx, -0.46, -0.19, 0.4, 0.38, 0.14, secondary === '#FFF4E6' ? '#14161a' : secondary);
+  const hoopColor = pattern === 'stripe' || pattern === 'split' || pattern === 'chevron' || pattern === 'solar'
+    ? accent
+    : secondary === '#FFF4E6' ? '#14161a' : secondary;
+  fillRR(ctx, -0.46, -0.19, 0.4, 0.38, 0.14, hoopColor);
   fillRR(ctx, -0.38, -0.12, 0.16, 0.24, 0.06, '#090b0e');
   fillRR(ctx, -0.6, -0.22, 0.1, 0.44, 0.04, accent);
 
@@ -324,10 +390,22 @@ export function drawCar(ctx: CanvasRenderingContext2D, spec: CarDrawSpec): void 
   ctx.strokeStyle = 'rgba(255,255,255,0.16)';
   ctx.lineWidth = 0.03;
   ctx.stroke();
+  // Car number badge on the nose (the custom car uses the player's chosen number).
+  if (spec.number > 0) {
+    fillRR(ctx, 1.36, -0.2, 0.72, 0.4, 0.09, 'rgba(10,12,16,0.88)');
+    ctx.save();
+    ctx.fillStyle = '#f7f9fc';
+    ctx.font = '800 0.31px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(spec.number), 1.72, 0.015);
+    ctx.restore();
+  }
   // Nose tip colour.
   let noseTip = secondary;
   if (pattern === 'bull') noseTip = secondary;
   if (pattern === 'silver') noseTip = accent;
+  if (pattern === 'split' || pattern === 'chevron' || pattern === 'solar') noseTip = accent;
   ctx.beginPath();
   ctx.moveTo(2.18, -0.155);
   ctx.lineTo(2.68, -0.05);

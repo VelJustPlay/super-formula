@@ -1,10 +1,21 @@
 import type { TrackDef } from '../data/tracks';
-import { DRIVERS, DRIVER_MAP, TEAM_MAP } from '../data/teams';
+import { DRIVERS, TEAM_MAP, type Team } from '../data/teams';
+import { customTeam, resolveDriver, resolveTeam, type CarCustomization } from '../game/customization';
 import { TYRES, type Compound } from '../game/tyres';
 import { RULES } from '../game/rules';
 import type { Pace, Assists, Incidents, Settings, ChampionshipState } from '../core/storage';
 import type { QualiRow, SessionResult } from '../game/types';
 import { computeDriverStandings } from '../game/championship';
+
+function drv(id: string, customCar?: CarCustomization) {
+  return resolveDriver(id, customCar) ?? DRIVERS[0];
+}
+function teamOf(id: string, customCar?: CarCustomization): Team {
+  return resolveTeam(id, customCar) ?? customTeam(customCar) ?? TEAM_MAP[id] ?? TEAM_MAP.mercedes;
+}
+function teamForDriver(driverId: string, teamId: string | undefined, customCar?: CarCustomization): Team {
+  return resolveTeam(teamId || drv(driverId, customCar).teamId, customCar) ?? customTeam(customCar) ?? TEAM_MAP.mercedes;
+}
 import { formatLapTime, escapeHtml, formatClock, flagBadge } from '../core/format';
 import { icon, type IconName } from './icons';
 import { PACE_META, ASSIST_META, INCIDENT_META, TYRE_OPTIONS as TYRE_PICKER } from './setupModel';
@@ -25,6 +36,7 @@ export interface PreRaceArgs {
   assists: Assists;
   incidents?: Incidents;
   context: 'standalone' | 'championship';
+  customCar?: CarCustomization;
   gridSource: 'simulated qualifying' | 'live qualifying';
   /** Track Time free driving: no lap limit, soft tyres only, no weather or tyre wear. */
   freeDrive?: boolean;
@@ -32,8 +44,8 @@ export interface PreRaceArgs {
 
 export function preRaceMarkup(a: PreRaceArgs): string {
   const playerIdx = Math.max(0, a.grid.indexOf(a.playerDriverId));
-  const driver = DRIVER_MAP[a.playerDriverId] ?? DRIVERS[0];
-  const team = TEAM_MAP[driver.teamId];
+  const driver = drv(a.playerDriverId, a.customCar);
+  const team = teamOf(driver.teamId, a.customCar);
   const rules = RULES[a.strictness];
   const pace = PACE_META.find((d) => d.id === a.pace)?.label ?? '';
   const assists = ASSIST_META.find((d) => d.id === a.assists)?.label ?? '';
@@ -43,9 +55,9 @@ export function preRaceMarkup(a: PreRaceArgs): string {
     const cell = (idx: number): string => {
       const id = a.grid[idx];
       if (!id) return '<div class="grid-slot is-empty"></div>';
-      const d = DRIVER_MAP[id];
+      const d = resolveDriver(id, a.customCar);
       if (!d) return '<div class="grid-slot is-empty"></div>';
-      const t = TEAM_MAP[d.teamId];
+      const t = teamOf(d.teamId, a.customCar);
       const time = a.gridTimes?.[id];
       const isPlayer = id === a.playerDriverId;
       return `
@@ -131,11 +143,12 @@ export interface QualiIntroArgs {
   playerDriverId: string;
   weather: 'dry' | 'wet';
   strictness: keyof typeof RULES;
+  customCar?: CarCustomization;
 }
 
 export function qualiIntroMarkup(a: QualiIntroArgs): string {
-  const driver = DRIVER_MAP[a.playerDriverId] ?? DRIVERS[0];
-  const team = TEAM_MAP[driver.teamId];
+  const driver = drv(a.playerDriverId, a.customCar);
+  const team = teamOf(driver.teamId, a.customCar);
   const rules = RULES[a.strictness];
   const qn = a.segment + 1;
   const advance = a.cutLine == null ? 'Pole position' : `Top ${a.cutLine} go through`;
@@ -143,7 +156,7 @@ export function qualiIntroMarkup(a: QualiIntroArgs): string {
     <div class="overlay-card intro-overlay quali-intro" role="dialog" aria-modal="true" aria-label="Qualifying Q${qn}">
       <header class="overlay-head">
         <div>
-          <span class="eyebrow">Round ${a.track.round} · Qualifying</span>
+          <span class="eyebrow">${a.track.isCustom ? 'Private map' : `Round ${a.track.round}`} · Qualifying</span>
           <h2>${flagBadge(a.track.flag)} ${escapeHtml(a.track.gpName)}</h2>
           <p>${escapeHtml(a.track.circuitName)} · Q${qn}</p>
         </div>
@@ -177,12 +190,12 @@ export function qualiIntroMarkup(a: QualiIntroArgs): string {
     </div>`;
 }
 
-function qualiTable(rows: QualiRow[], playerId: string, cutLine: number | null): string {
+function qualiTable(rows: QualiRow[], playerId: string, cutLine: number | null, customCar?: CarCustomization): string {
   const body: string[] = [];
   rows.forEach((r) => {
-    const d = DRIVER_MAP[r.driverId];
+    const d = resolveDriver(r.driverId, customCar);
     if (!d) return;
-    const t = TEAM_MAP[r.teamId || d.teamId];
+    const t = teamForDriver(r.driverId, r.teamId, customCar);
     const isPlayer = r.driverId === playerId;
     const isCut = cutLine != null && r.position === cutLine;
     const gap = r.gap != null ? `+${r.gap.toFixed(3)}` : r.bestLap != null && r.position === 1 ? 'POLE' : '—';
@@ -211,11 +224,12 @@ export interface QualiResultArgs {
   final: boolean;
   nextLabel: string;
   context: 'standalone' | 'championship';
+  customCar?: CarCustomization;
 }
 
 export function qualiResultMarkup(a: QualiResultArgs): string {
-  const driver = DRIVER_MAP[a.playerDriverId] ?? DRIVERS[0];
-  const team = TEAM_MAP[driver.teamId];
+  const driver = drv(a.playerDriverId, a.customCar);
+  const team = teamOf(driver.teamId, a.customCar);
   const qn = a.segment + 1;
   let title: string;
   let kicker: string;
@@ -255,7 +269,7 @@ export function qualiResultMarkup(a: QualiResultArgs): string {
         </div>
         <div class="quali-result-table">
           <div class="qt-head"><span>POS</span><span></span><span>DRIVER</span><span>TEAM</span><span>BEST LAP</span><span>GAP</span></div>
-          ${qualiTable(a.rows, a.playerDriverId, a.cutLine)}
+          ${qualiTable(a.rows, a.playerDriverId, a.cutLine, a.customCar)}
         </div>
       </div>
       <div class="overlay-actions overlay-actions-row">
@@ -345,13 +359,15 @@ export interface ResultsArgs {
   track: TrackDef;
   context: 'standalone' | 'championship';
   championship?: ChampionshipState | null;
+  customCar?: CarCustomization;
 }
 
 export function raceResultsMarkup(a: ResultsArgs): string {
   const r = a.result;
   const playerRow = r.classification.find((c) => c.driverId === r.playerDriverId);
-  const driver = DRIVER_MAP[r.playerDriverId] ?? DRIVERS[0];
-  const team = TEAM_MAP[driver.teamId];
+  const customCar = a.customCar ?? a.championship?.customCar;
+  const driver = drv(r.playerDriverId, customCar);
+  const team = teamOf(driver.teamId, customCar);
   const pos = playerRow?.position ?? r.playerPosition;
   const dsq = playerRow?.status === 'dsq' || r.dsq;
   const dnf = !dsq && playerRow?.status === 'dnf';
@@ -370,9 +386,9 @@ export function raceResultsMarkup(a: ResultsArgs): string {
           ? 'You kept it clean and brought home valuable championship points.'
           : 'A tough one. Study the data, adjust your setup and come back stronger.';
   const rows = r.classification.map((c) => {
-    const d = DRIVER_MAP[c.driverId];
+    const d = resolveDriver(c.driverId, customCar);
     if (!d) return '';
-    const t = TEAM_MAP[d.teamId];
+    const t = teamForDriver(c.driverId, c.teamId, customCar);
     const isPlayer = c.driverId === r.playerDriverId;
     const fastest = r.fastestLap?.driverId === c.driverId;
     const gap = c.status === 'dsq' ? 'DSQ' : c.status === 'dnf' ? 'DNF' : c.gap === 'WINNER' ? 'WINNER' : c.gap;
@@ -391,8 +407,8 @@ export function raceResultsMarkup(a: ResultsArgs): string {
   }).join('');
 
   const podiumHtml = podium.map((c, i) => {
-    const d = DRIVER_MAP[c.driverId];
-    const t = d ? TEAM_MAP[d.teamId] : null;
+    const d = resolveDriver(c.driverId, customCar);
+    const t = d ? teamForDriver(c.driverId, c.teamId, customCar) : null;
     if (!d || !t) return '';
     const isPlayer = c.driverId === r.playerDriverId;
     return `
@@ -409,7 +425,7 @@ export function raceResultsMarkup(a: ResultsArgs): string {
 
   let champHtml = '';
   if (a.context === 'championship' && a.championship) {
-    const standings = computeDriverStandings(a.championship.results);
+    const standings = computeDriverStandings(a.championship.results, a.championship.customCar);
     const playerIdx = standings.findIndex((s) => s.id === r.playerDriverId);
     const show = standings.slice(0, 5);
     if (playerIdx >= 5) show.push(standings[playerIdx]);
@@ -469,7 +485,7 @@ export function raceResultsMarkup(a: ResultsArgs): string {
             <span>Best lap <b>${formatLapTime(playerRow?.bestLap)}</b></span>
             <span>Stops <b>${playerRow?.stops ?? 0}</b></span>
             <span>Race time <b>${formatClock(Math.floor(r.raceTime))}</b></span>
-            ${r.fastestLap ? `<span class="fl-chip">Fastest lap <b>${escapeHtml(DRIVER_MAP[r.fastestLap.driverId]?.lastName ?? '')} ${formatLapTime(r.fastestLap.time)}</b></span>` : ''}
+            ${r.fastestLap ? `<span class="fl-chip">Fastest lap <b>${escapeHtml(drv(r.fastestLap.driverId, customCar).lastName)} ${formatLapTime(r.fastestLap.time)}</b></span>` : ''}
           </div>
         </div>
         <div class="res-podium">

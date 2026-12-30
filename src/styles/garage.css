@@ -1,0 +1,115 @@
+/* ───────────────────────── Garage & custom car ───────────────────────── */
+.field-input {
+  width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-strong);
+  background-color: #141b26; color: var(--text); font: inherit; font-size: 0.86rem; font-weight: 600;
+}
+.field-input:hover { border-color: rgba(255, 255, 255, 0.3); }
+.field-input:focus { outline: none; border-color: var(--red); box-shadow: 0 0 0 3px rgba(255, 45, 63, 0.18); }
+
+.page-garage { padding-bottom: 40px; animation: pageFade 0.36s ease both; }
+.garage-layout { display: grid; grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr); gap: 16px; align-items: start; max-width: 1320px; margin: 0 auto; }
+.garage-preview { padding: 18px; overflow: hidden; background: linear-gradient(160deg, #131d2b, #0e151f 70%); }
+.garage-preview-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 10px; }
+.garage-preview-head h2 { font-family: var(--display); font-weight: 900; font-size: clamp(1.6rem, 2.6vw, 2.3rem); line-height: 0.95; margin: 5px 0 4px; letter-spacing: 0.01em; }
+.garage-preview-head p { color: var(--muted); font-size: 0.78rem; }
+.garage-number-pill { font-family: var(--display); font-weight: 900; font-size: 1.5rem; padding: 8px 14px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line-strong); white-space: nowrap; }
+.garage-stage {
+  position: relative; border-radius: 16px; border: 1px solid var(--line); overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 100%, color-mix(in srgb, var(--p, #e8223a) 34%, transparent), transparent 62%),
+    linear-gradient(180deg, #0c121b, #121c2a 60%, #0b1119);
+  background-color: #0d141e;
+}
+.garage-stage::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(115deg, transparent 0 34px, rgba(255, 255, 255, 0.025) 34px 36px);
+}
+.garage-stage::after {
+  content: ''; position: absolute; left: 8%; right: 8%; bottom: 12%; height: 22px; border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45); filter: blur(14px); pointer-events: none;
+}
+.garage-car-canvas { position: relative; z-index: 1; display: block; width: 100%; height: clamp(230px, 34vh, 330px); }
+.garage-swatches { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 14px; }
+.garage-swatches span { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); font-family: var(--mono); font-size: 0.62rem; letter-spacing: 0.08em; color: var(--muted); }
+.garage-swatches i { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.65); }
+.garage-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.garage-actions .btn { flex: 1 1 140px; justify-content: center; }
+.garage-save-note { display: flex; gap: 7px; align-items: flex-start; color: var(--muted); font-size: 0.72rem; line-height: 1.5; margin-top: 12px; }
+.garage-save-note .ico { width: 15px; height: 15px; flex-shrink: 0; color: var(--cyan); margin-top: 1px; }
+.garage-season-note { padding-top: 10px; border-top: 1px solid var(--line); margin-top: 10px; }
+.garage-season-note .ico { color: var(--amber); }
+
+.garage-form { display: flex; flex-direction: column; gap: 14px; }
+.garage-block { padding: 16px 18px; }
+.garage-block .section-head { margin-bottom: 10px; }
+.garage-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 7px; margin-bottom: 12px; }
+.garage-preset {
+  position: relative; display: flex; align-items: center; gap: 0; padding: 9px 10px 9px 22px; border-radius: 10px;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.025); color: var(--text); cursor: pointer;
+  font: inherit; font-size: 0.7rem; font-weight: 600; overflow: hidden; text-align: left; transition: border-color 0.2s, transform 0.15s;
+}
+.garage-preset:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+.garage-preset i { position: absolute; left: 0; top: 0; bottom: 0; width: 9px; }
+.garage-preset i:nth-child(1) { background: var(--p); }
+.garage-preset i:nth-child(2) { left: 9px; width: 5px; background: var(--s); }
+.garage-preset b { position: absolute; left: 14px; width: 5px; height: 100%; top: 0; background: var(--a); }
+.garage-preset span { margin-left: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.garage-colors { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.garage-color { display: inline-flex; align-items: center; gap: 7px; padding: 6px 9px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.025); font-size: 0.72rem; color: var(--muted); cursor: pointer; }
+.garage-color input[type="color"] { width: 30px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
+.garage-color input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.garage-color input[type="color"]::-webkit-color-swatch { border: 1.5px solid rgba(255, 255, 255, 0.55); border-radius: 6px; }
+.garage-pattern-row { margin-bottom: 12px; }
+.garage-helmet-row { padding-top: 10px; border-top: 1px solid var(--line); }
+.garage-helmet-label { display: block; font-size: 0.66rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-weight: 700; margin-bottom: 6px; }
+.garage-identity-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+
+/* ───────────────────────── Season development ───────────────────────── */
+.dev-card { padding: 16px 18px; }
+.dev-card .section-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.dev-token-chip { display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px; border-radius: 999px; border: 1px solid rgba(255, 207, 74, 0.45); background: rgba(255, 207, 74, 0.1); color: #ffe3a1; font-family: var(--mono); font-size: 0.68rem; letter-spacing: 0.08em; white-space: nowrap; }
+.dev-token-chip b { font-size: 1rem; color: #fff; }
+.dev-token-chip .ico { width: 14px; height: 14px; color: var(--amber); }
+.dev-layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.dev-intro { color: var(--muted); font-size: 0.76rem; line-height: 1.55; margin-bottom: 10px; }
+.dev-intro b { color: #fff; }
+.dev-upgrade-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.dev-upgrade { border: 1px solid var(--line); border-left: 3px solid var(--c); border-radius: 12px; padding: 10px 11px; background: rgba(255, 255, 255, 0.022); display: flex; flex-direction: column; gap: 7px; }
+.dev-up-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.dev-up-head b { font-family: var(--display); font-weight: 800; font-size: 0.92rem; letter-spacing: 0.03em; }
+.dev-up-head span { font-family: var(--mono); font-size: 0.62rem; color: var(--c); letter-spacing: 0.06em; }
+.dev-pips { display: flex; gap: 4px; }
+.dev-pips i { flex: 1; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); }
+.dev-pips i.is-on { background: var(--c); box-shadow: 0 0 8px color-mix(in srgb, var(--c) 55%, transparent); }
+.dev-upgrade p { color: var(--muted); font-size: 0.68rem; line-height: 1.45; flex: 1; }
+.dev-upgrade p em { display: block; margin-top: 3px; font-style: normal; font-family: var(--mono); font-size: 0.62rem; color: #dbe4f0; }
+.dev-up-btn { width: 100%; justify-content: center; min-height: 34px; padding: 7px 8px; font-size: 0.72rem; }
+.dev-up-btn:disabled { opacity: 0.5; cursor: default; }
+.dev-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.dev-news { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: rgba(255, 255, 255, 0.022); }
+.dev-news ul { display: flex; flex-direction: column; gap: 6px; margin-top: 7px; }
+.dev-news li { display: flex; gap: 6px; align-items: flex-start; font-size: 0.72rem; line-height: 1.4; color: #d5deea; }
+.dev-news li .ico { width: 13px; height: 13px; color: var(--amber); flex-shrink: 0; margin-top: 2px; }
+.dev-empty { color: var(--muted); font-size: 0.72rem; line-height: 1.5; margin-top: 6px; }
+.dev-order { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: rgba(255, 255, 255, 0.022); }
+.dev-order-rows { display: flex; flex-direction: column; gap: 3px; margin-top: 7px; max-height: 250px; overflow-y: auto; }
+.dev-order-row { display: flex; align-items: center; gap: 6px; padding: 4px 5px; border-radius: 7px; font-size: 0.72rem; }
+.dev-order-row > span { font-family: var(--mono); font-size: 0.62rem; color: var(--dim); width: 16px; text-align: right; flex-shrink: 0; }
+.dev-order-row > i { width: 4px; height: 13px; border-radius: 2px; flex-shrink: 0; }
+.dev-order-row > b { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dev-order-row > b em { margin-left: 5px; font-style: normal; font-family: var(--mono); font-size: 0.55rem; color: var(--cyan); letter-spacing: 0.06em; }
+.dev-order-row > small { font-family: var(--mono); font-size: 0.6rem; color: var(--muted); white-space: nowrap; }
+.dev-order-row.is-mine { background: rgba(255, 45, 63, 0.13); outline: 1px solid rgba(255, 45, 63, 0.35); }
+
+@media (max-width: 1080px) {
+  .garage-layout, .dev-layout { grid-template-columns: 1fr; }
+  .garage-car-canvas { height: clamp(200px, 30vh, 300px); }
+}
+@media (max-width: 680px) {
+  .dev-upgrade-grid { grid-template-columns: 1fr; }
+  .garage-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .garage-actions .btn { flex-basis: 100%; }
+}
+@media (max-width: 640px) {
+  .btn-map-entry { opacity: 0.72; }
+}

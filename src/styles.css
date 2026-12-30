@@ -2,6 +2,8 @@
 @import './styles/menu.css';
 @import './styles/setup.css';
 @import './styles/season.css';
+@import './styles/garage.css';
+@import './styles/mapbuilder.css';
 @import './styles/overlays.css';
 @import './styles/online.css';
 @import './styles/results.css';

@@ -92,7 +92,7 @@ describe('24 circuit maps', () => {
 
 describe('driver pace and driving assists', () => {
   it('offers four driver paces from Easy to Expert', () => {
-    expect(PACES.map((p) => paceFactor(p))).toEqual([0.86, 0.92, 0.96, 0.985]);
+    expect(PACES.map((p) => paceFactor(p))).toEqual([0.9, 0.945, 0.975, 0.995]);
   });
 
   it('starts new players on Easy pace with full assists', () => {

@@ -7,9 +7,14 @@ import type { Track } from './track';
 export const CAR_LAT_A = 28.5;
 export const CAR_LAT_B = 0.0026;
 
+/** Rivals use one line in the race and a separate, more aggressive line in qualifying. */
+export type AiLineMode = 'race' | 'quali';
+
 /** One rival driver's personal racing line: corner style, centre bias and a slow weave. */
 export interface AiLine {
-  /** How much of the standard racing line the driver uses (0.45 to 0.80). */
+  /** Whether this is the driver's race line or their qualifying line. */
+  mode: AiLineMode;
+  /** How much of the standard racing line the driver uses. */
   scale: number;
   /** Small constant offset from the standard line (m). */
   bias: number;
@@ -18,9 +23,9 @@ export interface AiLine {
   phase: number;
   /** Number of slow weaves in one lap. */
   waves: number;
-  /** How strongly this driver cuts to the inside of a corner (0.60 to 1.00). */
+  /** How strongly this driver cuts to the inside of a corner. */
   apex: number;
-  /** Smoothing radius of the corner cuts in track nodes (4 to 8). */
+  /** Smoothing radius of the corner cuts in track nodes. */
   smooth: number;
   /** Prepared offsets for one circuit, or null before the line is prepared. */
   offsets: Float64Array | null;
@@ -28,17 +33,41 @@ export interface AiLine {
   kappa: Float64Array | null;
 }
 
-/** Build a different, stable racing line for each driver. */
-export function createAiLine(seed: string): AiLine {
-  const rng = seededRng(seed);
+/** Stable seed for one driver's race line or qualifying line at one circuit. */
+export function rivalLineSeed(trackId: string, driverId: string, mode: AiLineMode): string {
+  return `rival-line-v2:${trackId}:${driverId}:${mode}`;
+}
+
+/**
+ * Build a different, stable line for each driver and session type.
+ * Race lines are wider and use the whole road; qualifying lines cut the apex harder
+ * and stay closer to the ideal line for one fast lap.
+ */
+export function createAiLine(seed: string, mode: AiLineMode = 'race'): AiLine {
+  const rng = seededRng(`${mode}:${seed}`);
+  if (mode === 'quali') {
+    return {
+      mode,
+      scale: 0.48 + rng() * 0.34,
+      bias: (rng() - 0.5) * 0.8,
+      weave: 0.08 + rng() * 0.30,
+      phase: rng() * Math.PI * 2,
+      waves: 2 + Math.floor(rng() * 3),
+      apex: 0.78 + rng() * 0.34,
+      smooth: 3 + Math.floor(rng() * 5),
+      offsets: null,
+      kappa: null,
+    };
+  }
   return {
-    scale: 0.45 + rng() * 0.35,
-    bias: (rng() - 0.5) * 0.6,
-    weave: 0.06 + rng() * 0.22,
+    mode,
+    scale: 0.32 + rng() * 0.38,
+    bias: (rng() - 0.5) * 1.3,
+    weave: 0.14 + rng() * 0.46,
     phase: rng() * Math.PI * 2,
-    waves: 2 + Math.floor(rng() * 3),
-    apex: 0.60 + rng() * 0.40,
-    smooth: 4 + Math.floor(rng() * 5),
+    waves: 2 + Math.floor(rng() * 4),
+    apex: 0.62 + rng() * 0.42,
+    smooth: 3 + Math.floor(rng() * 6),
     offsets: null,
     kappa: null,
   };

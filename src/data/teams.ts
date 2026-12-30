@@ -20,7 +20,8 @@ export interface Team {
     secondary: string;
     accent: string;
     dark: string;
-    pattern: 'silver' | 'rosso' | 'papaya' | 'bull' | 'toro' | 'racing' | 'alpine' | 'haas' | 'audi' | 'williams' | 'cadillac';
+    pattern: 'silver' | 'rosso' | 'papaya' | 'bull' | 'toro' | 'racing' | 'alpine' | 'haas' | 'audi' | 'williams' | 'cadillac'
+      | 'stripe' | 'split' | 'chevron' | 'solar';
   };
 }
 
@@ -160,8 +161,16 @@ export function driverPaceDelta(driver: Driver): number {
 }
 
 /** Team strength factor (1.00 = fastest package) used by the physics. */
-export function teamPaceFactor(teamId: string): number {
-  return 1 - TEAM_MAP[teamId].paceDelta * 0.011;
+export function teamPaceFactor(teamId: string, paceDeltaOverride?: number): number {
+  const delta = paceDeltaOverride ?? TEAM_MAP[teamId]?.paceDelta ?? 0.42;
+  return 1 - delta * 0.011;
+}
+
+/** Driver skill factor: a small edge for the highest-rated drivers, applied to all cars alike. */
+export function driverPaceFactor(driver: Driver): number {
+  // The rating edge plus a very small per-number edge gives every driver a unique pace factor.
+  const numberEdge = 1 + ((Math.abs(Math.trunc(driver.number)) % 97) - 48) * 0.00002;
+  return (1 - driver.delta * 0.011) * (1 + (driver.rating - 88) * 0.0006) * numberEdge;
 }
 
 export function teamDrivers(teamId: string): Driver[] {

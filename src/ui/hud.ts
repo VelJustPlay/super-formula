@@ -326,7 +326,7 @@ export class Hud {
     }, 90);
   };
 
-  prepare(trackId: string, clearMessages = true): void {
+  prepare(trackId: string, clearMessages = true, customTracks?: import('../game/customTracks').CustomTrack[]): void {
     this.editor.setEditing(false);
     this.lastSnap = null;
     this.lastBodyKey = '';
@@ -337,7 +337,7 @@ export class Hud {
     this.lastLights = -1;
     this.lastLightsOut = false;
     this.leaderboard.reset();
-    this.minimap.setTrack(trackId);
+    this.minimap.setTrack(trackId, customTracks);
     this.root.classList.remove('is-blue', 'mode-quali');
     this.ttKey = '';
     this.ttHud.hidden = true;

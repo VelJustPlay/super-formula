@@ -1,4 +1,5 @@
 import { buildTrack } from '../game/track';
+import type { CustomTrack } from '../game/customTracks';
 
 export interface TrackPath {
   path: string;
@@ -10,11 +11,12 @@ export interface TrackPath {
 const cache = new Map<string, TrackPath>();
 
 /** Normalised SVG path of the circuit centreline, fitted into a 200×120 viewBox. */
-export function trackPath(trackId: string, width = 200, height = 120, pad = 10): TrackPath {
-  const key = `${trackId}-${width}-${height}-${pad}`;
+export function trackPath(trackId: string, width = 200, height = 120, pad = 10, customTracks?: CustomTrack[]): TrackPath {
+  const stamp = customTracks?.find((t) => t.id === trackId)?.updatedAt ?? 0;
+  const key = `${trackId}-${stamp}-${width}-${height}-${pad}`;
   const hit = cache.get(key);
   if (hit) return hit;
-  const T = buildTrack(trackId);
+  const T = buildTrack(trackId, customTracks);
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (let i = 0; i < T.N; i += 2) {
     if (T.x[i] < minX) minX = T.x[i];
@@ -42,8 +44,8 @@ export function trackPath(trackId: string, width = 200, height = 120, pad = 10):
   return result;
 }
 
-export function trackSvg(trackId: string, extraClass = '', animated = false): string {
-  const p = trackPath(trackId);
+export function trackSvg(trackId: string, extraClass = '', animated = false, customTracks?: CustomTrack[]): string {
+  const p = trackPath(trackId, 200, 120, 10, customTracks);
   const motion = animated
     ? `<circle class="track-comet" r="2.6"><animateMotion dur="6.5s" repeatCount="indefinite" path="${p.path}"/></circle>`
     : '';

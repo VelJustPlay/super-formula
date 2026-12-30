@@ -31,10 +31,10 @@ export interface DistanceOption {
 
 /** Section 1: how fast the other drivers (AI) go. */
 export const PACE_META: { id: Pace; label: string; sub: string; desc: string }[] = [
-  { id: 'easy', label: 'Easy', sub: 'Slow rivals', desc: 'The other drivers go at about 86% pace. Good for learning a circuit.' },
-  { id: 'normal', label: 'Normal', sub: 'Fair fight', desc: 'The other drivers go at about 92% pace. You can win with clean laps.' },
-  { id: 'fast', label: 'Fast', sub: 'Quick rivals', desc: 'The other drivers go at about 96% pace. Small mistakes cost places.' },
-  { id: 'expert', label: 'Expert', sub: 'Top pace', desc: 'The other drivers go at 98.5% pace. The hardest challenge.' },
+  { id: 'easy', label: 'Easy', sub: 'Slower rivals', desc: 'The other drivers go at about 90% pace. Good for learning a circuit.' },
+  { id: 'normal', label: 'Normal', sub: 'Fair fight', desc: 'The other drivers go at about 94.5% pace. Clean laps and a good setup win races.' },
+  { id: 'fast', label: 'Fast', sub: 'Quick rivals', desc: 'The other drivers go at about 97.5% pace. Small mistakes cost places.' },
+  { id: 'expert', label: 'Expert', sub: 'Top pace', desc: 'The other drivers go at 99.5% pace. A hard fight, but a clean lap can still beat them.' },
 ];
 
 /** Section 2: how much the player's car helps. */

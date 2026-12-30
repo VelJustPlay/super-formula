@@ -74,6 +74,10 @@ export class Renderer {
   private pitBoxes: PitBox[] = [];
   private grassPattern: CanvasPattern | null = null;
   private roadPaths: { full: Path2D; band: Path2D } | null = null;
+  private runoffAsphalt: Path2D[] = [];
+  private runoffGravel: Path2D[] = [];
+  /** One marshal post every ~200 m, on the outside of the barrier. */
+  private marshalPosts: { s: number; idx: number; side: 1 | -1; x: number; y: number; angle: number }[] = [];
 
   constructor(canvas: HTMLCanvasElement, track: Track, engine: RaceEngine) {
     this.canvas = canvas;
@@ -88,11 +92,76 @@ export class Renderer {
     const barrierL: [number, number][] = [];
     const barrierR: [number, number][] = [];
     for (let i = 0; i < T.N; i += 2) {
-      barrierL.push([T.x[i] + T.nx[i] * (T.limit + 0.4), T.y[i] + T.ny[i] * (T.limit + 0.4)]);
-      barrierR.push([T.x[i] - T.nx[i] * (T.limit + 0.4), T.y[i] - T.ny[i] * (T.limit + 0.4)]);
+      barrierL.push([T.x[i] + T.nx[i] * (T.boundaryL[i] + 0.4), T.y[i] + T.ny[i] * (T.boundaryL[i] + 0.4)]);
+      barrierR.push([T.x[i] - T.nx[i] * (T.boundaryR[i] + 0.4), T.y[i] - T.ny[i] * (T.boundaryR[i] + 0.4)]);
     }
     barrierL.push(barrierL[0]);
     barrierR.push(barrierR[0]);
+
+    // Run-off ribbons: one for every side of the track, cut into gravel traps and asphalt.
+    const runoffPath = (side: 1 | -1, start: number, count: number): Path2D => {
+      const p = new Path2D();
+      const idxs: number[] = [];
+      const step = Math.max(1, Math.round(T.N / 360));
+      for (let k = 0; k <= count; k += step) idxs.push((start + k) % T.N);
+      idxs.forEach((i, k) => {
+        const off = side * T.boundaryAt(i, side);
+        const px = T.x[i] + T.nx[i] * off;
+        const py = T.y[i] + T.ny[i] * off;
+        if (k === 0) p.moveTo(px, py);
+        else p.lineTo(px, py);
+      });
+      for (let k = idxs.length - 1; k >= 0; k--) {
+        const i = idxs[k];
+        const off = side * (T.halfW[i] + 0.9);
+        p.lineTo(T.x[i] + T.nx[i] * off, T.y[i] + T.ny[i] * off);
+      }
+      p.closePath();
+      return p;
+    };
+    for (const side of [-1, 1] as const) {
+      this.runoffAsphalt.push(runoffPath(side, 0, T.N));
+      const flags = side === 1 ? T.gravelR : T.gravelL;
+      // Find contiguous gravel runs (including one that wraps over the start line).
+      let firstAsphalt = 0;
+      while (firstAsphalt < T.N && flags[firstAsphalt]) firstAsphalt++;
+      if (firstAsphalt === T.N) {
+        this.runoffGravel.push(runoffPath(side, 0, T.N));
+      } else {
+        let k = 1;
+        while (k <= T.N) {
+          const i = (firstAsphalt + k) % T.N;
+          if (flags[i]) {
+            const runStart = i;
+            let len = 0;
+            while (len < T.N && flags[(runStart + len) % T.N]) len++;
+            const padStart = (runStart - 3 + T.N) % T.N;
+            this.runoffGravel.push(runoffPath(side, padStart, len + 6));
+            k += len;
+          } else {
+            k++;
+          }
+        }
+      }
+    }
+
+    // Marshal posts around the lap, outside the barrier. Alternating sides keep every sector covered.
+    {
+      const spacing = clamp(T.L / 12, 150, 250);
+      const count = Math.max(6, Math.min(24, Math.round(T.L / spacing)));
+      for (let k = 0; k < count; k++) {
+        const s = ((k + 0.5) / count) * T.L;
+        const idx = Math.floor(s / T.ds) % T.N;
+        const side: 1 | -1 = k % 2 === 0 ? -1 : 1;
+        const off = side * (T.boundaryAt(idx, side) + 2.1);
+        this.marshalPosts.push({
+          s, idx, side,
+          x: T.x[idx] + T.nx[idx] * off,
+          y: T.y[idx] + T.ny[idx] * off,
+          angle: T.angle[idx],
+        });
+      }
+    }
 
     const pitPts: [number, number][] = [];
     const pitEdgeL: [number, number][] = [];
@@ -242,6 +311,7 @@ export class Renderer {
     this.drawWater(viewR);
     this.drawDecorLayer(viewR);
     this.drawTrack(pal, wet);
+    this.drawMarshals(viewR);
     this.drawPitBoxes(viewR);
     this.drawPitMarks(viewR);
     this.drawYellowFlags(viewR);
@@ -940,31 +1010,45 @@ export class Renderer {
   private drawTrack(pal: ReturnType<typeof buildScenery>['palette'], wet: boolean): void {
     const ctx = this.ctx;
     const T = this.track;
-    const center = makePath(T.centerLine);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
-    // Barrier wall + run-off + obstacle zones.
+    // Run-off: asphalt apron everywhere, then gravel traps on the outside of corners.
+    const asphaltRunoff = wet ? darken(pal.runoff, 0.3) : pal.runoff;
+    ctx.fillStyle = asphaltRunoff;
+    for (const p of this.runoffAsphalt) ctx.fill(p);
+    const gravelColor = wet
+      ? '#6c5f49'
+      : T.def.theme === 'desert' || T.def.theme === 'dunes' ? '#c3a26d' : '#b99c6e';
+    ctx.fillStyle = gravelColor;
+    for (const p of this.runoffGravel) ctx.fill(p);
+    // A soft edge line between asphalt and gravel so each trap reads clearly.
+    ctx.strokeStyle = wet ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 0.16;
+    for (const p of this.runoffGravel) ctx.stroke(p);
+    // Barrier wall follows the real run-off width on each side of every corner.
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
     ctx.strokeStyle = pal.barrierAlt;
-    ctx.lineWidth = 2 * (T.limit + 0.9);
-    ctx.stroke(center);
+    ctx.lineWidth = 1.35;
+    ctx.stroke(this.lastGear.barrierL);
+    ctx.stroke(this.lastGear.barrierR);
     ctx.strokeStyle = pal.barrier;
-    ctx.lineWidth = 2 * (T.limit + 0.4);
-    ctx.stroke(center);
-    ctx.strokeStyle = wet ? darken(pal.runoff, 0.3) : pal.runoff;
-    ctx.lineWidth = 2 * T.limit;
-    ctx.stroke(center);
-    // Barrier coloured edge lines (red/white alternating segments).
+    ctx.lineWidth = 0.7;
+    ctx.stroke(this.lastGear.barrierL);
+    ctx.stroke(this.lastGear.barrierR);
+    // Red/white alternating barrier marker on top of the wall.
     ctx.setLineDash([5, 5]);
-    ctx.lineWidth = 0.36;
+    ctx.lineWidth = 0.22;
     ctx.strokeStyle = pal.curbA;
-    ctx.globalAlpha = 0.75;
+    ctx.globalAlpha = 0.8;
     ctx.stroke(this.lastGear.barrierL);
     ctx.stroke(this.lastGear.barrierR);
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
+    ctx.lineCap = 'butt';
 
-    // Advertising hoardings along the straights.
+    // Advertising hoardings along the straights, behind the barrier.
     const boardCols = ['#eef2f7', '#e21d2e', '#1c6be0', '#f4c430'];
     const camR0 = this.viewRadius() + 16;
     for (let bi = 2; bi < T.N; bi += 2) {
@@ -974,7 +1058,7 @@ export class Renderer {
       if (bdx * bdx + bdy * bdy > camR0 * camR0) continue;
       const col = boardCols[Math.floor(bi / 6) % boardCols.length];
       for (const side of [-1, 1] as const) {
-        const off = side * (T.limit + 0.5);
+        const off = side * (T.boundaryAt(bi, side) + 0.95);
         ctx.save();
         ctx.translate(T.x[bi] + T.nx[bi] * off, T.y[bi] + T.ny[bi] * off);
         ctx.rotate(T.angle[bi]);
@@ -994,6 +1078,8 @@ export class Renderer {
         const p = new Path2D();
         const idxs: number[] = [];
         for (let i = 0; i < T.N; i += 2) idxs.push(i);
+        // Close the loop so the last segment up to the start line is part of the road.
+        idxs.push(0);
         idxs.forEach((i, k) => {
           const o = T.halfW[i] * scale;
           const px = T.x[i] + T.nx[i] * o;
@@ -1147,7 +1233,7 @@ export class Renderer {
       ctx.strokeStyle = 'rgba(245,247,250,0.52)';
       ctx.lineWidth = 0.17;
       ctx.lineCap = 'butt';
-      for (let i = 0; i < 22; i++) {
+      for (let i = 0; i < T.grid.length; i++) {
         const g = T.grid[i];
         if (!g || !this.visible(g.x, g.y, 10)) continue;
         ctx.save();
@@ -1278,6 +1364,127 @@ export class Renderer {
     }
   }
 
+  /**
+   * Trackside marshals. Every circuit has marshal posts around the lap. Each post shows
+   * a green flag normally, a waving yellow flag for an incident in its sector, a blue
+   * flag for a lapped car, and a chequered flag when the session ends.
+   */
+  private drawMarshals(viewR: number): void {
+    const eng = this.eng;
+    const T = this.track;
+    const ctx = this.ctx;
+    const L = T.L;
+    const now = this.time;
+    const isQuali = eng.mode === 'quali';
+    // Which lapped cars need a blue flag right now?
+    const blueCars = isQuali ? [] : eng.cars.filter((c) => c.blueFlagActive && !c.ghost && !c.inPit && !c.retired);
+    for (const post of this.marshalPosts) {
+      if (Math.hypot(post.x - this.cam.x, post.y - this.cam.y) > viewR + 14) continue;
+      // Pick the flag for this post.
+      let flag: 'green' | 'yellow' | 'blue' | 'chequered' = 'green';
+      if (eng.phase === 'finished') {
+        flag = 'chequered';
+      } else if (eng.yellowActive && eng.yellowS != null) {
+        const sector = Math.floor(mod(post.s, L) / (L / 3));
+        const distToIncident = Math.min(mod(post.s - eng.yellowS, L), mod(eng.yellowS - post.s, L));
+        if (sector === eng.yellowSector || distToIncident < 190) flag = 'yellow';
+      }
+      if (flag === 'green' && blueCars.length) {
+        for (const car of blueCars) {
+          const behind = mod(mod(car.dist, L) - post.s, L);
+          if (behind < 150) { flag = 'blue'; break; }
+        }
+      }
+      const flagCol = flag === 'yellow' ? '#ffd21e' : flag === 'blue' ? '#2e8bff' : flag === 'green' ? '#2ee06a' : '#ffffff';
+      const activeWave = flag !== 'green' && flag !== 'chequered';
+      const flap = Math.sin(now * (activeWave ? 9 : 2.2) + post.s * 0.03) * (activeWave ? 0.4 : 0.12);
+      ctx.save();
+      ctx.translate(post.x, post.y);
+      ctx.rotate(post.angle);
+      // Post platform (sits just behind the barrier).
+      ctx.fillStyle = 'rgba(0,0,0,0.32)';
+      ctx.beginPath();
+      ctx.roundRect(-1.5, -1.05, 3.4, 2.6, 0.45);
+      ctx.fill();
+      ctx.fillStyle = '#e8edf3';
+      ctx.beginPath();
+      ctx.roundRect(-1.6, -1.25, 3.2, 2.5, 0.4);
+      ctx.fill();
+      ctx.fillStyle = '#ff7a1a';
+      ctx.fillRect(-1.6, -1.25, 3.2, 0.36);
+      ctx.fillStyle = '#1a2029';
+      ctx.fillRect(-1.2, 0.9, 2.4, 0.22);
+      // The marshal: fluorescent suit, shoulders, arms and a white helmet.
+      ctx.fillStyle = '#ffb21f';
+      ctx.beginPath();
+      ctx.ellipse(-0.16, 0.05, 0.62, 0.48, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffb21f';
+      ctx.lineWidth = 0.26;
+      ctx.lineCap = 'round';
+      // Arm toward the flag pole.
+      ctx.beginPath();
+      ctx.moveTo(0.18, -0.28);
+      ctx.lineTo(0.72, -0.62);
+      ctx.stroke();
+      // Reflective stripes.
+      ctx.strokeStyle = '#f4f7fb';
+      ctx.lineWidth = 0.14;
+      ctx.beginPath();
+      ctx.moveTo(-0.52, -0.24);
+      ctx.lineTo(-0.5, 0.34);
+      ctx.stroke();
+      // Helmet.
+      ctx.fillStyle = '#f6f8fb';
+      ctx.beginPath();
+      ctx.arc(0.06, 0.05, 0.34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1b2430';
+      ctx.beginPath();
+      ctx.arc(0.06, 0.05, 0.2, -0.9, 0.9);
+      ctx.lineTo(0.12, 0.05);
+      ctx.closePath();
+      ctx.fill();
+      // Flag pole and flag.
+      ctx.strokeStyle = '#edf1f6';
+      ctx.lineWidth = 0.13;
+      ctx.beginPath();
+      ctx.moveTo(0.72, -0.62);
+      ctx.lineTo(1.02, -3.1);
+      ctx.stroke();
+      ctx.save();
+      ctx.translate(1.02, -3.1);
+      ctx.rotate(flap);
+      ctx.fillStyle = flagCol;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(1.95, 0.18);
+      ctx.lineTo(1.9, 1.28);
+      ctx.lineTo(0, 1.05);
+      ctx.closePath();
+      ctx.fill();
+      if (flag === 'chequered') {
+        ctx.fillStyle = '#11151b';
+        const cw = 0.32, ch = 0.26;
+        for (let r = 0; r < 4; r++) {
+          for (let c = 0; c < 5; c++) {
+            if ((r + c) % 2 === 0) continue;
+            ctx.fillRect(0.06 + c * cw, 0.08 + r * ch, cw, ch);
+          }
+        }
+      } else {
+        ctx.fillStyle = flag === 'yellow' ? 'rgba(0,0,0,0.28)' : 'rgba(255,255,255,0.22)';
+        ctx.fillRect(0.12, 0.3, 1.65, 0.2);
+      }
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.lineWidth = 0.08;
+      ctx.strokeRect(0, 0, 1.93, 1.15);
+      ctx.restore();
+      ctx.restore();
+    }
+    ctx.lineCap = 'butt';
+  }
+
   /** Yellow flag marshal posts near the incident, waving. */
   private drawYellowFlags(viewR: number): void {
     const eng = this.eng;
@@ -1290,7 +1497,7 @@ export class Renderer {
     for (const s of postS) {
       const idx = Math.floor(s / T.ds) % T.N;
       for (const side of [-1, 1] as const) {
-        const off = side * Math.min(T.halfW[idx] + 1.9, T.limit - 0.4);
+        const off = side * Math.max(T.halfW[idx] + 1.2, T.boundaryAt(idx, side) - 0.55);
         const x = T.x[idx] + T.nx[idx] * off;
         const y = T.y[idx] + T.ny[idx] * off;
         if (Math.hypot(x - this.cam.x, y - this.cam.y) > viewR + 10) continue;
@@ -1336,7 +1543,7 @@ export class Renderer {
       const s = mod(mod(car.dist, L) - 90, L);
       const idx = Math.floor(s / T.ds) % T.N;
       for (const side of [-1, 1] as const) {
-        const off = side * Math.min(T.halfW[idx] + 1.9, T.limit - 0.4);
+        const off = side * Math.max(T.halfW[idx] + 1.2, T.boundaryAt(idx, side) - 0.55);
         const x = T.x[idx] + T.nx[idx] * off;
         const y = T.y[idx] + T.ny[idx] * off;
         if (Math.hypot(x - this.cam.x, y - this.cam.y) > viewR + 10) continue;

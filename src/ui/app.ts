@@ -1,6 +1,9 @@
 import { loadSave, persistSave, type SaveData, type RoundResult, type Pace, type Assists, type Incidents, type CameraMode, type SessionClassificationRow, type LapGhost } from '../core/storage';
-import { DRIVERS, DRIVER_MAP, TEAM_MAP } from '../data/teams';
-import { TRACKS, TRACK_MAP } from '../data/tracks';
+import { DRIVERS } from '../data/teams';
+import { TRACKS, type TrackDef } from '../data/tracks';
+import { resolveTrackDef } from '../game/customTracks';
+import { CUSTOM_DRIVER_ID, customTeam, isCustomDriverId, resolveDriver, resolveTeam, rosterDrivers, sanitizeCustomCar, type CarCustomization } from '../game/customization';
+import { advanceDevelopment, developmentPaceDeltas, developmentReliability, ensureDevelopment, spendUpgrade, type UpgradeKey } from '../game/development';
 import { TYRES, type Compound } from '../game/tyres';
 import type { Strictness } from '../game/rules';
 import type { QualiRow, QualiSegmentResult, SessionResult, SessionSnapshot, EngineConfig } from '../game/types';
@@ -13,6 +16,8 @@ import {
   QUALI_CUT_LINES,
 } from '../game/qualifying';
 import { createChampionship } from '../game/championship';
+import { GaragePage } from './garagePage';
+import { MapBuilderPage } from './mapBuilderPage';
 import { RaceEngine, type FxKind } from '../game/engine';
 import { GameAudio } from './audio';
 import { Hud, hudMarkup } from './hud';
@@ -142,7 +147,7 @@ export class App {
   private engine: RaceEngine | null = null;
 
   private pageCleanup: (() => void) | null = null;
-  private activePage: 'menu' | 'setup' | 'season' | 'session' | 'account' | 'tracktime' | 'online' = 'menu';
+  private activePage: 'menu' | 'setup' | 'season' | 'session' | 'account' | 'tracktime' | 'online' | 'garage' | 'mapbuilder' = 'menu';
   private setupMemory: SetupState | null = null;
 
   private session: SessionFlow | null = null;
@@ -213,7 +218,7 @@ export class App {
     // Menu showroom preview follows its container.
     const canvas = document.getElementById('menu-car-preview') as HTMLCanvasElement | null;
     if (canvas && this.activePage === 'menu') {
-      drawMenuPreview(canvas, this.menuPreviewDriver || this.save.favouriteDriverId);
+      drawMenuPreview(canvas, this.menuPreviewDriver || this.save.favouriteDriverId, this.save.customCar);
     }
   };
 
@@ -249,8 +254,9 @@ export class App {
     const canvases = this.overlayRoot.querySelectorAll<HTMLCanvasElement>('.car-preview-canvas');
     canvases.forEach((canvas) => {
       const id = canvas.dataset.previewDriver ?? flow?.playerDriverId ?? this.save.favouriteDriverId;
-      const d = DRIVER_MAP[id] ?? DRIVERS[0];
-      const t = TEAM_MAP[d.teamId];
+      const customCar = this.effectiveCustomCar(flow);
+      const d = resolveDriver(id, customCar) ?? DRIVERS[0];
+      const t = resolveTeam(d.teamId, customCar) ?? customTeam(customCar);
       drawCarPreview(canvas, t, d.helmet, d.number, {
         angled: true, aero: true,
         compoundColor: TYRES[validTyre(flow?.weather ?? 'dry', flow?.startTyre ?? 'M')].color,
@@ -292,6 +298,8 @@ export class App {
       if (target.closest('#btn-tracktime')) { this.audio.uiClick(); this.openTrackTime(); return; }
       if (target.closest('#btn-online')) { this.audio.uiClick(); this.openOnline(); return; }
       if (target.closest('#btn-season')) { this.audio.uiClick(); this.openSeason(); return; }
+      if (target.closest('#btn-garage')) { this.audio.uiClick(); this.openGarage(); return; }
+      if (target.closest('#btn-mapbuilder')) { this.audio.uiClick(); this.openMapBuilder(); return; }
       if (target.closest('#btn-settings')) { this.audio.uiClick(); this.openSettings(); return; }
       if (target.closest('#btn-legal')) {
         this.audio.uiClick();
@@ -316,7 +324,7 @@ export class App {
     });
     requestAnimationFrame(() => {
       const canvas = document.getElementById('menu-car-preview') as HTMLCanvasElement | null;
-      drawMenuPreview(canvas, this.menuPreviewDriver);
+      drawMenuPreview(canvas, this.menuPreviewDriver, this.save.customCar);
     });
   }
 
@@ -347,6 +355,110 @@ export class App {
     if (this.accountReturn === 'tracktime') this.openTrackTime();
     else if (this.accountReturn === 'online') this.openOnline();
     else this.openMenu();
+  }
+
+  /** The custom car that belongs to a session (season snapshot first, then the garage). */
+  private effectiveCustomCar(flow?: SessionFlow | null): CarCustomization | undefined {
+    if (flow?.context === 'championship') return this.save.championship?.customCar ?? this.save.customCar;
+    return this.save.customCar;
+  }
+
+  /** Only a session where the player drives the custom team adds the 23rd car. */
+  private sessionCustomCar(flow?: SessionFlow | null): CarCustomization | undefined {
+    if (flow && !isCustomDriverId(flow.playerDriverId)) return undefined;
+    return this.effectiveCustomCar(flow);
+  }
+
+  private paceDeltasFor(flow?: SessionFlow | null): Record<string, number> | undefined {
+    if (flow?.context !== 'championship') return undefined;
+    return developmentPaceDeltas(this.save.championship);
+  }
+
+  private reliabilityFor(flow?: SessionFlow | null): Record<string, number> | undefined {
+    if (flow?.context !== 'championship') return undefined;
+    return developmentReliability(this.save.championship);
+  }
+
+  private resolveTrack(trackId: string): TrackDef {
+    return resolveTrackDef(trackId, this.save.customTracks) ?? TRACKS[0];
+  }
+
+  private driverIdsFor(playerDriverId: string): string[] {
+    const ids = rosterDrivers(this.save.customCar, false).map((d) => d.id);
+    if (isCustomDriverId(playerDriverId)) ids.push(CUSTOM_DRIVER_ID);
+    return ids;
+  }
+
+  private openGarage(): void {
+    this.endPage();
+    this.hideOverlay();
+    this.activePage = 'garage';
+    this.app.classList.remove('is-session');
+    this.sessionRoot.classList.remove('is-active');
+    const saveCar = (car: CarCustomization): void => {
+      this.save.customCar = sanitizeCustomCar(car);
+      persistSave(this.save);
+    };
+    const page = new GaragePage(this.screenRoot, this.save.customCar, {
+      onBack: () => { this.audio.uiBack(); this.openMenu(); },
+      onSave: (car) => {
+        this.audio.uiConfirm();
+        saveCar(car);
+        this.toast('Custom car saved.');
+      },
+      onRace: (car) => {
+        this.audio.uiConfirm();
+        saveCar(car);
+        this.save.favouriteDriverId = CUSTOM_DRIVER_ID;
+        persistSave(this.save);
+        this.openSetup('standalone', { playerDriverId: CUSTOM_DRIVER_ID });
+      },
+      onTimeTrial: (car) => {
+        this.audio.uiConfirm();
+        saveCar(car);
+        this.save.favouriteDriverId = CUSTOM_DRIVER_ID;
+        persistSave(this.save);
+        this.startTrackTime(this.resolveTrack(this.save.favouriteTrackId).id, CUSTOM_DRIVER_ID);
+      },
+    });
+    this.pageCleanup = () => page.destroy();
+  }
+
+  private openMapBuilder(returnTo: 'menu' | 'setup' = 'menu'): void {
+    this.endPage();
+    this.hideOverlay();
+    this.activePage = 'mapbuilder';
+    this.app.classList.remove('is-session');
+    this.sessionRoot.classList.remove('is-active');
+    const page = new MapBuilderPage(this.screenRoot, this.save.customTracks, {
+      onBack: () => { this.audio.uiBack(); if (returnTo === 'setup') this.openSetup('standalone'); else this.openMenu(); },
+      onSave: (track) => {
+        if (!this.save.customTracks) this.save.customTracks = [];
+        const i = this.save.customTracks.findIndex((t) => t.id === track.id);
+        if (i >= 0) this.save.customTracks[i] = track;
+        else this.save.customTracks.push(track);
+        persistSave(this.save);
+      },
+      onDelete: (id) => {
+        this.save.customTracks = (this.save.customTracks ?? []).filter((t) => t.id !== id);
+        delete this.save.bestLaps[id];
+        delete this.save.trackGhosts[id];
+        if (this.save.favouriteTrackId === id) this.save.favouriteTrackId = TRACKS[0].id;
+        persistSave(this.save);
+      },
+      onDrive: (track, mode) => {
+        this.audio.uiConfirm();
+        const favDriver = resolveDriver(this.save.favouriteDriverId, this.save.customCar) ? this.save.favouriteDriverId : DRIVERS[0].id;
+        this.save.favouriteTrackId = track.id;
+        persistSave(this.save);
+        if (mode === 'alone') {
+          this.startTrackTime(track.id, favDriver);
+        } else {
+          this.openSetup('standalone', { trackId: track.id, playerDriverId: favDriver });
+        }
+      },
+    });
+    this.pageCleanup = () => page.destroy();
   }
 
   private openTrackTime(): void {
@@ -415,8 +527,8 @@ export class App {
   private defaultStandaloneSetup(): SetupState {
     return {
       context: 'standalone',
-      trackId: this.save.favouriteTrackId,
-      playerDriverId: this.save.favouriteDriverId,
+      trackId: resolveTrackDef(this.save.favouriteTrackId, this.save.customTracks) ? this.save.favouriteTrackId : TRACKS[0].id,
+      playerDriverId: resolveDriver(this.save.favouriteDriverId, this.save.customCar) ? this.save.favouriteDriverId : DRIVERS[0].id,
       format: 'quick',
       distanceKey: 'short',
       weather: 'dry',
@@ -466,8 +578,8 @@ export class App {
         incidents: this.save.settings.incidents,
         ...(preset ?? {}),
       };
-      if (!TRACK_MAP[state.trackId]) state.trackId = TRACKS[0].id;
-      if (!DRIVER_MAP[state.playerDriverId]) state.playerDriverId = DRIVERS[0].id;
+      if (!resolveTrackDef(state.trackId, this.save.customTracks)) state.trackId = TRACKS[0].id;
+      if (!resolveDriver(state.playerDriverId, this.save.customCar)) state.playerDriverId = DRIVERS[0].id;
       state.startTyre = validTyre(state.weather, state.startTyre);
     }
     const callbacks: SetupCallbacks = {
@@ -487,6 +599,15 @@ export class App {
         this.save.settings.incidents = next.incidents;
         persistSave(this.save);
       },
+      onMapBuilder: (next) => {
+        if (next.context !== 'standalone') return;
+        this.audio.uiClick();
+        this.setupMemory = { ...next, context: 'standalone' };
+        this.save.favouriteTrackId = next.trackId;
+        this.save.favouriteDriverId = next.playerDriverId;
+        persistSave(this.save);
+        this.openMapBuilder('setup');
+      },
       onStart: (next) => {
         this.audio.uiConfirm();
         this.setupMemory = { ...next };
@@ -497,6 +618,8 @@ export class App {
         return b ? { time: b.time, compound: b.compound, driverId: b.driverId } : null;
       },
       championshipRound: context === 'championship' && this.save.championship ? this.save.championship.roundIndex + 1 : undefined,
+      customTracks: this.save.customTracks ?? [],
+      customCar: context === 'championship' ? (this.save.championship?.customCar ?? this.save.customCar) : this.save.customCar,
     };
     const screen = new SetupScreen(this.screenRoot, state, callbacks);
     this.pageCleanup = () => screen.destroy();
@@ -515,10 +638,26 @@ export class App {
       onEnterRound: () => { this.audio.uiConfirm(); this.openSetup('championship'); },
       onCreateSeason: (pending: SeasonPending) => {
         this.audio.uiConfirm();
-        this.save.championship = createChampionship(pending.driverId, pending.format, pending.distance, pending.weather);
+        this.save.championship = createChampionship(pending.driverId, pending.format, pending.distance, pending.weather, this.save.customCar);
         this.save.favouriteDriverId = pending.driverId;
         persistSave(this.save);
         this.openSeason();
+      },
+      onUpgrade: (key: UpgradeKey) => {
+        const champ = this.save.championship;
+        if (!champ) return;
+        ensureDevelopment(champ);
+        const driver = resolveDriver(champ.playerDriverId, champ.customCar) ?? DRIVERS[0];
+        const teamId = driver.teamId || 'custom';
+        if (spendUpgrade(champ, teamId, key)) {
+          this.audio.uiConfirm();
+          persistSave(this.save);
+          this.toast('Upgrade fitted. Your car is faster for the next round.');
+          this.openSeason();
+        } else {
+          this.audio.uiBack();
+          this.toast('Not enough tokens for that upgrade yet.');
+        }
       },
       onResetSeason: () => {
         this.audio.uiBack();
@@ -533,12 +672,14 @@ export class App {
 
   // ───────────────────────────── Session lifecycle ─────────────────────────────
 
-  private allDriverIds(): string[] {
-    return DRIVERS.map((d) => d.id);
+  private allDriverIds(playerDriverId?: string): string[] {
+    return this.driverIdsFor(playerDriverId ?? this.save.favouriteDriverId);
   }
 
   private newFlowFromSetup(state: SetupState): SessionFlow {
-    const track = TRACK_MAP[state.trackId] ?? TRACKS[0];
+    const track = this.resolveTrack(state.trackId);
+    const custom = state.context === 'championship' ? (this.save.championship?.customCar ?? this.save.customCar) : this.save.customCar;
+    const playerDriverId = resolveDriver(state.playerDriverId, custom) ? state.playerDriverId : DRIVERS[0].id;
     const weather = state.weather;
     const laps = lapsForDistance(track, state.distanceKey);
     const sprint = isSprintDistance(state.distanceKey, state.context);
@@ -548,7 +689,7 @@ export class App {
       kind: 'race',
       context: state.context,
       trackId: track.id,
-      playerDriverId: state.playerDriverId,
+      playerDriverId,
       format: state.format,
       distanceKey: state.distanceKey,
       laps,
@@ -567,7 +708,7 @@ export class App {
       sessionLabel: sprint ? 'SPRINT' : 'RACE',
       grid: [],
       gridSource: 'simulated qualifying',
-      quali: state.format === 'weekend' ? { activeDrivers: this.allDriverIds() } : undefined,
+      quali: state.format === 'weekend' ? { activeDrivers: this.allDriverIds(playerDriverId) } : undefined,
       qualiNonce: 0,
       raceNonce: 0,
       latest: null,
@@ -580,12 +721,12 @@ export class App {
     const flow = this.newFlowFromSetup(state);
     if (state.format === 'weekend') {
       this.session = flow;
-      this.beginQualiSegment(flow, 0, this.allDriverIds());
+      this.beginQualiSegment(flow, 0, this.allDriverIds(flow.playerDriverId));
       return;
     }
     // Quick race: simulated qualifying sets the grid.
-    const track = buildTrack(flow.trackId);
-    const sim = simulateStartingGrid(track, flow.weather, flow.pace, flow.seed);
+    const track = buildTrack(flow.trackId, this.save.customTracks);
+    const sim = simulateStartingGrid(track, flow.weather, flow.pace, flow.seed, this.sessionCustomCar(flow), this.paceDeltasFor(flow));
     flow.grid = sim.order;
     flow.gridTimes = sim.times;
     flow.gridSource = 'simulated qualifying';
@@ -600,7 +741,7 @@ export class App {
   private startTrackTime(trackId: string, driverId: string): void {
     this.endPage();
     this.hideOverlay();
-    const track = TRACK_MAP[trackId] ?? TRACKS[0];
+    const track = this.resolveTrack(trackId);
     const base = this.defaultStandaloneSetup();
     const flow = this.newFlowFromSetup({
       ...base, context: 'standalone', trackId: track.id, playerDriverId: driverId,
@@ -627,9 +768,9 @@ export class App {
     if (!me) { room.leave(); this.openOnline(); return; }
     this.endPage();
     this.hideOverlay();
-    const track = TRACK_MAP[start.trackId] ?? TRACKS[0];
+    const track = this.resolveTrack(start.trackId);
     const mine = start.players.find((p) => p.userId === me.id)
-      ?? { userId: me.id, username: me.username, driverId: this.save.favouriteDriverId };
+      ?? { userId: me.id, username: me.username, driverId: resolveDriver(this.save.favouriteDriverId, this.save.customCar) ? this.save.favouriteDriverId : DRIVERS[0].id };
     const base = this.defaultStandaloneSetup();
     const flow = this.newFlowFromSetup({
       ...base, context: 'standalone', trackId: track.id, playerDriverId: mine.driverId,
@@ -714,7 +855,7 @@ export class App {
     this.activePage = 'session';
     this.app.classList.add('is-session');
     this.sessionRoot.classList.add('is-active');
-    this.hud!.prepare(config.trackId, true);
+    this.hud!.prepare(config.trackId, true, config.customTracks);
     this.hud!.setPausedLook(false);
     const engine = new RaceEngine(byId<HTMLCanvasElement>('game-canvas'), config, {
       onSnapshot: (snap) => {
@@ -799,6 +940,10 @@ export class App {
       seed: `${flow.seed}-race-${flow.raceNonce}`,
       camera: this.save.settings.camera,
       racingLine: this.save.settings.racingLine,
+      customCar: this.effectiveCustomCar(flow),
+      customTracks: this.save.customTracks ?? [],
+      teamPaceDeltas: this.paceDeltasFor(flow),
+      teamReliability: this.reliabilityFor(flow),
     };
     if (flow.kind === 'timetrial') {
       return {
@@ -845,7 +990,7 @@ export class App {
     if (!(ghost.time > 0) || ghost.s.length < 2 || ghost.s.length !== ghost.d.length) return;
     // Anti-cheat: never keep a ghost lap that is not possible on this circuit.
     try {
-      if (ghost.time < minimumLapTimeForCircuit(trackId) - 0.001) return;
+      if (ghost.time < minimumLapTimeForCircuit(trackId, this.save.customTracks) - 0.001) return;
     } catch {
       return;
     }
@@ -867,12 +1012,12 @@ export class App {
     const seen = flow.ttSeenLaps ?? 0;
     if (log.length <= seen) return;
     flow.ttSeenLaps = log.length;
-    const track = TRACK_MAP[flow.trackId] ?? TRACKS[0];
+    const track = this.resolveTrack(flow.trackId);
     for (const entry of log.slice(seen)) {
       if (!entry.valid || entry.time == null) continue;
       // Anti-cheat: never save a lap that is not possible on this circuit.
       let possible = false;
-      try { possible = entry.time >= minimumLapTimeForCircuit(flow.trackId) - 0.001; } catch { possible = false; }
+      try { possible = entry.time >= minimumLapTimeForCircuit(flow.trackId, this.save.customTracks) - 0.001; } catch { possible = false; }
       if (!possible) continue;
       const prev = this.save.bestLaps[flow.trackId];
       if (!prev || entry.time < prev.time) {
@@ -880,6 +1025,11 @@ export class App {
         this.save.bestLaps[flow.trackId] = { time: entry.time, driverId: flow.playerDriverId, compound };
         persistSave(this.save);
         flow.ttNewBest = true;
+      }
+      // Private maps never go to the public leaderboard.
+      if (track.isCustom) {
+        this.hud?.setTrackTimeStatus('BEST LAP SAVED ON THIS DEVICE');
+        continue;
       }
       const user = this.auth.state.user;
       if (!user) {
@@ -912,12 +1062,12 @@ export class App {
   // ───────────────────────────── Qualifying ─────────────────────────────
 
   private beginQualiSegment(flow: SessionFlow, segment: 0 | 1 | 2, activeDrivers: string[], restart = false): void {
-    const track = TRACK_MAP[flow.trackId] ?? TRACKS[0];
+    const track = this.resolveTrack(flow.trackId);
     const duration = QUALI_DURATIONS[segment];
     const cutLine = segment === 2 ? null : QUALI_CUT_LINES[segment];
     if (restart) flow.qualiNonce += 1;
     const segSeed = `${flow.seed}-q${segment}${restart ? `-r${flow.qualiNonce}` : ''}`;
-    const plan = createQualiPlan(buildTrack(flow.trackId), activeDrivers, flow.weather, flow.pace, segment, duration, segSeed, flow.playerDriverId);
+    const plan = createQualiPlan(buildTrack(flow.trackId, this.save.customTracks), activeDrivers, flow.weather, flow.pace, segment, duration, segSeed, flow.playerDriverId, this.sessionCustomCar(flow), this.paceDeltasFor(flow));
     flow.mode = 'quali';
     flow.segment = segment;
     flow.finished = false;
@@ -942,6 +1092,10 @@ export class App {
       quali: { segment, duration, activeDrivers, plan },
       camera: this.save.settings.camera,
       racingLine: this.save.settings.racingLine,
+      customCar: this.effectiveCustomCar(flow),
+      customTracks: this.save.customTracks ?? [],
+      teamPaceDeltas: this.paceDeltasFor(flow),
+      teamReliability: this.reliabilityFor(flow),
     };
     this.mountEngine(flow, config);
     this.setOverlay('quali-intro', qualiIntroMarkup({
@@ -953,6 +1107,7 @@ export class App {
       playerDriverId: flow.playerDriverId,
       weather: flow.weather,
       strictness: flow.strictness,
+      customCar: this.effectiveCustomCar(flow),
     }));
   }
 
@@ -960,7 +1115,7 @@ export class App {
     this.input?.setEnabled(false);
     this.audio.stopRace();
     const q = flow.quali!;
-    const track = TRACK_MAP[flow.trackId] ?? TRACKS[0];
+    const track = this.resolveTrack(flow.trackId);
     if (result.segment === 0) { q.q1 = result; q.q2 = undefined; q.q3 = undefined; }
     else if (result.segment === 1) { q.q2 = result; q.q3 = undefined; }
     else q.q3 = result;
@@ -979,6 +1134,7 @@ export class App {
         final: false,
         nextLabel: `START Q${nextSeg + 1}`,
         context: flow.context,
+        customCar: this.effectiveCustomCar(flow),
       }));
       return;
     }
@@ -987,8 +1143,8 @@ export class App {
     let finalRows: QualiRow[];
     if (result.segment < 2) {
       const sim = completeGridAfterElimination(
-        buildTrack(flow.trackId), flow.weather, flow.pace, flow.seed,
-        flow.playerDriverId, result.segment, result.rows, result.times,
+        buildTrack(flow.trackId, this.save.customTracks), flow.weather, flow.pace, flow.seed,
+        flow.playerDriverId, result.segment, result.rows, result.times, this.sessionCustomCar(flow), this.paceDeltasFor(flow),
       );
       flow.grid = sim.order;
       flow.gridTimes = sim.times;
@@ -1012,13 +1168,15 @@ export class App {
       final: true,
       nextLabel: 'CONTINUE TO STARTING GRID',
       context: flow.context,
+      customCar: this.effectiveCustomCar(flow),
     }));
   }
 
   private rowsFromOrder(order: string[], times: Record<string, number | null>): QualiRow[] {
     const pole = order.length ? times[order[0]] ?? null : null;
     return order.map((id, i) => {
-      const d = DRIVER_MAP[id];
+      const customCar = this.save.customCar;
+      const d = resolveDriver(id, customCar);
       const t = times[id] ?? null;
       return {
         driverId: id,
@@ -1039,12 +1197,13 @@ export class App {
     const combined: QualiRow[] = [...q3, ...q2Out, ...q1Out].map((r) => ({ ...r }));
     const seen = new Set<string>();
     const unique = combined.filter((r) => (seen.has(r.driverId) ? false : (seen.add(r.driverId), true)));
-    // Defensive fallback: make sure all 22 drivers exist in the final list.
-    for (const d of DRIVERS) {
+    // Defensive fallback: make sure every driver in this session exists in the final list.
+    const customCar = this.effectiveCustomCar(flow);
+    for (const d of rosterDrivers(customCar, isCustomDriverId(flow.playerDriverId))) {
       if (!seen.has(d.id)) unique.push({ driverId: d.id, teamId: d.teamId, position: unique.length + 1, bestLap: null, gap: null, laps: 0 });
     }
     const pole = unique[0]?.bestLap ?? null;
-    return unique.slice(0, 22).map((r, i) => ({
+    return unique.slice(0, 23).map((r, i) => ({
       ...r,
       position: i + 1,
       gap: r.bestLap != null && pole != null ? r.bestLap - pole : null,
@@ -1057,13 +1216,13 @@ export class App {
     if (!q) return;
     let active: string[];
     if (seg === 0) {
-      active = this.allDriverIds();
+      active = this.allDriverIds(flow.playerDriverId);
       q.q1 = undefined; q.q2 = undefined; q.q3 = undefined;
     } else if (seg === 1) {
-      active = q.q1?.advancingDriverIds ?? this.allDriverIds();
+      active = q.q1?.advancingDriverIds ?? this.allDriverIds(flow.playerDriverId);
       q.q2 = undefined; q.q3 = undefined;
     } else {
-      active = q.q2?.advancingDriverIds ?? q.q1?.advancingDriverIds ?? this.allDriverIds();
+      active = q.q2?.advancingDriverIds ?? q.q1?.advancingDriverIds ?? this.allDriverIds(flow.playerDriverId);
       q.q3 = undefined;
     }
     this.hideOverlay();
@@ -1073,9 +1232,10 @@ export class App {
   // ───────────────────────────── Overlays ─────────────────────────────
 
   private preRaceArgs(flow: SessionFlow) {
-    const track = TRACK_MAP[flow.trackId] ?? TRACKS[0];
+    const track = this.resolveTrack(flow.trackId);
     return {
       track,
+      customCar: this.effectiveCustomCar(flow),
       sessionLabel: flow.sessionLabel,
       grid: flow.grid,
       gridTimes: flow.gridTimes,
@@ -1102,7 +1262,7 @@ export class App {
   private showPauseOverlay(): void {
     const flow = this.session;
     if (!flow) return;
-    const track = TRACK_MAP[flow.trackId] ?? TRACKS[0];
+    const track = this.resolveTrack(flow.trackId);
     const snap = flow.latest;
     this.setOverlay('pause', pauseMarkup({
       track,
@@ -1217,7 +1377,7 @@ export class App {
     this.audio.stopRace();
     flow.finished = true;
     flow.result = result;
-    const track = TRACK_MAP[flow.trackId] ?? TRACKS[0];
+    const track = this.resolveTrack(flow.trackId);
     const playerRow = result.classification.find((c) => c.driverId === flow.playerDriverId);
 
     // Online races use their own results screen and never touch the Track Time leaderboard.
@@ -1230,7 +1390,7 @@ export class App {
     let validBestLap: number | null = null;
     if (playerRow?.bestLap != null) {
       try {
-        validBestLap = playerRow.bestLap >= minimumLapTimeForCircuit(flow.trackId) ? playerRow.bestLap : null;
+        validBestLap = playerRow.bestLap >= minimumLapTimeForCircuit(flow.trackId, this.save.customTracks) ? playerRow.bestLap : null;
       } catch {
         validBestLap = null;
       }
@@ -1256,6 +1416,7 @@ export class App {
       this.setOverlay('tracktime-result', trackTimeResultMarkup({
         track,
         driverId: flow.playerDriverId,
+        customCar: this.effectiveCustomCar(flow),
         bestLap,
         raceTime: result.raceTime,
         newPersonalBest: newBest || !!flow.ttNewBest,
@@ -1279,7 +1440,11 @@ export class App {
         const span = el.querySelector('span');
         if (span) span.textContent = `Could not save your lap: ${error instanceof Error ? error.message : 'unknown error'}`;
       };
-      if (user && bestLap != null) {
+      if (track.isCustom) {
+        // Private maps stay off the public leaderboard; the lap and ghost are saved on this device.
+        const el = document.getElementById('tt-submit-status');
+        if (el) el.innerHTML = `${icon('check')}<span>Private map: your best lap and ghost are saved on this device only.</span>`;
+      } else if (user && bestLap != null) {
         const fetchRank = async (): Promise<number | null> => {
           try { return await fetchTrackTimeRank(flow.trackId, user.id); } catch { return null; }
         };
@@ -1298,9 +1463,11 @@ export class App {
       return;
     }
 
+    let devTokens = 0;
     if (flow.context === 'championship') {
       const champ = this.save.championship;
       if (champ && !champ.results.some((r) => r.round === track.round)) {
+        ensureDevelopment(champ);
         const round: RoundResult = {
           round: track.round,
           trackId: flow.trackId,
@@ -1316,6 +1483,9 @@ export class App {
         champ.format = flow.format;
         champ.distance = distanceFraction(flow.distanceKey);
         champ.weatherMode = flow.weather;
+        const status = playerRow?.status === 'dnf' ? 'dnf' : playerRow?.status === 'dsq' ? 'dsq' : 'finished';
+        const update = advanceDevelopment(champ, { position: playerRow?.position ?? null, status });
+        devTokens = update.tokensEarned;
       }
     }
     persistSave(this.save);
@@ -1324,11 +1494,15 @@ export class App {
       track,
       context: flow.context,
       championship: flow.context === 'championship' ? this.save.championship : null,
+      customCar: this.effectiveCustomCar(flow),
     });
     const pos = playerRow?.position ?? result.playerPosition;
     const podium = pos <= 3 && !result.dsq && playerRow?.status !== 'dnf';
     this.setOverlay('results', html + (podium ? confettiMarkup() : ''));
     if (newBest) window.setTimeout(() => this.toast(`New personal best at ${track.shortName}: ${formatLapTime(playerRow?.bestLap)}`), 500);
+    if (devTokens > 0) {
+      window.setTimeout(() => this.toast(`Round complete: +${devTokens} upgrade token${devTokens === 1 ? '' : 's'} for your car. Open the season hub to spend them.`), 900);
+    }
   }
 
   private finishOnlineRace(flow: SessionFlow, _result: SessionResult, playerRow: SessionClassificationRow | undefined): void {
@@ -1351,7 +1525,7 @@ export class App {
   private refreshOnlineResultsOverlay(flow: SessionFlow): void {
     const o = flow.online;
     if (!o) return;
-    const track = TRACK_MAP[flow.trackId] ?? TRACKS[0];
+    const track = this.resolveTrack(flow.trackId);
     const rows = this.buildOnlineResults(flow);
     const myRow = rows.find((r) => r.isMe);
     this.setOverlay('online-results', onlineResultsMarkup({
@@ -1507,13 +1681,14 @@ export class App {
       const retired = fin?.retired ?? r?.retired ?? false;
       const finished = !!fin && !fin.retired;
       const laps = r?.lapsCompleted ?? 0;
-      const d = DRIVER_MAP[member.driverId];
+      const d = resolveDriver(member.driverId, this.save.customCar);
+      const dt = d ? resolveTeam(d.teamId, this.save.customCar) : undefined;
       rows.push({
         name: r?.username ?? fin?.username ?? member.username, isMe: false,
         lap: Math.min(flow.laps, laps + 1), best: fin?.bestLap ?? r?.bestLap ?? null,
         progress: finished ? flow.laps * L : laps * L + (r?.s ?? 0),
         status: retired ? 'DNF' : finished ? 'FINISHED' : r ? '' : 'CONNECTING',
-        color: (d ? TEAM_MAP[d.teamId]?.color : undefined) ?? '#7f93ad',
+        color: dt?.color ?? '#7f93ad',
       });
     }
     rows.sort((a, b) => b.progress - a.progress);

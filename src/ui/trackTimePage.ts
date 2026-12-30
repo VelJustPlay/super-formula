@@ -1,5 +1,7 @@
-import { DRIVERS, DRIVER_MAP, TEAMS, TEAM_MAP, teamDrivers } from '../data/teams';
-import { TRACKS, TRACK_MAP, formatLapRecord, type TrackDef } from '../data/tracks';
+import { DRIVERS } from '../data/teams';
+import { TRACKS, formatLapRecord, type TrackDef } from '../data/tracks';
+import { resolveTrackDef, isCustomTrackId } from '../game/customTracks';
+import { customTeam, resolveDriver, resolveTeam, rosterDrivers, rosterTeams } from '../game/customization';
 import type { SaveData } from '../core/storage';
 import { escapeHtml, formatLapTime, flagBadge } from '../core/format';
 import type { AuthManager } from '../net/auth';
@@ -34,8 +36,8 @@ export class TrackTimePage {
     private auth: AuthManager,
     private cb: TrackTimeCallbacks,
   ) {
-    this.trackId = TRACK_MAP[save.favouriteTrackId] ? save.favouriteTrackId : TRACKS[0].id;
-    this.driverId = DRIVER_MAP[save.favouriteDriverId] ? save.favouriteDriverId : DRIVERS[0].id;
+    this.trackId = resolveTrackDef(save.favouriteTrackId, save.customTracks) ? save.favouriteTrackId : TRACKS[0].id;
+    this.driverId = resolveDriver(save.favouriteDriverId, save.customCar) ? save.favouriteDriverId : DRIVERS[0].id;
     this.render();
     void this.loadBoard();
     this.unsub = auth.onChange(() => {
@@ -49,13 +51,20 @@ export class TrackTimePage {
   }
 
   private track(): TrackDef {
-    return TRACK_MAP[this.trackId] ?? TRACKS[0];
+    return resolveTrackDef(this.trackId, this.save.customTracks) ?? TRACKS[0];
   }
 
   private async loadBoard(): Promise<void> {
     const token = ++this.token;
     this.loading = true;
     this.error = '';
+    if (isCustomTrackId(this.trackId)) {
+      // Private maps never go to the public leaderboard.
+      this.rows = [];
+      this.loading = false;
+      if (this.page?.isConnected) this.renderBoard();
+      return;
+    }
     if (this.page?.isConnected) this.renderBoard();
     try {
       if (!this.auth.state.configured) {
@@ -78,7 +87,9 @@ export class TrackTimePage {
     const state = this.auth.state;
     const track = this.track();
     let body: string;
-    if (!state.configured) {
+    if (track.isCustom) {
+      body = `<div class="tt-board-empty">${icon('lock')}<b>PRIVATE MAP · NO PUBLIC LEADERBOARD</b><span>This circuit is in your private gallery. Your best lap and ghost are still saved on this device.</span></div>`;
+    } else if (!state.configured) {
       body = `<div class="tt-board-empty">${icon('info')}<b>LEADERBOARD NOT AVAILABLE RIGHT NOW</b><span>The Track Time leaderboard is not available right now. Free driving still works.</span></div>`;
     } else if (this.loading) {
       body = `<div class="tt-board-empty"><b>LOADING TIMES…</b><span>Reading the fastest laps for ${escapeHtml(track.shortName)}.</span></div>`;
@@ -88,7 +99,7 @@ export class TrackTimePage {
       body = `<div class="tt-board-empty">${icon('clock')}<b>NO TIMES YET</b><span>Be the first player to set a clean lap at ${escapeHtml(track.shortName)}.</span></div>`;
     } else {
       body = `<div class="tt-board-rows">${this.rows.map((r) => {
-        const d = r.driverId ? DRIVER_MAP[r.driverId] : undefined;
+        const d = r.driverId ? resolveDriver(r.driverId, this.save.customCar) : undefined;
         const when = r.achievedAt ? new Date(r.achievedAt).toLocaleDateString() : '';
         const assist = r.assists ? (ASSIST_META.find((a) => a.id === r.assists)?.label ?? r.assists) : '';
         return `
@@ -115,13 +126,21 @@ export class TrackTimePage {
 
   private template(): string {
     const track = this.track();
-    const driver = DRIVER_MAP[this.driverId] ?? DRIVERS[0];
-    const team = TEAM_MAP[driver.teamId];
+    const driver = resolveDriver(this.driverId, this.save.customCar) ?? DRIVERS[0];
+    const team = resolveTeam(driver.teamId, this.save.customCar) ?? customTeam(this.save.customCar);
     const state = this.auth.state;
     const best = this.save.bestLaps[track.id];
     const ghost = this.save.trackGhosts[track.id];
-    const trackOptions = TRACKS.map((t) => `<option value="${t.id}">R${String(t.round).padStart(2, '0')} · ${escapeHtml(t.shortName)} — ${escapeHtml(t.circuitName)}</option>`).join('');
-    const driverOptions = TEAMS.map((t) => `<optgroup label="${escapeHtml(t.name)}">${teamDrivers(t.id).map((d) => `<option value="${d.id}">${escapeHtml(d.name)} · #${d.number}</option>`).join('')}</optgroup>`).join('');
+    const customTracks = this.save.customTracks ?? [];
+    const realOptions = TRACKS.map((t) => `<option value="${t.id}">R${String(t.round).padStart(2, '0')} · ${escapeHtml(t.shortName)} — ${escapeHtml(t.circuitName)}</option>`).join('');
+    const customOptions = customTracks.map((t) => `<option value="${t.id}">${escapeHtml(t.name)} — private map</option>`).join('');
+    const trackOptions = realOptions + (customOptions ? `<optgroup label="Your private maps">${customOptions}</optgroup>` : '');
+    const allDrivers = rosterDrivers(this.save.customCar, true);
+    const driverOptions = rosterTeams(this.save.customCar, true).map((t) => {
+      const list = allDrivers.filter((d) => d.teamId === t.id);
+      if (!list.length) return '';
+      return `<optgroup label="${escapeHtml(t.name)}">${list.map((d) => `<option value="${d.id}">${escapeHtml(d.name)} · #${d.number}${d.id === 'custom' ? ' · YOUR CAR' : ''}</option>`).join('')}</optgroup>`;
+    }).join('');
     let accountLine: string;
     if (!state.configured) {
       accountLine = `<span class="tt-account is-guest">${icon('info')}The leaderboard is not available right now.</span>`;
@@ -146,16 +165,16 @@ export class TrackTimePage {
             <div class="tt-hero card" style="--accent:${team.color}">
               <div class="tt-hero-head">
                 <div>
-                  <span class="eyebrow">ROUND ${String(track.round).padStart(2, '0')} · ${escapeHtml(track.country)}</span>
+                  <span class="eyebrow">${track.isCustom ? 'PRIVATE MAP · ONLY YOU CAN SEE IT' : `ROUND ${String(track.round).padStart(2, '0')} · ${escapeHtml(track.country)}`}</span>
                   <h2>${escapeHtml(track.gpName)}</h2>
                   <p>${escapeHtml(track.circuitName)} · ${(track.length / 1000).toFixed(3)} km · ${track.corners} turns</p>
                 </div>
-                <span class="tt-hero-lap">${escapeHtml(formatLapRecord(track.lapRecord))}<small>LAP RECORD</small></span>
+                <span class="tt-hero-lap">${track.isCustom ? 'PRIVATE<small>CUSTOM MAP</small>' : `${escapeHtml(formatLapRecord(track.lapRecord))}<small>LAP RECORD</small>`}</span>
               </div>
-              <div class="tt-hero-map">${trackSvg(track.id, 'tt-track-svg', true)}</div>
+              <div class="tt-hero-map">${trackSvg(track.id, 'tt-track-svg', true, customTracks)}</div>
               <div class="tt-hero-foot">
                 <span class="best-chip${best ? '' : ' is-empty'}">${icon('clock')} ${best ? `YOUR BEST ${formatLapTime(best.time)}` : 'NO PERSONAL BEST YET'}</span>
-                <span class="tt-best-note">${best ? `Set with ${escapeHtml(DRIVER_MAP[best.driverId]?.lastName ?? 'a car')}` : 'Laps with a cut are deleted.'}</span>
+                <span class="tt-best-note">${best ? `Set with ${escapeHtml(resolveDriver(best.driverId, this.save.customCar)?.lastName ?? 'a car')}` : 'Laps with a cut are deleted.'}</span>
               </div>
             </div>
 
@@ -233,12 +252,12 @@ export class TrackTimePage {
     const el = e.target as HTMLSelectElement | null;
     if (!el || el.tagName !== 'SELECT') return;
     if (el.id === 'tt-track') {
-      this.trackId = TRACK_MAP[el.value] ? el.value : TRACKS[0].id;
+      this.trackId = resolveTrackDef(el.value, this.save.customTracks) ? el.value : TRACKS[0].id;
       this.rows = [];
       this.render();
       void this.loadBoard();
     } else if (el.id === 'tt-driver') {
-      this.driverId = DRIVER_MAP[el.value] ? el.value : DRIVERS[0].id;
+      this.driverId = resolveDriver(el.value, this.save.customCar) ? el.value : DRIVERS[0].id;
       this.render();
     }
   };

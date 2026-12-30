@@ -1,5 +1,6 @@
 import type { CarSnapshot, SessionSnapshot } from '../game/types';
 import { buildTrack, type Track } from '../game/track';
+import type { CustomTrack } from '../game/customTracks';
 import { formatClock } from '../core/format';
 
 interface Fit {
@@ -35,8 +36,8 @@ export class Minimap {
     this.ctx = canvas.getContext('2d');
   }
 
-  setTrack(trackId: string): void {
-    const track = buildTrack(trackId);
+  setTrack(trackId: string, customTracks?: CustomTrack[]): void {
+    const track = buildTrack(trackId, customTracks);
     this.track = track;
     this.targets.clear();
     this.positions.clear();

@@ -1,5 +1,6 @@
 import type { TrackDef } from '../data/tracks';
-import { DRIVER_MAP, TEAM_MAP } from '../data/teams';
+import { DRIVERS, TEAM_MAP } from '../data/teams';
+import { resolveDriver, resolveTeam, type CarCustomization } from '../game/customization';
 import { formatLapTime, formatClock, escapeHtml, flagBadge } from '../core/format';
 import type { LapLogEntry } from '../game/types';
 import { icon } from './icons';
@@ -16,16 +17,20 @@ export interface TrackTimeResultArgs {
   lapLog?: LapLogEntry[];
   loggedIn: boolean;
   configured: boolean;
+  customCar?: CarCustomization;
 }
 
 /** Result of one Track Time run: the best clean lap and every lap time from the run. */
 export function trackTimeResultMarkup(a: TrackTimeResultArgs): string {
-  const driver = DRIVER_MAP[a.driverId];
-  const team = driver ? TEAM_MAP[driver.teamId] : null;
+  const customCar = a.customCar;
+  const driver = resolveDriver(a.driverId, customCar) ?? DRIVERS[0];
+  const team = resolveTeam(driver.teamId, customCar) ?? TEAM_MAP[driver.teamId];
   const color = team?.color ?? '#ff2d3f';
   const best = a.bestLap != null ? formatLapTime(a.bestLap) : 'NO CLEAN LAP';
   let status: string;
-  if (!a.configured) {
+  if (a.track.isCustom) {
+    status = `${icon('check')}<span>Private map: your best lap and ghost are saved on this device only. There is no public leaderboard for your own maps.</span>`;
+  } else if (!a.configured) {
     status = `${icon('info')}<span>The leaderboard is not available right now. This time is saved only as your personal best on this device.</span>`;
   } else if (!a.loggedIn) {
     status = `${icon('lock')}<span>Log in to post this lap on the Track Time leaderboard.</span><button class="btn btn-ghost btn-sm" type="button" data-action="tt-login">LOG IN</button>`;
@@ -103,11 +108,15 @@ export interface OnlineResultArgs {
 }
 
 /** Final order of an online room race, with every player's username. */
+function customCarOf(a: unknown): CarCustomization | undefined {
+  return (a as { customCar?: CarCustomization }).customCar;
+}
+
 export function onlineResultsMarkup(a: OnlineResultArgs): string {
   const winnerTime = a.rows.find((r) => r.finished && !r.retired && r.finishTime != null)?.finishTime ?? null;
   const rows = a.rows.map((r) => {
-    const d = DRIVER_MAP[r.driverId];
-    const team = d ? TEAM_MAP[d.teamId] : null;
+    const d = resolveDriver(r.driverId, customCarOf(a)) ?? null;
+    const team = d ? resolveTeam(d.teamId, customCarOf(a)) : null;
     let result: string;
     if (r.retired) result = 'DNF';
     else if (r.finished && r.finishTime != null) {
