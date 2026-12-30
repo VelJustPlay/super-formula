@@ -58,7 +58,7 @@ export function trackTimeResultMarkup(a: TrackTimeResultArgs): string {
     <div class="overlay-card results-overlay tt-result-overlay" role="dialog" aria-modal="true" aria-label="Track Time result">
       <header class="overlay-head results-head">
         <div>
-          <span class="eyebrow">TRACK TIME · FREE DRIVING · ${escapeHtml(a.track.country.toUpperCase())}</span>
+          <span class="eyebrow">TRACK TIME · FREE DRIVING · ${a.track.isCustom ? 'PRIVATE MAP' : escapeHtml(a.track.country.toUpperCase())}</span>
           <h2>${flagBadge(a.track.flag)} ${escapeHtml(a.track.gpName)}</h2>
           <p>${escapeHtml(a.track.circuitName)} · Solo time attack</p>
         </div>

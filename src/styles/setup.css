@@ -58,6 +58,20 @@
 .best-chip .ico { width: 13px; height: 13px; }
 .best-chip.is-empty { color: var(--dim); border-color: var(--line); background: transparent; }
 .hero-theme { font-size: 0.56rem; color: var(--dim); font-weight: 600; }
+.map-picks-wrap { margin-top: 10px; }
+.map-picks-label { display: block; font-size: 0.58rem; font-weight: 700; letter-spacing: 0.04em; color: var(--dim); margin-bottom: 6px; }
+.map-picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.map-pick {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 7px 10px;
+  border-radius: 10px; border: 1px solid var(--line); background: #0e1722; color: #dfe8f1;
+  cursor: pointer; font: inherit; text-align: left; min-width: 0; max-width: 100%;
+  transition: border-color 0.15s, background 0.15s;
+}
+.map-pick b { font-weight: 800; font-size: 0.78rem; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 190px; }
+.map-pick small { font-size: 0.62rem; color: var(--muted); line-height: 1.2; }
+.map-pick:hover { border-color: rgba(49, 224, 255, 0.6); background: #122030; }
+.map-pick.is-selected { border-color: var(--cyan); background: rgba(49, 224, 255, 0.13); }
+.map-pick.is-selected small { color: #b9ecfa; }
 .setup-circuit-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
 .setup-circuit-foot .hint { font-size: 0.62rem; color: var(--dim); font-weight: 600; }
 

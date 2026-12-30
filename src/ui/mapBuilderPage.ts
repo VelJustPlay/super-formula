@@ -1128,6 +1128,8 @@ export class MapBuilderPage {
     else this.tracks.unshift(track);
     this.editing!.id = track.id;
     this.editing!.createdAt = track.createdAt;
+    const eyebrow = this.page?.querySelector<HTMLElement>('.page-mapbuilder .topbar-title .eyebrow');
+    if (eyebrow) eyebrow.textContent = 'EDIT PRIVATE MAP';
     this.cb.onSave(track);
     this.setStatus('Saved to your private gallery. Only you can see and drive this map.', 'ok');
     return track;

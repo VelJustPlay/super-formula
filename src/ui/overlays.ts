@@ -92,11 +92,11 @@ export function preRaceMarkup(a: PreRaceArgs): string {
     <div class="overlay-card grid-overlay" role="dialog" aria-modal="true" aria-label="Starting grid">
       <header class="overlay-head">
         <div>
-          <span class="eyebrow">Round ${a.track.round} · ${escapeHtml(a.sessionLabel)}</span>
+          <span class="eyebrow">${a.track.isCustom ? 'Private map' : `Round ${a.track.round}`} · ${escapeHtml(a.sessionLabel)}</span>
           <h2>${flagBadge(a.track.flag)} ${escapeHtml(a.track.gpName)}</h2>
           <p>${escapeHtml(a.track.circuitName)}</p>
         </div>
-        <span class="overlay-round-badge">${escapeHtml(a.track.countryCode)}<small>R${String(a.track.round).padStart(2, '0')}</small></span>
+        <span class="overlay-round-badge">${escapeHtml(a.track.countryCode)}<small>${a.track.isCustom ? 'PRIVATE' : `R${String(a.track.round).padStart(2, '0')}`}</small></span>
       </header>
       <div class="grid-overlay-body">
         <section class="grid-list" aria-label="Starting grid">
@@ -256,9 +256,9 @@ export function qualiResultMarkup(a: QualiResultArgs): string {
     <div class="overlay-card quali-result-overlay" role="dialog" aria-modal="true" aria-label="Qualifying results">
       <header class="overlay-head">
         <div>
-          <span class="eyebrow">${kicker} · ROUND ${String(a.track.round).padStart(2, '0')}</span>
+          <span class="eyebrow">${kicker} · ${a.track.isCustom ? 'PRIVATE MAP' : `ROUND ${String(a.track.round).padStart(2, '0')}`}</span>
           <h2>${flagBadge(a.track.flag)} ${escapeHtml(a.track.gpName)}</h2>
-          <p>${escapeHtml(a.track.circuitName)} · ${escapeHtml(a.track.date)} 2026</p>
+          <p>${escapeHtml(a.track.circuitName)} · ${a.track.isCustom ? 'Private map' : `${escapeHtml(a.track.date)} 2026`}</p>
         </div>
         <span class="overlay-round-badge">Q${qn}<small>RESULT</small></span>
       </header>
@@ -464,9 +464,9 @@ export function raceResultsMarkup(a: ResultsArgs): string {
     <div class="overlay-card results-overlay" role="dialog" aria-modal="true" aria-label="Race results">
       <header class="overlay-head results-head">
         <div>
-          <span class="eyebrow">ROUND ${String(a.track.round).padStart(2, '0')} · ${escapeHtml(r.sessionLabel)} · ${r.laps} LAPS · ${r.weather === 'wet' ? 'WET' : 'DRY'}</span>
+          <span class="eyebrow">${a.track.isCustom ? 'PRIVATE MAP' : `ROUND ${String(a.track.round).padStart(2, '0')}`} · ${escapeHtml(r.sessionLabel)} · ${r.laps} LAPS · ${r.weather === 'wet' ? 'WET' : 'DRY'}</span>
           <h2>${flagBadge(a.track.flag)} ${escapeHtml(a.track.gpName)} ${r.weather === 'wet' ? '<small class="weather-inline">RAIN RACE</small>' : ''}</h2>
-          <p>${escapeHtml(a.track.circuitName)} · Final classification · ${a.context === 'championship' ? '2026 Championship round' : 'Single race'}</p>
+          <p>${escapeHtml(a.track.circuitName)} · Final classification · ${a.context === 'championship' ? '2026 Championship round' : a.track.isCustom ? 'Private map' : 'Single race'}</p>
         </div>
         <span class="overlay-round-badge">${icon('flag')}<small>${r.isSprint ? 'SPRINT' : 'CHEQUERED'}</small></span>
       </header>

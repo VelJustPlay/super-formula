@@ -1,6 +1,6 @@
 import { TRACKS, formatLapRecord, type TrackDef } from '../data/tracks';
 import { DRIVERS, type Driver, type Team } from '../data/teams';
-import { resolveTrackDef, type CustomTrack } from '../game/customTracks';
+import { customTrackDef, resolveTrackDef, type CustomTrack } from '../game/customTracks';
 import { customTeam, resolveDriver, resolveTeam, rosterDrivers, rosterTeams, type CarCustomization } from '../game/customization';
 import { TYRES, type Compound } from '../game/tyres';
 import { RULES, STRICTNESS_ORDER, type Strictness } from '../game/rules';
@@ -79,7 +79,7 @@ export class SetupScreen {
     const customTracks = this.cb.customTracks ?? [];
     const realOptions = TRACKS.map((t) => `<option value="${t.id}">R${String(t.round).padStart(2, '0')} · ${escapeHtml(t.shortName)} — ${escapeHtml(t.circuitName)}</option>`).join('');
     const customOptions = customTracks.map((t) => `<option value="${t.id}">${escapeHtml(t.name)} — private map</option>`).join('');
-    const trackOptions = realOptions + (customOptions ? `<optgroup label="Your private maps">${customOptions}</optgroup>` : '');
+    const trackOptions = (customOptions ? `<optgroup label="Your private maps">${customOptions}</optgroup>` : '') + realOptions;
     const customCar = this.cb.customCar;
     const allDrivers = rosterDrivers(customCar, true);
     const driverOptions = rosterTeams(customCar, true).map((t) => {
@@ -123,6 +123,16 @@ export class SetupScreen {
               <span>Circuit</span>
               <select class="field-select" id="track-select" aria-label="Circuit">${trackOptions}</select>
             </label>
+            ${customTracks.length ? `<div class="map-picks-wrap">
+              <span class="map-picks-label">YOUR PRIVATE MAPS · PICK WITH ONE CLICK</span>
+              <div class="map-picks" role="group" aria-label="Your private maps">
+                ${customTracks.map((t) => {
+                  const d = customTrackDef(t);
+                  const on = this.state.trackId === t.id;
+                  return `<button class="map-pick${on ? ' is-selected' : ''}" type="button" data-map-pick="${t.id}" aria-pressed="${on}"><b>${escapeHtml(t.name)}</b><small>${(d.length / 1000).toFixed(2)} km · ${d.corners} turns</small></button>`;
+                }).join('')}
+              </div>
+            </div>` : ''}
             <div class="setup-circuit-foot">
               <button class="btn btn-secondary btn-sm" type="button" data-action="map-builder">${icon('grid')}MAP BUILDER</button>
               <span class="hint">Make your own private map on a PC</span>
@@ -224,6 +234,12 @@ export class SetupScreen {
       this.cb.onStart({ ...this.state });
       return;
     }
+    const mapPick = target.closest<HTMLElement>('[data-map-pick]');
+    if (mapPick) {
+      const id = mapPick.dataset.mapPick ?? '';
+      if (resolveTrackDef(id, this.cb.customTracks)) this.commit({ trackId: id });
+      return;
+    }
     const formatEl = target.closest<HTMLElement>('[data-format]');
     if (formatEl) { this.commit({ format: formatEl.dataset.format as 'quick' | 'weekend' }); return; }
     const weatherEl = target.closest<HTMLElement>('[data-weather]');
@@ -268,6 +284,11 @@ export class SetupScreen {
     // Selects.
     const trackSel = this.page.querySelector<HTMLSelectElement>('#track-select');
     if (trackSel) trackSel.value = def.id;
+    this.page.querySelectorAll<HTMLElement>('[data-map-pick]').forEach((el) => {
+      const sel = el.dataset.mapPick === def.id;
+      el.classList.toggle('is-selected', sel);
+      el.setAttribute('aria-pressed', String(sel));
+    });
     const driverSel = this.page.querySelector<HTMLSelectElement>('#driver-select');
     if (driverSel) driverSel.value = driver.id;
     const strictSel = this.page.querySelector<HTMLSelectElement>('#strict-select');

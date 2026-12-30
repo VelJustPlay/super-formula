@@ -1,6 +1,7 @@
 import type { SaveData } from '../core/storage';
 import { TEAM_MAP } from '../data/teams';
 import { getTrack } from '../data/tracks';
+import { resolveTrackDef } from '../game/customTracks';
 import { resolveDriver, resolveTeam, customTeam, isCustomDriverId } from '../game/customization';
 import { drawCarPreview } from '../game/carArt';
 import { trackSvg } from './trackSvg';
@@ -16,7 +17,8 @@ export function menuMarkup(save: SaveData, account: { username: string | null; c
   const accountLabel = account.username ? escapeHtml(account.username) : 'LOG IN';
   const accountTitle = account.username ? 'Account' : account.configured ? 'Log in or create an account' : 'Not available right now';
   const accountIcon = account.username ? 'check' : 'lock';
-  const track = getTrack(save.favouriteTrackId);
+  const track = resolveTrackDef(save.favouriteTrackId, save.customTracks) ?? getTrack(save.favouriteTrackId);
+  const isPrivateSpot = !!track.isCustom;
   const champ = save.championship;
   const seasonSub = champ
     ? champ.roundIndex >= 24
@@ -92,13 +94,13 @@ export function menuMarkup(save: SaveData, account: { username: string | null; c
           </div>
         </div>
         <div class="spotlight-card">
-          <div class="spotlight-map">${trackSvg(track.id, 'spotlight-svg', true)}</div>
+          <div class="spotlight-map">${trackSvg(track.id, 'spotlight-svg', true, save.customTracks)}</div>
           <div class="spotlight-info">
-            <span class="eyebrow">ROUND ${String(track.round).padStart(2, '0')} · CIRCUIT SPOTLIGHT</span>
+            <span class="eyebrow">${isPrivateSpot ? 'PRIVATE MAP · CIRCUIT SPOTLIGHT' : `ROUND ${String(track.round).padStart(2, '0')} · CIRCUIT SPOTLIGHT`}</span>
             <b>${flagBadge(track.flag)} ${escapeHtml(track.gpName)}</b>
             <span>${escapeHtml(track.circuitName)} · ${(track.length / 1000).toFixed(3)} km · ${track.corners} turns</span>
           </div>
-          ${track.sprint ? '<span class="spotlight-badge">SPRINT</span>' : track.night ? '<span class="spotlight-badge">NIGHT</span>' : ''}
+          ${isPrivateSpot ? '<span class="spotlight-badge">YOUR MAP</span>' : track.sprint ? '<span class="spotlight-badge">SPRINT</span>' : track.night ? '<span class="spotlight-badge">NIGHT</span>' : ''}
         </div>
       </div>
     </div>

@@ -1,8 +1,8 @@
 import { DRIVERS } from '../data/teams';
 import { TRACKS, formatLapRecord, type TrackDef } from '../data/tracks';
-import { resolveTrackDef, isCustomTrackId } from '../game/customTracks';
+import { customTrackDef, resolveTrackDef, isCustomTrackId } from '../game/customTracks';
 import { customTeam, resolveDriver, resolveTeam, rosterDrivers, rosterTeams } from '../game/customization';
-import type { SaveData } from '../core/storage';
+import { persistSave, type SaveData } from '../core/storage';
 import { escapeHtml, formatLapTime, flagBadge } from '../core/format';
 import type { AuthManager } from '../net/auth';
 import { fetchTrackTimeLeaderboard, type LeaderboardRow } from '../net/leaderboard';
@@ -134,7 +134,7 @@ export class TrackTimePage {
     const customTracks = this.save.customTracks ?? [];
     const realOptions = TRACKS.map((t) => `<option value="${t.id}">R${String(t.round).padStart(2, '0')} · ${escapeHtml(t.shortName)} — ${escapeHtml(t.circuitName)}</option>`).join('');
     const customOptions = customTracks.map((t) => `<option value="${t.id}">${escapeHtml(t.name)} — private map</option>`).join('');
-    const trackOptions = realOptions + (customOptions ? `<optgroup label="Your private maps">${customOptions}</optgroup>` : '');
+    const trackOptions = (customOptions ? `<optgroup label="Your private maps">${customOptions}</optgroup>` : '') + realOptions;
     const allDrivers = rosterDrivers(this.save.customCar, true);
     const driverOptions = rosterTeams(this.save.customCar, true).map((t) => {
       const list = allDrivers.filter((d) => d.teamId === t.id);
@@ -193,6 +193,16 @@ export class TrackTimePage {
                   <select class="field-select" id="tt-driver" aria-label="Driver">${driverOptions}</select>
                 </label>
               </div>
+              ${customTracks.length ? `<div class="map-picks-wrap">
+                <span class="map-picks-label">YOUR PRIVATE MAPS · PICK WITH ONE CLICK</span>
+                <div class="map-picks" role="group" aria-label="Your private maps">
+                  ${customTracks.map((t) => {
+                    const d = customTrackDef(t);
+                    const on = this.trackId === t.id;
+                    return `<button class="map-pick${on ? ' is-selected' : ''}" type="button" data-action="tt-map-pick" data-id="${t.id}" aria-pressed="${on}"><b>${escapeHtml(t.name)}</b><small>${(d.length / 1000).toFixed(2)} km · ${d.corners} turns</small></button>`;
+                  }).join('')}
+                </div>
+              </div>` : ''}
               <div class="tt-car-line">
                 <span class="tt-team-bar" style="background:${team.color}"></span>
                 <b>${flagBadge(driver.flag)} ${escapeHtml(driver.name)}</b>
@@ -222,7 +232,9 @@ export class TrackTimePage {
   }
 
   private render(): void {
+    const scrollTop = this.root.scrollTop;
     this.root.innerHTML = this.template();
+    this.root.scrollTop = scrollTop;
     this.page = this.root.querySelector<HTMLElement>('.page-tracktime');
     if (!this.page) return;
     const trackSel = this.page.querySelector<HTMLSelectElement>('#tt-track');
@@ -241,6 +253,11 @@ export class TrackTimePage {
     if (action === 'back') { this.cb.onBack(); return; }
     if (action === 'tt-login') { this.cb.onLogin(); return; }
     if (action === 'tt-retry') { void this.loadBoard(); return; }
+    if (action === 'tt-map-pick') {
+      const id = actionEl.dataset.id ?? '';
+      if (id && resolveTrackDef(id, this.save.customTracks)) this.pickTrack(id);
+      return;
+    }
     if (action === 'tt-start') {
       this.save.favouriteTrackId = this.trackId;
       this.save.favouriteDriverId = this.driverId;
@@ -252,13 +269,22 @@ export class TrackTimePage {
     const el = e.target as HTMLSelectElement | null;
     if (!el || el.tagName !== 'SELECT') return;
     if (el.id === 'tt-track') {
-      this.trackId = resolveTrackDef(el.value, this.save.customTracks) ? el.value : TRACKS[0].id;
-      this.rows = [];
-      this.render();
-      void this.loadBoard();
+      this.pickTrack(resolveTrackDef(el.value, this.save.customTracks) ? el.value : TRACKS[0].id);
     } else if (el.id === 'tt-driver') {
       this.driverId = resolveDriver(el.value, this.save.customCar) ? el.value : DRIVERS[0].id;
+      this.save.favouriteDriverId = this.driverId;
+      persistSave(this.save);
       this.render();
     }
   };
+
+  /** Switch to another circuit, keep the page scroll and remember the choice. */
+  private pickTrack(id: string): void {
+    this.trackId = id;
+    this.save.favouriteTrackId = id;
+    persistSave(this.save);
+    this.rows = [];
+    this.render();
+    void this.loadBoard();
+  }
 }
