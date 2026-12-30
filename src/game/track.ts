@@ -280,7 +280,7 @@ export class Track {
     // runs past the last point and folds the track at the start line.
     const cum = rawCum.map((v) => v * scale);
 
-    const N = Math.max(260, Math.min(2600, Math.round(length / 3)));
+    const N = Math.max(260, Math.min(5000, Math.round(length / 3)));
     const step = length / N;
     const x = new Float64Array(N);
     const y = new Float64Array(N);

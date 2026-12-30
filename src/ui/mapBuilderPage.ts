@@ -3,7 +3,7 @@ import {
   MAP_AUTO_CLOSE_GAP,
   MAP_EDITOR_HEIGHT,
   MAP_EDITOR_WIDTH,
-  MAP_MAX_POINTS,
+  MAP_MIN_LENGTH,
   MAP_MODEL_START,
   MAP_MODELS,
   MAP_OPEN_CLOSE_MIN,
@@ -41,6 +41,14 @@ interface EditorState {
   theme: CustomTrack['theme'];
   /** True while the track is an open line that is still being built with model pieces. */
   open: boolean;
+  /** How many preset track pieces have been placed in this Model Kit. */
+  parts: number;
+}
+
+interface EditorSnapshot {
+  coords: [number, number][];
+  open: boolean;
+  parts: number;
 }
 
 const THEME_BG: Record<string, { grass: string; grid: string }> = {
@@ -65,7 +73,9 @@ export class MapBuilderPage {
   private editing: EditorState | null = null;
   private selected = -1;
   private hoverMid = -1;
-  private undoStack: { coords: [number, number][]; open: boolean }[] = [];
+  private undoStack: EditorSnapshot[] = [];
+  private redoStack: EditorSnapshot[] = [];
+  private snap = false;
   private drag: { kind: 'point' | 'new'; index: number; pointerId: number } | null = null;
   private modelTool: string | null = null;
   private modelRot = 0;
@@ -146,6 +156,7 @@ export class MapBuilderPage {
                 <button class="btn btn-primary btn-sm" type="button" data-action="mb-race" data-id="${t.id}">${icon('flag')}RACE</button>
                 <button class="btn btn-secondary btn-sm" type="button" data-action="mb-alone" data-id="${t.id}">${icon('clock')}DRIVE ALONE</button>
                 <button class="btn btn-ghost btn-sm" type="button" data-action="mb-edit" data-id="${t.id}">EDIT</button>
+                <button class="btn btn-ghost btn-sm" type="button" data-action="mb-copy" data-id="${t.id}" title="Open a copy of this map as a new map">COPY</button>
                 <button class="btn btn-ghost btn-sm btn-danger-ghost" type="button" data-action="mb-delete" data-id="${t.id}">${this.deleteArmed === t.id ? 'CLICK AGAIN TO DELETE' : 'DELETE'}</button>
               </div>
             </div>
@@ -213,6 +224,7 @@ export class MapBuilderPage {
       laps: 12,
       theme: 'park',
       open: false,
+      parts: 0,
     };
   }
 
@@ -229,6 +241,7 @@ export class MapBuilderPage {
       laps: 12,
       theme: 'park',
       open: true,
+      parts: 0,
     };
   }
 
@@ -244,6 +257,7 @@ export class MapBuilderPage {
       laps: track.laps,
       theme: track.theme,
       open: false,
+      parts: 0,
     };
   }
 
@@ -262,7 +276,7 @@ export class MapBuilderPage {
           <div class="card mb-template-intro">
             <span class="eyebrow">START FROM A TEMPLATE OR A MODEL KIT</span>
             <h2>EVERY CIRCUIT STARTS WITH A SHAPE</h2>
-            <p>Start a Model Kit and drag preset track pieces from the toolbox onto the map, like in a building game. Or pick a full shape, then drag its points to make the track yours. The editor checks your track is closed, long enough and does not cross itself before it saves.</p>
+            <p>Start a Model Kit and drag preset track pieces from the toolbox onto the map, like in a building game. You can place as many pieces as you like. Or pick a full shape, then drag its points to make the track yours. The editor checks your track is closed, long enough and does not cross itself before it saves.</p>
           </div>
           <button class="mb-kit-card card" type="button" data-action="mb-model-kit">
             <span class="mb-kit-badge">NEW</span>
@@ -291,6 +305,7 @@ export class MapBuilderPage {
   private openEditor(state: EditorState): void {
     this.editing = state;
     this.undoStack = [];
+    this.redoStack = [];
     this.selected = -1;
     this.hoverMid = -1;
     this.modelTool = null;
@@ -311,6 +326,7 @@ export class MapBuilderPage {
             <div class="mb-canvas-toolbar">
               <button class="btn btn-secondary btn-sm" type="button" data-action="mb-add-mode" title="Click two points or click empty space to add">+ ADD POINT</button>
               <button class="btn btn-ghost btn-sm" type="button" data-action="mb-undo" title="Ctrl+Z">${icon('restart')}UNDO</button>
+              <button class="btn btn-ghost btn-sm" type="button" data-action="mb-redo" title="Ctrl+Y">REDO</button>
               <button class="btn btn-ghost btn-sm btn-danger-ghost" type="button" data-action="mb-remove-selected">REMOVE POINT</button>
               <span class="hint">Drag a track from the toolbox onto the map · drag points to reshape · Delete removes</span>
             </div>
@@ -490,6 +506,9 @@ export class MapBuilderPage {
           <button class="mb-tool-btn" type="button" data-action="mb-rot-l" title="Turn left 45 degrees (Q)">&#8630; Q</button>
           <button class="mb-tool-btn" type="button" data-action="mb-rot-r" title="Turn right 45 degrees (E)">&#8631; E</button>
           <button class="mb-tool-btn" type="button" data-action="mb-flip" title="Mirror left and right (F)">&#8646; F</button>
+          <button class="mb-tool-btn" type="button" data-action="mb-snap" title="Snap points to a 10 m grid" aria-pressed="false">SNAP 10 m</button>
+          <button class="mb-tool-btn" type="button" data-action="mb-close-loop" title="Join the end of the track to the start line">CLOSE LOOP</button>
+          <button class="mb-tool-btn" type="button" data-action="mb-clear" title="Remove every piece and start again from the flag">CLEAR</button>
           <button class="mb-tool-btn" type="button" data-action="mb-cancel-model" title="Stop placing pieces (Esc)">STOP</button>
           <button class="mb-tool-btn mb-tool-new" type="button" data-action="mb-model-kit" title="Start a new Model Kit">NEW KIT</button>
         </div>
@@ -534,6 +553,12 @@ export class MapBuilderPage {
     pal.querySelectorAll<HTMLButtonElement>('[data-action="mb-rot-l"], [data-action="mb-rot-r"], [data-action="mb-flip"], [data-action="mb-cancel-model"]').forEach((b) => {
       b.disabled = !open || !this.modelTool;
     });
+    const snapBtn = pal.querySelector<HTMLButtonElement>('[data-action="mb-snap"]');
+    if (snapBtn) {
+      snapBtn.disabled = !open;
+      snapBtn.classList.toggle('is-on', this.snap);
+      snapBtn.setAttribute('aria-pressed', String(this.snap));
+    }
     const hint = pal.querySelector<HTMLElement>('#mb-palette-hint');
     if (hint) {
       const model = MAP_MODELS.find((m) => m.id === this.modelTool) ?? null;
@@ -544,7 +569,7 @@ export class MapBuilderPage {
         const turnText = turns ? ` · turned ${turns * 45}° right` : '';
         hint.innerHTML = `${icon('play')}<span><b>${escapeHtml(model.label)}</b>${turnText}${this.modelFlip ? ' · mirrored' : ''} is selected. Drag it from the toolbox onto the map, or click the map to place it. Q / E turn · F mirrors · Esc stops.</span>`;
       } else {
-        hint.innerHTML = `${icon('grid')}<span>Drag a track model from the toolbox onto the map. It joins the end of your track. You can also click a model, then click the map.</span>`;
+        hint.innerHTML = `${icon('grid')}<span>Drag a track model from the toolbox onto the map. It joins the end of your track. Place as many pieces as you like. You can also click a model, then click the map.</span>`;
       }
     }
     this.canvas?.classList.toggle('is-placing', open && !!this.modelTool);
@@ -602,16 +627,13 @@ export class MapBuilderPage {
     const model = MAP_MODELS.find((m) => m.id === this.modelTool);
     if (!model) return;
     const placed = placeModelPoints(st.coords, model.id, this.modelRot, this.modelFlip);
-    if (st.coords.length - 1 + placed.length - 1 > MAP_MAX_POINTS) {
-      this.setStatus(`A map can have up to ${MAP_MAX_POINTS} points. Undo or place a shorter piece.`, 'bad');
-      return;
-    }
     if (placed.some(([x, y]) => x < 30 || x > MAP_EDITOR_WIDTH - 30 || y < 30 || y > MAP_EDITOR_HEIGHT - 30)) {
       this.setStatus('That piece goes outside the drawing area. Turn it (Q / E), mirror it (F), or undo the last piece.', 'bad');
       return;
     }
     this.pushUndo();
     st.coords.push(...placed.slice(1));
+    st.parts += 1;
     this.selected = st.coords.length - 1;
     const closed = this.tryAutoClose();
     this.status = closed
@@ -640,7 +662,13 @@ export class MapBuilderPage {
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
-      this.undo();
+      if (e.shiftKey) this.redo();
+      else this.undo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      this.redo();
       return;
     }
     const key = e.key.toLowerCase();
@@ -688,9 +716,22 @@ export class MapBuilderPage {
     return best;
   }
 
+  private pointGap(i: number, p: [number, number]): number {
+    const q = this.editing?.coords[i];
+    return q ? Math.hypot(q[0] - p[0], q[1] - p[1]) : Infinity;
+  }
+
+  private midGap(edge: number, p: [number, number]): number {
+    const st = this.editing;
+    if (!st) return Infinity;
+    const a = st.coords[edge];
+    const b = st.coords[(edge + 1) % st.coords.length];
+    return a && b ? Math.hypot((a[0] + b[0]) / 2 - p[0], (a[1] + b[1]) / 2 - p[1]) : Infinity;
+  }
+
   private hitMidpoint(p: [number, number], radius: number): number {
     const st = this.editing;
-    if (!st || st.coords.length >= MAP_MAX_POINTS) return -1;
+    if (!st) return -1;
     let best = -1;
     let bestD = radius;
     const edges = st.open ? Math.max(0, st.coords.length - 1) : st.coords.length;
@@ -712,19 +753,18 @@ export class MapBuilderPage {
       return;
     }
     const p = this.canvasPoint(e);
-    let idx = this.hitPoint(p, 20);
-    if (idx >= 0) {
+    const idx = this.hitPoint(p, 20);
+    const mid = this.hitMidpoint(p, 15);
+    if (mid >= 0 && (idx < 0 || this.midGap(mid, p) < this.pointGap(idx, p))) {
+      // The pointer is nearer to the "+" handle than to a point: add a point on the edge.
+      this.addPointAfter(mid, p, e.pointerId);
+    } else if (idx >= 0) {
       this.pushUndo();
       this.selected = idx;
       this.drag = { kind: 'point', index: idx, pointerId: e.pointerId };
     } else {
-      const mid = this.hitMidpoint(p, 15);
-      if (mid >= 0) {
-        this.addPointAfter(mid, p, e.pointerId);
-      } else {
-        // Click on empty ground: add a point on the nearest edge if close, else append at the end.
-        this.addPointSmart(p, e.pointerId);
-      }
+      // Click on empty ground: add a point on the nearest edge if close, else append at the end.
+      this.addPointSmart(p, e.pointerId);
     }
     this.canvas.setPointerCapture(e.pointerId);
     e.preventDefault();
@@ -735,7 +775,8 @@ export class MapBuilderPage {
     if (!this.editing || !this.canvas) return;
     const p = this.canvasPoint(e);
     if (this.drag && this.drag.pointerId === e.pointerId && this.editing.coords[this.drag.index]) {
-      this.editing.coords[this.drag.index] = [Math.max(30, Math.min(MAP_EDITOR_WIDTH - 30, Math.round(p[0]))), Math.max(30, Math.min(MAP_EDITOR_HEIGHT - 30, Math.round(p[1])))];
+      const raw: [number, number] = [Math.max(30, Math.min(MAP_EDITOR_WIDTH - 30, p[0])), Math.max(30, Math.min(MAP_EDITOR_HEIGHT - 30, p[1]))];
+      this.editing.coords[this.drag.index] = this.snap ? this.snapPoint(raw) : [Math.round(raw[0]), Math.round(raw[1])];
       this.refreshEditor(false);
       return;
     }
@@ -743,7 +784,9 @@ export class MapBuilderPage {
       if (this.hoverMid !== -1) { this.hoverMid = -1; this.drawEditor(); }
       return;
     }
-    const mid = this.hitPoint(p, 20) >= 0 ? -1 : this.hitMidpoint(p, 15);
+    const near = this.hitPoint(p, 20);
+    const nearMid = this.hitMidpoint(p, 15);
+    const mid = nearMid >= 0 && (near < 0 || this.midGap(nearMid, p) < this.pointGap(near, p)) ? nearMid : -1;
     if (mid !== this.hoverMid) {
       this.hoverMid = mid;
       this.drawEditor();
@@ -764,26 +807,104 @@ export class MapBuilderPage {
 
   private pushUndo(): void {
     if (!this.editing) return;
-    this.undoStack.push({
-      coords: this.editing.coords.map(([x, y]) => [x, y] as [number, number]),
-      open: this.editing.open,
-    });
-    if (this.undoStack.length > 60) this.undoStack.shift();
+    this.undoStack.push(this.snapshot());
+    if (this.undoStack.length > 80) this.undoStack.shift();
+    this.redoStack = [];
+  }
+
+  private snapshot(): EditorSnapshot {
+    const st = this.editing!;
+    return {
+      coords: st.coords.map(([x, y]) => [x, y] as [number, number]),
+      open: st.open,
+      parts: st.parts,
+    };
+  }
+
+  private restore(s: EditorSnapshot): void {
+    if (!this.editing) return;
+    this.editing.coords = s.coords.map(([x, y]) => [x, y] as [number, number]);
+    this.editing.open = s.open;
+    this.editing.parts = s.parts;
+    this.selected = Math.min(this.selected, s.coords.length - 1);
+    this.status = '';
+    this.refreshEditor();
   }
 
   private undo(): void {
     const prev = this.undoStack.pop();
     if (!prev || !this.editing) return;
-    this.editing.coords = prev.coords;
-    this.editing.open = prev.open;
-    this.selected = Math.min(this.selected, prev.coords.length - 1);
-    this.status = '';
-    this.refreshEditor();
+    this.redoStack.push(this.snapshot());
+    this.restore(prev);
+  }
+
+  private redo(): void {
+    const next = this.redoStack.pop();
+    if (!next || !this.editing) return;
+    this.undoStack.push(this.snapshot());
+    this.restore(next);
+  }
+
+  private snapPoint(p: [number, number]): [number, number] {
+    const grid = 10;
+    const cx = Math.max(30, Math.min(MAP_EDITOR_WIDTH - 30, Math.round(p[0])));
+    const cy = Math.max(30, Math.min(MAP_EDITOR_HEIGHT - 30, Math.round(p[1])));
+    return [Math.max(30, Math.min(MAP_EDITOR_WIDTH - 30, Math.round(cx / grid) * grid)), Math.max(30, Math.min(MAP_EDITOR_HEIGHT - 30, Math.round(cy / grid) * grid))];
+  }
+
+  /** Remove every placed piece and go back to the single start flag. */
+  private clearKit(): void {
+    const st = this.editing;
+    if (!st || !st.open) return;
+    if (st.parts === 0 && st.coords.length <= 1) return;
+    this.pushUndo();
+    const start: [number, number] = st.coords[0] ? [st.coords[0][0], st.coords[0][1]] : [200, 320];
+    st.coords = [start];
+    st.parts = 0;
+    st.open = true;
+    this.selected = -1;
+    this.modelTool = null;
+    this.setStatus('Kit cleared. Drag a track model onto the map to start again.', 'ok');
+  }
+
+  /** Join the end of the open track to the start line with one closing segment. */
+  private closeLoop(): void {
+    const st = this.editing;
+    if (!st || !st.open) return;
+    const n = st.coords.length;
+    if (n < 4) {
+      this.setStatus('Place more pieces before you close the loop.', 'bad');
+      return;
+    }
+    const first = st.coords[0];
+    const last = st.coords[n - 1];
+    const gap = Math.hypot(last[0] - first[0], last[1] - first[1]);
+    if (openPathLength(st.coords) + gap < MAP_MIN_LENGTH) {
+      this.setStatus('The track is still too short. Place more pieces, then close the loop.', 'bad');
+      return;
+    }
+    if (gap > 320) {
+      this.setStatus('The end is too far from the start line. Bring it closer, then press CLOSE LOOP.', 'bad');
+      return;
+    }
+    this.pushUndo();
+    if (gap <= 10) {
+      st.coords.pop();
+      while (st.coords.length > 3) {
+        const a = st.coords[0];
+        const b = st.coords[st.coords.length - 1];
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 1) break;
+        st.coords.pop();
+      }
+      this.selected = Math.min(this.selected, st.coords.length - 1);
+    }
+    st.open = false;
+    this.modelTool = null;
+    this.setStatus('Circuit closed! Check the circuit in the panel, then save it or drive it.', 'ok');
   }
 
   private addPointAfter(after: number, p: [number, number], pointerId: number): void {
     const st = this.editing!;
-    if (st.coords.length >= MAP_MAX_POINTS) return;
     this.pushUndo();
     let insertAt = after + 1;
     if (insertAt >= st.coords.length) insertAt = 0;
@@ -793,8 +914,9 @@ export class MapBuilderPage {
     const vx = b[0] - a[0], vy = b[1] - a[1];
     const len2 = vx * vx + vy * vy || 1;
     const t = Math.max(0.1, Math.min(0.9, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / len2));
-    const nx = Math.round(a[0] + vx * t);
-    const ny = Math.round(a[1] + vy * t);
+    const rawX = a[0] + vx * t;
+    const rawY = a[1] + vy * t;
+    const [nx, ny] = this.snap ? this.snapPoint([rawX, rawY]) : [Math.round(rawX), Math.round(rawY)];
     st.coords.splice(insertAt, 0, [nx, ny]);
     this.selected = insertAt;
     this.drag = { kind: 'point', index: insertAt, pointerId };
@@ -802,7 +924,6 @@ export class MapBuilderPage {
 
   private addPointSmart(p: [number, number], pointerId: number): void {
     const st = this.editing!;
-    if (st.coords.length >= MAP_MAX_POINTS) return;
     // Find the nearest edge to insert on; if far from every edge, append to the end of the list.
     let bestEdge = -1;
     let bestD = Infinity;
@@ -815,7 +936,8 @@ export class MapBuilderPage {
       const d = Math.hypot(p[0] - (a[0] + vx * t), p[1] - (a[1] + vy * t));
       if (d < bestD) { bestD = d; bestEdge = i; }
     }
-    const clamped: [number, number] = [Math.max(30, Math.min(MAP_EDITOR_WIDTH - 30, Math.round(p[0]))), Math.max(30, Math.min(MAP_EDITOR_HEIGHT - 30, Math.round(p[1])))];
+    const raw: [number, number] = [Math.max(30, Math.min(MAP_EDITOR_WIDTH - 30, p[0])), Math.max(30, Math.min(MAP_EDITOR_HEIGHT - 30, p[1]))];
+    const clamped: [number, number] = this.snap ? this.snapPoint(raw) : [Math.round(raw[0]), Math.round(raw[1])];
     if (bestEdge >= 0 && bestD < 55) {
       this.addPointAfter(bestEdge, clamped, pointerId);
     } else {
@@ -874,7 +996,8 @@ export class MapBuilderPage {
         <div class="mb-metric-row">
           <div><span>${st.open ? 'OPEN LENGTH' : 'LENGTH'}</span><b>${st.open ? `${(openLen / 1000).toFixed(3)} km` : check.length ? `${(check.length / 1000).toFixed(3)} km` : '—'}</b></div>
           <div><span>TURNS</span><b>${st.open ? '—' : check.length ? Math.max(4, check.corners) : '—'}</b></div>
-          <div><span>POINTS</span><b>${st.coords.length}/${MAP_MAX_POINTS}</b></div>
+          <div><span>POINTS</span><b>${st.coords.length}</b></div>
+          <div><span>PARTS</span><b>${st.parts}</b></div>
           <div><span>TRACK WIDTH</span><b>${(st.halfWidth * 2).toFixed(1)} m</b></div>
           <div><span>RUN-OFF</span><b>${st.runoff.toFixed(1)} m</b></div>
           <div><span>LAPS</span><b>${st.laps}</b></div>
@@ -1011,13 +1134,15 @@ export class MapBuilderPage {
       ctx.fillText('START', fx, fy + 42);
     }
 
-    // Midpoint "+" handles.
+    // Midpoint "+" handles. Big maps skip them (except the one under the pointer) so the editor stays fast.
+    const dense = n > 70;
     const midEdges = st.open ? Math.max(0, n - 1) : n;
     for (let i = 0; i < midEdges; i++) {
+      if (dense && this.hoverMid !== i) continue;
       const a = pts[i];
       const b = pts[(i + 1) % n];
       const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
-      const active = this.hoverMid === i && n < MAP_MAX_POINTS;
+      const active = this.hoverMid === i;
       ctx.beginPath();
       ctx.arc(mx, my, active ? 11 : 7, 0, Math.PI * 2);
       ctx.fillStyle = active ? '#ff7a1a' : 'rgba(255,255,255,0.55)';
@@ -1033,9 +1158,16 @@ export class MapBuilderPage {
       ctx.stroke();
     }
 
-    // Control points.
+    // Control points. Big maps show small dots, with full handles only for the start, end and selected point.
     pts.forEach(([x, y], i) => {
       const sel = i === this.selected;
+      if (dense && !sel && i !== 0 && i !== n - 1) {
+        ctx.beginPath();
+        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(245,248,252,0.85)';
+        ctx.fill();
+        return;
+      }
       ctx.beginPath();
       ctx.arc(x, y, sel ? 17 : 13, 0, Math.PI * 2);
       ctx.fillStyle = sel ? '#ff7a1a' : i === 0 ? '#31e0ff' : '#f5f8fc';
@@ -1053,7 +1185,7 @@ export class MapBuilderPage {
     // Ghost of the selected model piece at the end of an open track.
     if (st.open && this.modelTool) {
       const ghost = placeModelPoints(pts, this.modelTool, this.modelRot, this.modelFlip);
-      const fits = ghost.every(([x, y]) => x >= 30 && x <= W - 30 && y >= 30 && y <= H - 30) && (n - 1 + ghost.length - 1 <= MAP_MAX_POINTS);
+      const fits = ghost.every(([x, y]) => x >= 30 && x <= W - 30 && y >= 30 && y <= H - 30);
       ctx.save();
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
@@ -1160,6 +1292,27 @@ export class MapBuilderPage {
       if (t) this.openEditor(this.editTrack(t));
       return;
     }
+    if (action === 'mb-copy' && id) {
+      const t = this.tracks.find((x) => x.id === id);
+      if (!t) return;
+      this.pushUndo();
+      const name = `${t.name.slice(0, 23)} copy`;
+      this.openEditor({
+        id: null,
+        createdAt: null,
+        name,
+        coords: cleanMapPoints(t.coords),
+        halfWidth: t.halfWidth,
+        runoff: t.runoff,
+        runoffStyle: t.runoffStyle,
+        laps: t.laps,
+        theme: t.theme,
+        open: false,
+        parts: 0,
+      });
+      this.setStatus('This is a copy. Change it, then press SAVE MAP to keep it as a new map.', 'ok');
+      return;
+    }
     if (action === 'mb-race' || action === 'mb-alone') {
       const t = this.tracks.find((x) => x.id === id);
       if (t) this.cb.onDrive(t, action === 'mb-race' ? 'race' : 'alone');
@@ -1213,11 +1366,18 @@ export class MapBuilderPage {
     if (action === 'mb-flip') { this.flipModel(); return; }
     if (action === 'mb-cancel-model') { this.cancelModel(); return; }
     if (action === 'mb-undo') { this.undo(); return; }
+    if (action === 'mb-redo') { this.redo(); return; }
+    if (action === 'mb-snap') {
+      this.snap = !this.snap;
+      this.setStatus(this.snap ? 'Snap is on. Points move on a 10 m grid.' : 'Snap is off. Points move freely.', 'ok');
+      return;
+    }
+    if (action === 'mb-clear') { this.clearKit(); return; }
+    if (action === 'mb-close-loop') { this.closeLoop(); return; }
     if (action === 'mb-remove-selected') { this.removeSelected(); return; }
     if (action === 'mb-add-mode') {
       // Append a sensible new point in the middle of an open stretch, then let the player drag it.
       const st = this.editing;
-      if (st.coords.length >= MAP_MAX_POINTS) { this.setStatus(`A map can have up to ${MAP_MAX_POINTS} points.`, 'bad'); return; }
       this.pushUndo();
       let worst = 0, worstI = 0;
       const edgeCount = st.open ? Math.max(1, st.coords.length - 1) : st.coords.length;

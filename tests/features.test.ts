@@ -427,6 +427,32 @@ describe('map builder model pieces', () => {
     expect(MAP_MODELS.some((m) => m.id === 'sweeper-l')).toBe(true);
     expect(MAP_MODELS.some((m) => m.id === 'hairpin-r')).toBe(true);
     expect(MAP_MODELS.some((m) => m.id === 'chicane')).toBe(true);
+    for (const id of ['long-straight', 'short-straight', 'kink-r', 'kink-l', 'sweep180-r', 'sweep180-l', 'sbend-r', 'sbend-l']) {
+      expect(MAP_MODELS.some((m) => m.id === id), id).toBe(true);
+    }
+  });
+
+  it('accepts maps with far more than 64 points', () => {
+    let coords: [number, number][] = [[MAP_MODEL_START[0], MAP_MODEL_START[1]]];
+    for (let i = 0; i < 4; i++) {
+      const placed = placeModelPoints(coords, 'sweeper-r');
+      coords = [...coords, ...placed.slice(1)];
+    }
+    coords = coords.slice(0, -1);
+    while (Math.hypot(coords[coords.length - 1][0] - coords[0][0], coords[coords.length - 1][1] - coords[0][1]) <= 1) {
+      coords = coords.slice(0, -1);
+    }
+    const dense: [number, number][] = [];
+    for (let i = 0; i < coords.length; i++) {
+      const a = coords[i];
+      const b = coords[(i + 1) % coords.length];
+      dense.push(a);
+      dense.push([Math.round(a[0] + (b[0] - a[0]) / 3), Math.round(a[1] + (b[1] - a[1]) / 3)]);
+      dense.push([Math.round(a[0] + ((b[0] - a[0]) * 2) / 3), Math.round(a[1] + ((b[1] - a[1]) * 2) / 3)]);
+    }
+    expect(dense.length).toBeGreaterThan(80);
+    const check = validateMap(dense, 6.5);
+    expect(check.ok, check.error).toBe(true);
   });
 
   it('places pieces along the end heading, and turns or mirrors them', () => {

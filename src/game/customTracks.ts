@@ -21,9 +21,8 @@ export const CUSTOM_TRACK_PREFIX = 'custom-';
 export const MAP_EDITOR_WIDTH = 1000;
 export const MAP_EDITOR_HEIGHT = 640;
 export const MAP_MIN_LENGTH = 1400;
-export const MAP_MAX_LENGTH = 6500;
+export const MAP_MAX_LENGTH = 20000;
 export const MAP_MIN_POINTS = 4;
-export const MAP_MAX_POINTS = 64;
 
 export const RUNOFF_STYLES: { id: CustomTrack['runoffStyle']; label: string; desc: string }[] = [
   { id: 'mixed', label: 'Mixed', desc: 'Asphalt inside corners and gravel traps outside, like a permanent circuit.' },
@@ -79,21 +78,67 @@ function segmentsCross(a: [number, number], b: [number, number], c: [number, num
   return (o1 > 0) !== (o2 > 0) && (o3 > 0) !== (o4 > 0);
 }
 
+/**
+ * Call `visit` for every pair of non-neighbouring edges that could touch. Edges are put in a
+ * coarse grid first, so big maps with hundreds of points stay fast to check.
+ */
+function eachNearbyEdgePair(
+  coords: [number, number][],
+  pad: number,
+  cellSize: number,
+  visit: (i: number, j: number) => boolean,
+): boolean {
+  const n = coords.length;
+  const cell = Math.max(1, cellSize);
+  const grid = new Map<string, number[]>();
+  for (let i = 0; i < n; i++) {
+    const a = coords[i];
+    const b = coords[(i + 1) % n];
+    const x0 = Math.floor((Math.min(a[0], b[0]) - pad) / cell);
+    const x1 = Math.floor((Math.max(a[0], b[0]) + pad) / cell);
+    const y0 = Math.floor((Math.min(a[1], b[1]) - pad) / cell);
+    const y1 = Math.floor((Math.max(a[1], b[1]) + pad) / cell);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cy = y0; cy <= y1; cy++) {
+        const key = `${cx},${cy}`;
+        const list = grid.get(key);
+        if (list) list.push(i);
+        else grid.set(key, [i]);
+      }
+    }
+  }
+  const seen = new Set<number>();
+  for (const list of grid.values()) {
+    for (let p = 0; p < list.length; p++) {
+      for (let q = p + 1; q < list.length; q++) {
+        let i = list[p];
+        let j = list[q];
+        if (j < i) { const t = i; i = j; j = t; }
+        if (j - i <= 1 || (i === 0 && j === n - 1)) continue;
+        const key = i * n + j;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (visit(i, j)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** True when two non-neighbouring edges of the map cross each other. */
 export function mapSelfIntersects(coords: [number, number][]): boolean {
   const n = coords.length;
   if (n < 4) return false;
+  let total = 0;
   for (let i = 0; i < n; i++) {
     const a = coords[i];
     const b = coords[(i + 1) % n];
-    for (let j = i + 2; j < n; j++) {
-      if (i === 0 && j === n - 1) continue;
-      const c = coords[j];
-      const d = coords[(j + 1) % n];
-      if (segmentsCross(a, b, c, d)) return true;
-    }
+    total += Math.hypot(b[0] - a[0], b[1] - a[1]);
   }
-  return false;
+  const cell = Math.max(12, total / n * 2);
+  return eachNearbyEdgePair(coords, 0, cell, (i, j) =>
+    segmentsCross(coords[i], coords[(i + 1) % n], coords[j], coords[(j + 1) % n]),
+  );
 }
 
 /** Closest points on two line segments: distance and the position (0..1) on each. */
@@ -140,25 +185,21 @@ export function mapSectionsTooClose(coords: [number, number][], clearance: numbe
     cum.push(cum[i] + len[i]);
   }
   const total = cum[n];
-  for (let i = 0; i < n; i++) {
+  return eachNearbyEdgePair(coords, clearance, clearance, (i, j) => {
     const a = coords[i];
     const b = coords[(i + 1) % n];
-    for (let j = i + 2; j < n; j++) {
-      if (i === 0 && j === n - 1) continue;
-      const c = coords[j];
-      const d = coords[(j + 1) % n];
-      const near = closestOnSegments(a, b, c, d);
-      if (near.dist >= clearance) continue;
-      const posI = cum[i] + near.s * len[i];
-      const posJ = cum[j] + near.t * len[j];
-      const along = posJ - posI;
-      const lapGap = Math.min(along, total - along);
-      // The two close points are neighbours along the road: this is one smooth curve.
-      if (lapGap < clearance) continue;
-      return true;
-    }
-  }
-  return false;
+    const c = coords[j];
+    const d = coords[(j + 1) % n];
+    const near = closestOnSegments(a, b, c, d);
+    if (near.dist >= clearance) return false;
+    const posI = cum[i] + near.s * len[i];
+    const posJ = cum[j] + near.t * len[j];
+    const along = posJ - posI;
+    const lapGap = Math.min(along, total - along);
+    // The two close points are neighbours along the road: this is one smooth curve.
+    if (lapGap < clearance) return false;
+    return true;
+  });
 }
 
 export interface MapCheck {
@@ -173,7 +214,6 @@ export function validateMap(coords: [number, number][], halfWidth: number): MapC
   const len = Math.round(polygonLength(coords) * 0.96);
   const corners = countCorners(coords);
   if (coords.length < MAP_MIN_POINTS) return { ok: false, error: `Add at least ${MAP_MIN_POINTS} points to make a closed circuit.`, length: 0, corners: 0 };
-  if (coords.length > MAP_MAX_POINTS) return { ok: false, error: `Use no more than ${MAP_MAX_POINTS} points.`, length: 0, corners: 0 };
   for (const [x, y] of coords) {
     if (x < 30 || x > MAP_EDITOR_WIDTH - 30 || y < 30 || y > MAP_EDITOR_HEIGHT - 30) {
       return { ok: false, error: 'Move every point inside the drawing area.', length: 0, corners: 0 };
@@ -331,6 +371,8 @@ export const MAP_MODEL_ROT = Math.PI / 4;
 
 export const MAP_MODELS: TrackModel[] = [
   { id: 'straight', label: 'Straight', desc: '190 m straight for fast sections.', points: [[0, 0], [190, 0]] },
+  { id: 'long-straight', label: 'Long straight', desc: '380 m straight for very fast sections.', points: [[0, 0], [380, 0]] },
+  { id: 'short-straight', label: 'Short straight', desc: '90 m straight to link corners.', points: [[0, 0], [90, 0]] },
   {
     id: 'sweeper-r', label: 'Sweeper R', desc: 'Wide 90 degree right turn. Four of them make a round circuit.',
     points: [[0, 0], [62, 8], [120, 32], [170, 70], [208, 120], [232, 178], [239, 219], [240, 240], [240, 246]],
@@ -366,6 +408,30 @@ export const MAP_MODELS: TrackModel[] = [
   {
     id: 'chicane', label: 'Chicane', desc: 'Quick right-left weave that ends straight again.',
     points: [[0, 0], [35, 0], [60, 16], [95, -16], [120, 0], [160, 0]],
+  },
+  {
+    id: 'kink-r', label: 'Kink R', desc: 'Gentle 20 degree right kink. Keeps the track flowing.',
+    points: [[0, 0], [21, 1], [42, 4], [62, 8], [82, 14], [120, 28]],
+  },
+  {
+    id: 'kink-l', label: 'Kink L', desc: 'Gentle 20 degree left kink. Keeps the track flowing.',
+    points: [[0, 0], [21, -1], [42, -4], [62, -8], [82, -14], [120, -28]],
+  },
+  {
+    id: 'sweep180-r', label: '180 R', desc: 'Wide 180 degree right sweep for long outer loops.',
+    points: [[0, 0], [46, 9], [85, 35], [111, 74], [120, 120], [111, 166], [85, 205], [46, 231], [0, 240], [-8, 240]],
+  },
+  {
+    id: 'sweep180-l', label: '180 L', desc: 'Wide 180 degree left sweep for long outer loops.',
+    points: [[0, 0], [46, -9], [85, -35], [111, -74], [120, -120], [111, -166], [85, -205], [46, -231], [0, -240], [-8, -240]],
+  },
+  {
+    id: 'sbend-r', label: 'S-bend R', desc: 'Right then left S-bend that ends straight again.',
+    points: [[0, 0], [35, 9], [61, 35], [70, 70], [79, 105], [105, 131], [140, 140], [160, 140]],
+  },
+  {
+    id: 'sbend-l', label: 'S-bend L', desc: 'Left then right S-bend that ends straight again.',
+    points: [[0, 0], [35, -9], [61, -35], [70, -70], [79, -105], [105, -131], [140, -140], [160, -140]],
   },
 ];
 
