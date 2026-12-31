@@ -38,13 +38,17 @@ import {
   MAP_TEMPLATES,
   allTrackDefs,
   customTrackDef,
+  mapFaults,
+  mirrorMapPoints,
   normalizeCustomTrack,
   openPathLength,
   placeModelPoints,
   resolveTrackDef,
+  reverseMapPoints,
   validateMap,
   type CustomTrack,
 } from '../src/game/customTracks';
+import { buildPreviewTrack, previewKey } from '../src/ui/trackPreview';
 import { aiLineOffsetAt, createAiLine, prepareAiLine, rivalLineSeed } from '../src/game/ai';
 import { buildTrack } from '../src/game/track';
 import {
@@ -503,6 +507,76 @@ describe('map builder model pieces', () => {
     expect(coords.length).toBeLessThanOrEqual(64);
     const check = validateMap(coords, 6.5);
     expect(check.ok, check.error).toBe(true);
+  });
+});
+
+describe('map builder realism tools', () => {
+  it('adds grand prix and harbour starter shapes that pass the checks', () => {
+    for (const id of ['gp', 'harbour']) {
+      const tpl = MAP_TEMPLATES.find((t) => t.id === id);
+      expect(tpl, id).toBeDefined();
+      const check = validateMap(tpl!.coords, 6.5);
+      expect(check.ok, check.error).toBe(true);
+      expect(check.length).toBeGreaterThan(1600);
+    }
+  });
+
+  it('mirrors and reverses a map, and the result still drives', () => {
+    const tpl = MAP_TEMPLATES[0];
+    const mirrored = mirrorMapPoints(tpl.coords);
+    expect(mirrored).toHaveLength(tpl.coords.length);
+    for (const [x, y] of mirrored) {
+      expect(x).toBeGreaterThanOrEqual(30);
+      expect(x).toBeLessThanOrEqual(970);
+      expect(y).toBeGreaterThanOrEqual(30);
+      expect(y).toBeLessThanOrEqual(610);
+    }
+    expect(validateMap(mirrored, 6.5).ok).toBe(true);
+    const reversed = reverseMapPoints(tpl.coords);
+    expect(reversed[0]).toEqual(tpl.coords[0]);
+    expect(reversed[1]).toEqual(tpl.coords[tpl.coords.length - 1]);
+    expect(reverseMapPoints(reversed)).toEqual(tpl.coords);
+    expect(validateMap(reversed, 6.5).ok).toBe(true);
+    // Mirroring twice gives the same shape back.
+    expect(mirrorMapPoints(mirrored)).toEqual(tpl.coords);
+  });
+
+  it('points at the edges that break a map', () => {
+    const ok = MAP_TEMPLATES[0];
+    const clean = mapFaults(ok.coords, 6.5 * 2 + 22);
+    expect(clean.cross).toHaveLength(0);
+    expect(clean.close).toHaveLength(0);
+    const cross: [number, number][] = [[100, 100], [700, 500], [700, 100], [100, 500]];
+    const crossed = mapFaults(cross, 35);
+    expect(crossed.cross.length).toBeGreaterThanOrEqual(2);
+    const close: [number, number][] = [[100, 100], [800, 100], [800, 300], [400, 300], [400, 120], [100, 120]];
+    const tooClose = mapFaults(close, 35);
+    expect(tooClose.close.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('builds the live preview from the same track code that the race uses', () => {
+    const tpl = MAP_TEMPLATES[0];
+    const input = { name: 'Preview', coords: tpl.coords, halfWidth: 6.5, runoff: 3.8, runoffStyle: 'mixed' as const, laps: 12, theme: 'park' as const };
+    const first = previewKey(input);
+    const moved = previewKey({ ...input, coords: tpl.coords.map(([x, y]) => [x + 4, y] as [number, number]) });
+    expect(moved).not.toBe(first);
+    const T = buildPreviewTrack(input);
+    expect(T.N).toBeGreaterThan(200);
+    expect(T.zones.length).toBeGreaterThanOrEqual(1);
+    expect(T.grid.length).toBeGreaterThanOrEqual(23);
+    expect(T.curbs.length).toBeGreaterThan(0);
+    expect(T.predictLapTime(1)).toBeGreaterThan(10);
+    // World points map back into the editor frame.
+    expect(T.originX).toBeGreaterThan(0);
+    expect(T.originX).toBeLessThan(1000);
+    expect(T.originY).toBeGreaterThan(0);
+    expect(T.originY).toBeLessThan(640);
+    for (let i = 0; i < T.N; i += 25) {
+      expect(T.x[i] + T.originX).toBeGreaterThanOrEqual(28);
+      expect(T.x[i] + T.originX).toBeLessThanOrEqual(972);
+      expect(T.y[i] + T.originY).toBeGreaterThanOrEqual(28);
+      expect(T.y[i] + T.originY).toBeLessThanOrEqual(612);
+    }
   });
 });
 

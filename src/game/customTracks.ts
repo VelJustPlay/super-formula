@@ -68,6 +68,30 @@ export function polygonLength(coords: [number, number][]): number {
   return len;
 }
 
+/**
+ * Turn a map around so it is driven the other way. The first point (the start line
+ * or the flag of an open kit) stays where it is.
+ */
+export function reverseMapPoints(coords: [number, number][]): [number, number][] {
+  if (coords.length < 3) return coords.map(([x, y]) => [x, y] as [number, number]);
+  const out: [number, number][] = [[coords[0][0], coords[0][1]]];
+  for (let i = coords.length - 1; i >= 1; i--) out.push([coords[i][0], coords[i][1]]);
+  return out;
+}
+
+/** Flip a map left to right about the centre of its own outline. Points stay in the drawing area. */
+export function mirrorMapPoints(coords: [number, number][]): [number, number][] {
+  if (!coords.length) return [];
+  let minX = Infinity;
+  let maxX = -Infinity;
+  for (const [x] of coords) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+  }
+  const sum = minX + maxX;
+  return coords.map(([x, y]) => [sum - x, y] as [number, number]);
+}
+
 function segmentsCross(a: [number, number], b: [number, number], c: [number, number], d: [number, number]): boolean {
   const orient = (p: [number, number], q: [number, number], r: [number, number]): number =>
     (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
@@ -86,7 +110,7 @@ function eachNearbyEdgePair(
   coords: [number, number][],
   pad: number,
   cellSize: number,
-  visit: (i: number, j: number) => boolean,
+  visit: (i: number, j: number) => boolean | void,
 ): boolean {
   const n = coords.length;
   const cell = Math.max(1, cellSize);
@@ -118,15 +142,14 @@ function eachNearbyEdgePair(
         const key = i * n + j;
         if (seen.has(key)) continue;
         seen.add(key);
-        if (visit(i, j)) return true;
+        if (visit(i, j) === true) return true;
       }
     }
   }
   return false;
 }
 
-/** True when two non-neighbouring edges of the map cross each other. */
-export function mapSelfIntersects(coords: [number, number][]): boolean {
+function scanCross(coords: [number, number][], onHit: (i: number, j: number) => boolean | void): boolean {
   const n = coords.length;
   if (n < 4) return false;
   let total = 0;
@@ -137,8 +160,13 @@ export function mapSelfIntersects(coords: [number, number][]): boolean {
   }
   const cell = Math.max(12, total / n * 2);
   return eachNearbyEdgePair(coords, 0, cell, (i, j) =>
-    segmentsCross(coords[i], coords[(i + 1) % n], coords[j], coords[(j + 1) % n]),
+    segmentsCross(coords[i], coords[(i + 1) % n], coords[j], coords[(j + 1) % n]) ? onHit(i, j) : undefined,
   );
+}
+
+/** True when two non-neighbouring edges of the map cross each other. */
+export function mapSelfIntersects(coords: [number, number][]): boolean {
+  return scanCross(coords, () => true);
 }
 
 /** Closest points on two line segments: distance and the position (0..1) on each. */
@@ -173,7 +201,11 @@ function closestOnSegments(
  * also close along the lap are just one continuous piece of road (a smooth curve), so they
  * are not flagged. This lets a curve use short point spacing without false errors.
  */
-export function mapSectionsTooClose(coords: [number, number][], clearance: number): boolean {
+function scanTooClose(
+  coords: [number, number][],
+  clearance: number,
+  onHit: (i: number, j: number) => boolean | void,
+): boolean {
   const n = coords.length;
   if (n < 6) return false;
   const len: number[] = [];
@@ -191,15 +223,39 @@ export function mapSectionsTooClose(coords: [number, number][], clearance: numbe
     const c = coords[j];
     const d = coords[(j + 1) % n];
     const near = closestOnSegments(a, b, c, d);
-    if (near.dist >= clearance) return false;
+    if (near.dist >= clearance) return;
     const posI = cum[i] + near.s * len[i];
     const posJ = cum[j] + near.t * len[j];
     const along = posJ - posI;
     const lapGap = Math.min(along, total - along);
     // The two close points are neighbours along the road: this is one smooth curve.
-    if (lapGap < clearance) return false;
-    return true;
+    if (lapGap < clearance) return;
+    return onHit(i, j);
   });
+}
+
+export function mapSectionsTooClose(coords: [number, number][], clearance: number): boolean {
+  return scanTooClose(coords, clearance, () => true);
+}
+
+export interface MapFaults {
+  /** Edge start indexes that cross another edge. */
+  cross: number[];
+  /** Edge start indexes that come too close to another part of the lap. */
+  close: number[];
+}
+
+/**
+ * Find the parts of a broken map: the edges that cross each other and the edges
+ * that are too close together. The editor uses this to paint the faults in red.
+ */
+export function mapFaults(coords: [number, number][], clearance: number): MapFaults {
+  const cross = new Set<number>();
+  const close = new Set<number>();
+  scanCross(coords, (i, j) => { cross.add(i); cross.add(j); });
+  scanTooClose(coords, clearance, (i, j) => { close.add(i); close.add(j); });
+  const sorted = (set: Set<number>): number[] => [...set].sort((a, b) => a - b);
+  return { cross: sorted(cross), close: sorted(close) };
 }
 
 export interface MapCheck {
@@ -342,6 +398,14 @@ export const MAP_TEMPLATES: { id: string; label: string; coords: [number, number
   {
     id: 'stadium', label: 'Stadium section',
     coords: [[180, 140], [700, 140], [850, 230], [850, 410], [700, 500], [180, 500], [300, 420], [300, 350], [220, 320], [300, 290], [300, 220]],
+  },
+  {
+    id: 'gp', label: 'Grand prix loop',
+    coords: [[140, 500], [760, 500], [860, 440], [900, 330], [850, 240], [740, 200], [600, 220], [520, 300], [440, 380], [340, 360], [280, 270], [200, 220], [120, 280], [110, 400]],
+  },
+  {
+    id: 'harbour', label: 'Harbour sprint',
+    coords: [[140, 300], [800, 180], [890, 260], [880, 380], [790, 450], [640, 470], [560, 400], [460, 330], [360, 380], [300, 470], [190, 480], [120, 410]],
   },
 ];
 

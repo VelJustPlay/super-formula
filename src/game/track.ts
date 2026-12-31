@@ -123,6 +123,9 @@ export class Track {
   readonly grid: GridSlot[] = [];
   readonly sectorS: [number, number] = [0, 0];
   bounds!: { minX: number; maxX: number; minY: number; maxY: number; width: number; height: number };
+  /** Editor-frame position of the world origin: the centre of the bounding box that was removed. */
+  readonly originX: number;
+  readonly originY: number;
   readonly pitSide: 1 | -1;
   readonly pitEntryS: number;
   readonly pitExitS: number;
@@ -145,6 +148,8 @@ export class Track {
     this.runoff = def.runoff;
 
     const built = this.buildCenterline(def);
+    this.originX = built.originX;
+    this.originY = built.originY;
     this.L = built.length;
     this.N = built.x.length;
     this.ds = this.L / this.N;
@@ -212,7 +217,7 @@ export class Track {
     this.sectorS = [this.L / 3, (this.L * 2) / 3];
   }
 
-  private buildCenterline(def: TrackDef): { x: Float64Array; y: Float64Array; length: number } {
+  private buildCenterline(def: TrackDef): { x: Float64Array; y: Float64Array; length: number; originX: number; originY: number } {
     const entry = GEO[def.id];
     const custom = !!def.customGeometry && def.customGeometry.length >= 4;
     const source: number[][] = custom ? def.customGeometry! : (entry?.coords ?? []);
@@ -226,7 +231,7 @@ export class Track {
         x[i] = Math.cos(a) * 500;
         y[i] = Math.sin(a) * 300;
       }
-      return { x, y, length: def.length };
+      return { x, y, length: def.length, originX: 0, originY: 0 };
     }
 
     let pts: [number, number][];
@@ -308,7 +313,7 @@ export class Track {
       x[i] -= cx;
       y[i] -= cy;
     }
-    return { x, y, length };
+    return { x, y, length, originX: cx, originY: cy };
   }
 
   private computeFrames(): void {

@@ -12,13 +12,20 @@ import {
   RUNOFF_STYLES,
   cleanMapPoints,
   customTrackDef,
+  mapFaults,
+  mirrorMapPoints,
   normalizeCustomTrack,
   openPathLength,
   placeModelPoints,
+  reverseMapPoints,
   validateMap,
   type CustomTrack,
+  type MapCheck,
   type TrackModel,
 } from '../game/customTracks';
+import type { Track } from '../game/track';
+import { getPalette, type Palette } from '../game/scenery';
+import { buildPreviewTrack, circuitSvg, createCircuitPaint, drawCircuitPreview, previewKey, type CircuitPaint } from './trackPreview';
 import { icon } from './icons';
 import { escapeHtml } from '../core/format';
 
@@ -51,15 +58,12 @@ interface EditorSnapshot {
   parts: number;
 }
 
-const THEME_BG: Record<string, { grass: string; grid: string }> = {
-  park: { grass: '#1d4a35', grid: 'rgba(255,255,255,0.07)' },
-  forest: { grass: '#173c2c', grid: 'rgba(255,255,255,0.07)' },
-  desert: { grass: '#5a4a32', grid: 'rgba(255,255,255,0.08)' },
-  marina: { grass: '#123f52', grid: 'rgba(255,255,255,0.08)' },
-  airfield: { grass: '#3a434c', grid: 'rgba(255,255,255,0.08)' },
-  mountain: { grass: '#2f3f47', grid: 'rgba(255,255,255,0.08)' },
-  urban: { grass: '#242a33', grid: 'rgba(255,255,255,0.07)' },
-};
+function formatLap(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '—';
+  const m = Math.floor(seconds / 60);
+  const s = seconds - m * 60;
+  return `${m}:${s.toFixed(1).padStart(4, '0')}`;
+}
 
 function isPcOnlyBlocked(): boolean {
   const coarse = window.matchMedia('(pointer: coarse)').matches;
@@ -88,6 +92,8 @@ export class MapBuilderPage {
   private modelDrag: { id: string; pointerId: number; startX: number; startY: number; active: boolean; overCanvas: boolean } | null = null;
   private dragGhost: HTMLElement | null = null;
   private lastModelPointerAt = 0;
+  /** Cached live preview of a valid circuit: the real Track object plus its paint layers. */
+  private preview: { key: string; track: Track; paint: CircuitPaint } | null = null;
 
   constructor(private root: HTMLElement, customTracks: CustomTrack[] | undefined, private cb: MapBuilderCallbacks) {
     this.tracks = [...(customTracks ?? [])].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -188,25 +194,7 @@ export class MapBuilderPage {
   }
 
   private previewSvg(t: CustomTrack): string {
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const [x, y] of t.coords) {
-      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-      minY = Math.min(minY, y); maxY = Math.max(maxY, y);
-    }
-    const pad = 24;
-    const w = Math.max(1, maxX - minX), h = Math.max(1, maxY - minY);
-    const scale = Math.min((300 - pad * 2) / w, (170 - pad * 2) / h);
-    const ox = (300 - w * scale) / 2 - minX * scale;
-    const oy = (170 - h * scale) / 2 - minY * scale;
-    const pts = t.coords.map(([x, y]) => `${(x * scale + ox).toFixed(1)},${(y * scale + oy).toFixed(1)}`).join(' ');
-    const roadW = Math.max(5, t.halfWidth * 2 * scale);
-    const runW = Math.max(roadW + 5, (t.halfWidth + t.runoff) * 2 * scale);
-    return `<svg viewBox="0 0 300 170" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-      <rect x="0" y="0" width="300" height="170" rx="12" fill="#13202b"/>
-      <polygon points="${pts}" fill="none" stroke="${t.runoffStyle === 'asphalt' ? '#46566a' : '#9b845c'}" stroke-width="${runW.toFixed(1)}" stroke-linejoin="round"/>
-      <polygon points="${pts}" fill="none" stroke="#2b333d" stroke-width="${roadW.toFixed(1)}" stroke-linejoin="round"/>
-      <polygon points="${pts}" fill="none" stroke="#f0f4f8" stroke-width="1.1" stroke-linejoin="round" stroke-dasharray="5 5"/>
-    </svg>`;
+    return circuitSvg(t);
   }
 
   // ───────────────────────────── Editor ─────────────────────────────
@@ -334,6 +322,16 @@ export class MapBuilderPage {
             <div class="mb-canvas-wrap">
               <canvas id="mb-canvas" class="mb-canvas" width="${MAP_EDITOR_WIDTH}" height="${MAP_EDITOR_HEIGHT}" aria-label="Map Builder drawing area"></canvas>
             </div>
+            <div class="mb-legend" aria-hidden="true">
+              <span><i style="background:#f4f5f7"></i>Asphalt</span>
+              <span><i class="is-kerb"></i>Kerb</span>
+              <span><i class="is-gravel"></i>Gravel trap</span>
+              <span><i class="is-runoff"></i>Run-off</span>
+              <span><i class="is-barrier"></i>Barrier</span>
+              <span><i class="is-aero"></i>Aero zone</span>
+              <span><i class="is-grid"></i>Grid</span>
+              <span><i class="is-arrow"></i>Race direction</span>
+            </div>
             <div class="mb-editor-status" id="mb-editor-status"></div>
           </div>
 
@@ -413,7 +411,7 @@ export class MapBuilderPage {
       }
       this.showDragGhost(d.id);
       this.status = '';
-      this.refreshEditor(false);
+      this.refreshEditor();
     }
     e.preventDefault();
     this.moveDragGhost(e.clientX, e.clientY);
@@ -507,6 +505,8 @@ export class MapBuilderPage {
           <button class="mb-tool-btn" type="button" data-action="mb-rot-r" title="Turn right 45 degrees (E)">&#8631; E</button>
           <button class="mb-tool-btn" type="button" data-action="mb-flip" title="Mirror left and right (F)">&#8646; F</button>
           <button class="mb-tool-btn" type="button" data-action="mb-snap" title="Snap points to a 10 m grid" aria-pressed="false">SNAP 10 m</button>
+          <button class="mb-tool-btn" type="button" data-action="mb-reverse" title="Drive the circuit the other way round. The start line stays in place">&#8644; REVERSE</button>
+          <button class="mb-tool-btn" type="button" data-action="mb-mirror" title="Flip the circuit left to right">MIRROR</button>
           <button class="mb-tool-btn" type="button" data-action="mb-close-loop" title="Join the end of the track to the start line">CLOSE LOOP</button>
           <button class="mb-tool-btn" type="button" data-action="mb-clear" title="Remove every piece and start again from the flag">CLEAR</button>
           <button class="mb-tool-btn" type="button" data-action="mb-cancel-model" title="Stop placing pieces (Esc)">STOP</button>
@@ -559,6 +559,9 @@ export class MapBuilderPage {
       snapBtn.classList.toggle('is-on', this.snap);
       snapBtn.setAttribute('aria-pressed', String(this.snap));
     }
+    pal.querySelectorAll<HTMLButtonElement>('[data-action="mb-reverse"], [data-action="mb-mirror"]').forEach((b) => {
+      b.disabled = st.coords.length < 3;
+    });
     const hint = pal.querySelector<HTMLElement>('#mb-palette-hint');
     if (hint) {
       const model = MAP_MODELS.find((m) => m.id === this.modelTool) ?? null;
@@ -592,7 +595,7 @@ export class MapBuilderPage {
     this.modelTool = null;
     this.modelRot = 0;
     this.modelFlip = false;
-    this.refreshEditor(false);
+    this.refreshEditor();
   }
 
   /** Try to close an open circuit when the end has come back near the start line. */
@@ -691,7 +694,7 @@ export class MapBuilderPage {
       this.pushUndo();
       const p = st.coords[this.selected];
       st.coords[this.selected] = [Math.max(30, Math.min(MAP_EDITOR_WIDTH - 30, p[0] + d[0])), Math.max(30, Math.min(MAP_EDITOR_HEIGHT - 30, p[1] + d[1]))];
-      this.refreshEditor(false);
+      this.refreshEditor();
     }
   };
 
@@ -768,7 +771,7 @@ export class MapBuilderPage {
     }
     this.canvas.setPointerCapture(e.pointerId);
     e.preventDefault();
-    this.refreshEditor(false);
+    this.refreshEditor();
   };
 
   private onPointerMove = (e: PointerEvent): void => {
@@ -777,7 +780,7 @@ export class MapBuilderPage {
     if (this.drag && this.drag.pointerId === e.pointerId && this.editing.coords[this.drag.index]) {
       const raw: [number, number] = [Math.max(30, Math.min(MAP_EDITOR_WIDTH - 30, p[0])), Math.max(30, Math.min(MAP_EDITOR_HEIGHT - 30, p[1]))];
       this.editing.coords[this.drag.index] = this.snap ? this.snapPoint(raw) : [Math.round(raw[0]), Math.round(raw[1])];
-      this.refreshEditor(false);
+      this.refreshEditor();
       return;
     }
     if (this.editing.open && this.modelTool) {
@@ -801,7 +804,7 @@ export class MapBuilderPage {
         this.setStatus('Circuit closed! Check the circuit in the panel, then save it or drive it.', 'ok');
         return;
       }
-      this.refreshEditor(false);
+      this.refreshEditor();
     }
   };
 
@@ -903,6 +906,30 @@ export class MapBuilderPage {
     this.setStatus('Circuit closed! Check the circuit in the panel, then save it or drive it.', 'ok');
   }
 
+  /** Drive the circuit the other way round. The start line (or the kit flag) stays in place. */
+  private reverseTrack(): void {
+    const st = this.editing;
+    if (!st || st.coords.length < 3) return;
+    this.pushUndo();
+    st.coords = reverseMapPoints(st.coords);
+    this.selected = -1;
+    this.drag = null;
+    this.preview = null;
+    this.setStatus('Track direction reversed. The start line stays in the same place.', 'ok');
+  }
+
+  /** Flip the circuit left to right about the centre of its outline. */
+  private mirrorTrack(): void {
+    const st = this.editing;
+    if (!st || st.coords.length < 3) return;
+    this.pushUndo();
+    st.coords = mirrorMapPoints(st.coords);
+    this.selected = -1;
+    this.drag = null;
+    this.preview = null;
+    this.setStatus('Track mirrored left to right.', 'ok');
+  }
+
   private addPointAfter(after: number, p: [number, number], pointerId: number): void {
     const st = this.editing!;
     this.pushUndo();
@@ -989,6 +1016,17 @@ export class MapBuilderPage {
     if (runoffVal) runoffVal.textContent = st.runoff.toFixed(1);
     const check = validateMap(st.coords, st.halfWidth);
     const openLen = st.open ? Math.round(openPathLength(st.coords)) : 0;
+    let estLap = '—';
+    let topSpeed = '—';
+    let zones = '—';
+    const live = !st.open && check.ok && !this.drag ? this.previewFor(st) : null;
+    if (live) {
+      estLap = formatLap(live.track.predictLapTime(1));
+      let vmax = 0;
+      for (let i = 0; i < live.track.N; i++) if (live.track.speedBase[i] > vmax) vmax = live.track.speedBase[i];
+      topSpeed = `${Math.round(vmax * 3.6)} km/h`;
+      zones = String(live.track.zones.length);
+    }
     const metrics = this.page.querySelector<HTMLElement>('#mb-metrics');
     if (metrics) {
       metrics.innerHTML = `
@@ -999,8 +1037,10 @@ export class MapBuilderPage {
           <div><span>POINTS</span><b>${st.coords.length}</b></div>
           <div><span>PARTS</span><b>${st.parts}</b></div>
           <div><span>TRACK WIDTH</span><b>${(st.halfWidth * 2).toFixed(1)} m</b></div>
-          <div><span>RUN-OFF</span><b>${st.runoff.toFixed(1)} m</b></div>
           <div><span>LAPS</span><b>${st.laps}</b></div>
+          <div><span>EST. LAP</span><b>${estLap}</b></div>
+          <div><span>TOP SPEED</span><b>${topSpeed}</b></div>
+          <div><span>AERO ZONES</span><b>${zones}</b></div>
         </div>`;
     }
     const statusEl = this.page.querySelector<HTMLElement>('#mb-editor-status');
@@ -1039,71 +1079,73 @@ export class MapBuilderPage {
     this.clearStatusSoon(text);
   }
 
-  private drawEditor(): void {
-    const c = this.canvas;
-    const st = this.editing;
-    if (!c || !st) return;
-    const ctx = c.getContext('2d');
-    if (!ctx) return;
-    const W = MAP_EDITOR_WIDTH, H = MAP_EDITOR_HEIGHT;
-    const bg = THEME_BG[st.theme] ?? { grass: '#1d4a35', grid: 'rgba(255,255,255,0.07)' };
-    const check = validateMap(st.coords, st.halfWidth);
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = bg.grass;
-    ctx.fillRect(0, 0, W, H);
-    // 50 m grid.
-    ctx.strokeStyle = bg.grid;
-    ctx.lineWidth = 1;
-    for (let x = 50; x < W; x += 50) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
-    for (let y = 50; y < H; y += 50) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-    // Drawing bounds.
-    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-    ctx.setLineDash([8, 8]);
-    ctx.lineWidth = 2;
-    ctx.strokeRect(30, 30, W - 60, H - 60);
-    ctx.setLineDash([]);
+  /** Build (or reuse) the live Track preview for a closed, valid circuit. */
+  private previewFor(st: EditorState): { track: Track; paint: CircuitPaint } | null {
+    if (st.open) return null;
+    const input = {
+      name: st.name,
+      coords: st.coords,
+      halfWidth: st.halfWidth,
+      runoff: st.runoff,
+      runoffStyle: st.runoffStyle,
+      laps: st.laps,
+      theme: st.theme,
+    };
+    const key = previewKey(input);
+    if (this.preview && this.preview.key === key) return this.preview;
+    try {
+      const track = buildPreviewTrack(input);
+      this.preview = { key, track, paint: createCircuitPaint(track) };
+      return this.preview;
+    } catch {
+      // A map that the track builder cannot read falls back to the fast draft view.
+      this.preview = null;
+      return null;
+    }
+  }
 
+  /** Fast drawing for an open kit or a broken circuit: road strokes plus red fault marks. */
+  private drawDraftCircuit(ctx: CanvasRenderingContext2D, st: EditorState, pal: Palette, check: MapCheck): void {
     const pts = st.coords;
     const n = pts.length;
-    const trace = () => {
+    const trace = (): void => {
       ctx.beginPath();
       pts.forEach(([x, y], i) => { if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
       if (!st.open) ctx.closePath();
     };
-    if (n >= 2) {
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      // Run-off / barrier zone.
-      const runW = (st.halfWidth + st.runoff) * 2;
-      ctx.strokeStyle = st.runoffStyle === 'asphalt' ? '#3a4a5d' : 'rgba(184,154,104,0.82)';
-      ctx.lineWidth = runW;
-      trace();
-      ctx.stroke();
-      // Barrier outline.
-      ctx.strokeStyle = 'rgba(240,244,248,0.35)';
-      ctx.lineWidth = 2;
-      trace();
-      ctx.stroke();
-      // Asphalt.
-      ctx.strokeStyle = check.ok ? '#262d36' : '#3b2a2e';
-      ctx.lineWidth = st.halfWidth * 2;
-      trace();
-      ctx.stroke();
-      // White edge lines.
-      ctx.strokeStyle = '#f2f5f9';
-      ctx.lineWidth = Math.max(1.6, st.halfWidth * 0.14);
-      trace();
-      ctx.stroke();
-      // Centre dashes.
-      if (st.halfWidth > 5.5) {
-        ctx.strokeStyle = 'rgba(255,255,255,0.3)';
-        ctx.lineWidth = 1.4;
-        ctx.setLineDash([14, 16]);
-        trace();
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      // Start/finish line on the first point.
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    const gravel = st.theme === 'desert' || st.theme === 'dunes' ? '#c3a26d' : '#b99c6e';
+    const runW = (st.halfWidth + st.runoff) * 2;
+    // Barrier wall.
+    ctx.strokeStyle = 'rgba(240,244,248,0.55)';
+    ctx.lineWidth = runW + 2.4;
+    trace();
+    ctx.stroke();
+    // Run-off: asphalt apron or gravel.
+    ctx.strokeStyle = st.runoffStyle === 'asphalt' ? pal.runoff : gravel;
+    ctx.lineWidth = runW;
+    trace();
+    ctx.stroke();
+    // Asphalt.
+    ctx.strokeStyle = pal.asphalt;
+    ctx.lineWidth = st.halfWidth * 2;
+    trace();
+    ctx.stroke();
+    // White edge lines.
+    ctx.strokeStyle = pal.line;
+    ctx.lineWidth = Math.max(1.4, st.halfWidth * 0.12);
+    trace();
+    ctx.stroke();
+    // Centre dashes.
+    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([14, 16]);
+    trace();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Start/finish line on the first point (only when the loop is closed).
+    if (!st.open) {
       const [sx, sy] = pts[0];
       const [nx, ny] = pts[1] ?? [sx + 1, sy];
       const ang = Math.atan2(ny - sy, nx - sx);
@@ -1115,6 +1157,74 @@ export class MapBuilderPage {
       ctx.fillStyle = '#11161d';
       for (let row = 0; row < 6; row++) ctx.fillRect(-3, -st.halfWidth + row * (st.halfWidth / 3), 6, st.halfWidth / 6);
       ctx.restore();
+    }
+    // Broken map: paint the crossing or too-close edges in red so they are easy to fix.
+    if (!st.open && !check.ok) {
+      const faults = mapFaults(pts, st.halfWidth * 2 + 22);
+      const bad = [...new Set([...faults.cross, ...faults.close])];
+      if (bad.length) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        for (const i of bad) {
+          const a = pts[i];
+          const b = pts[(i + 1) % n];
+          ctx.strokeStyle = 'rgba(255,45,63,0.35)';
+          ctx.lineWidth = runW;
+          ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+          ctx.strokeStyle = '#ff2d3f';
+          ctx.lineWidth = st.halfWidth * 2;
+          ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+          ctx.beginPath();
+          ctx.arc((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 11, 0, Math.PI * 2);
+          ctx.fillStyle = '#ff2d3f';
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+    ctx.lineCap = 'butt';
+  }
+
+  private drawEditor(): void {
+    const c = this.canvas;
+    const st = this.editing;
+    if (!c || !st) return;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    const W = MAP_EDITOR_WIDTH, H = MAP_EDITOR_HEIGHT;
+    const pal = getPalette(st.theme);
+    const check = validateMap(st.coords, st.halfWidth);
+    ctx.clearRect(0, 0, W, H);
+    // Ground in the theme colours, with mown bands.
+    ctx.fillStyle = pal.ground;
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = pal.groundAlt;
+    ctx.globalAlpha = 0.5;
+    for (let y = 0; y < H; y += 100) ctx.fillRect(0, y, W, 50);
+    ctx.globalAlpha = 1;
+    // 50 m grid.
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 1;
+    for (let x = 50; x < W; x += 50) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 50; y < H; y += 50) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    // Drawing bounds.
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.setLineDash([8, 8]);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(30, 30, W - 60, H - 60);
+    ctx.setLineDash([]);
+
+    const pts = st.coords;
+    const n = pts.length;
+    // A closed, valid circuit shows the real layout. An open kit or a broken map uses the fast draft view.
+    const live = !st.open && check.ok && !this.drag ? this.previewFor(st) : null;
+    if (live) {
+      drawCircuitPreview(ctx, live.track, pal, live.paint, live.track.originX, live.track.originY);
+    } else if (n >= 2) {
+      this.drawDraftCircuit(ctx, st, pal, check);
     }
 
     // Start flag for a new Model Kit before the first piece is placed.
@@ -1373,6 +1483,8 @@ export class MapBuilderPage {
       return;
     }
     if (action === 'mb-clear') { this.clearKit(); return; }
+    if (action === 'mb-reverse') { this.reverseTrack(); return; }
+    if (action === 'mb-mirror') { this.mirrorTrack(); return; }
     if (action === 'mb-close-loop') { this.closeLoop(); return; }
     if (action === 'mb-remove-selected') { this.removeSelected(); return; }
     if (action === 'mb-add-mode') {
