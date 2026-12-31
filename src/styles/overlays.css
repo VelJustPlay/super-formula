@@ -260,6 +260,12 @@
 .pause-rules-line b { color: #dbe5f3; }
 @media (max-width: 900px) { .pause-body-simple { grid-template-columns: 1fr; } }
 
+/* ───────────────────────── Discord server widget overlay ───────────────────────── */
+.discord-overlay { width: min(430px, 100%); margin: auto; }
+.discord-overlay .overlay-head h2 > .ico { color: #5865f2; fill: currentColor; stroke: none; }
+.discord-body { display: flex; justify-content: center; }
+.discord-frame { width: 100%; max-width: 350px; height: min(460px, 58dvh); border: 0; border-radius: 12px; background: #2b2d31; }
+
 /* ───────────────────────── Legal & privacy overlay ───────────────────────── */
 .legal-overlay { width: min(980px, 100%); }
 .legal-body { display: flex; flex-direction: column; gap: 10px; }

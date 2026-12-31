@@ -22,7 +22,7 @@ import { RaceEngine, type FxKind } from '../game/engine';
 import { GameAudio } from './audio';
 import { Hud, hudMarkup } from './hud';
 import { InputManager } from './input';
-import { menuMarkup, drawMenuPreview } from './menuPage';
+import { menuMarkup, discordMarkup, drawMenuPreview } from './menuPage';
 import { SetupScreen, type SetupCallbacks } from './setupPage';
 import { SeasonPage, type SeasonPending } from './seasonPage';
 import {
@@ -59,7 +59,7 @@ import { TrackTimePage } from './trackTimePage';
 import { OnlinePage } from './onlinePage';
 import { trackTimeResultMarkup, onlineResultsMarkup, type OnlineResultRow } from './extraOverlays';
 
-type OverlayType = 'settings' | 'legal' | 'grid' | 'quali-intro' | 'quali-result' | 'pause' | 'results' | 'tracktime-result' | 'online-results' | null;
+type OverlayType = 'settings' | 'legal' | 'discord' | 'grid' | 'quali-intro' | 'quali-result' | 'pause' | 'results' | 'tracktime-result' | 'online-results' | null;
 type FlowKind = 'race' | 'timetrial' | 'online';
 
 interface QualiFlowState {
@@ -180,7 +180,7 @@ export class App {
       if (e.code === 'Escape' && this.overlayType === 'settings') {
         e.preventDefault();
         this.closeSettings();
-      } else if (e.code === 'Escape' && this.overlayType === 'legal') {
+      } else if (e.code === 'Escape' && (this.overlayType === 'legal' || this.overlayType === 'discord')) {
         e.preventDefault();
         this.hideOverlay();
       }
@@ -321,6 +321,11 @@ export class App {
       if (target.closest('#btn-legal')) {
         this.audio.uiClick();
         this.openLegal();
+        return;
+      }
+      if (target.closest('#btn-discord')) {
+        this.audio.uiClick();
+        this.openDiscord();
         return;
       }
       if (target.closest('#menu-sound')) {
@@ -520,6 +525,10 @@ export class App {
 
   private openLegal(): void {
     this.setOverlay('legal', legalMarkup());
+  }
+
+  private openDiscord(): void {
+    this.setOverlay('discord', discordMarkup());
   }
 
   private renderSettings(): void {
@@ -1822,6 +1831,14 @@ export class App {
 
     if (type === 'legal') {
       if (action === 'close-legal') {
+        this.audio.uiClick();
+        this.hideOverlay();
+      }
+      return;
+    }
+
+    if (type === 'discord') {
+      if (action === 'close-discord') {
         this.audio.uiClick();
         this.hideOverlay();
       }

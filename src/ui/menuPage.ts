@@ -75,7 +75,7 @@ export function menuMarkup(save: SaveData, account: { username: string | null; c
           </div>
         </div>
         <div class="menu-mini-actions">
-          <a class="btn btn-discord btn-sm" href="https://discord.gg/jx3RhUfqHh" target="_blank" rel="noopener noreferrer" title="Join the Super Formula Discord server" aria-label="Join the Discord server (opens in a new tab)">${icon('discord')}JOIN THE DISCORD SERVER</a>
+          <button class="btn btn-discord btn-sm" id="btn-discord" type="button" title="Join the Super Formula Discord server" aria-label="Open the Discord server widget">${icon('discord')}JOIN THE DISCORD SERVER</button>
           <button class="btn btn-ghost btn-sm" id="btn-settings" type="button">${icon('settings')}SETTINGS</button>
           <button class="btn btn-ghost btn-sm" id="btn-legal" type="button">${icon('info')}LEGAL &amp; PRIVACY</button>
         </div>
@@ -110,6 +110,25 @@ export function menuMarkup(save: SaveData, account: { username: string | null; c
       <span>24 real circuits + your maps · 22 drivers + you · 11 teams + yours</span>
     </footer>
   </section>`;
+}
+
+export const DISCORD_WIDGET_URL = 'https://discord.com/widget?id=1587527124405854210&theme=dark';
+
+export function discordMarkup(): string {
+  return `
+    <div class="overlay-card discord-overlay" role="dialog" aria-modal="true" aria-label="Super Formula Discord server">
+      <header class="overlay-head">
+        <div>
+          <span class="eyebrow">COMMUNITY · LIVE SERVER WIDGET</span>
+          <h2>${icon('discord')} SUPER FORMULA DISCORD</h2>
+          <p>See who is online and the voice channels, then press Join to enter the server. The widget updates live from Discord.</p>
+        </div>
+        <button class="overlay-close icon-btn" type="button" data-action="close-discord" aria-label="Close Discord widget">${icon('close')}</button>
+      </header>
+      <div class="discord-body">
+        <iframe class="discord-frame" src="${DISCORD_WIDGET_URL}" title="Super Formula Discord server widget" allowtransparency="true" frameborder="0" sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts"></iframe>
+      </div>
+    </div>`;
 }
 
 export function drawMenuPreview(canvas: HTMLCanvasElement | null, driverId: string, customCar?: SaveData['customCar']): void {
