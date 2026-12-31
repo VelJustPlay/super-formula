@@ -32,6 +32,9 @@ export interface CircuitPaint {
   pit: Path2D;
   pitEdgeL: Path2D;
   pitEdgeR: Path2D;
+  pitCentre: Path2D;
+  pitWall: Path2D;
+  pitBack: Path2D;
   zones: { left: Path2D; right: Path2D }[];
   kerbA: Path2D;
   kerbB: Path2D;
@@ -69,14 +72,28 @@ export function buildPreviewTrack(input: CircuitPreviewInput): Track {
 }
 
 export function createCircuitPaint(T: Track): CircuitPaint {
-  const barrierL: [number, number][] = [];
-  const barrierR: [number, number][] = [];
-  for (let i = 0; i < T.N; i += 2) {
-    barrierL.push([T.x[i] + T.nx[i] * (T.boundaryL[i] + 0.4), T.y[i] + T.ny[i] * (T.boundaryL[i] + 0.4)]);
-    barrierR.push([T.x[i] - T.nx[i] * (T.boundaryR[i] + 0.4), T.y[i] - T.ny[i] * (T.boundaryR[i] + 0.4)]);
-  }
-  barrierL.push(barrierL[0]);
-  barrierR.push(barrierR[0]);
+  // Barrier walls around the lap. The wall on the pit side is open across the pit lane.
+  const barrierPath = (side: 1 | -1): Path2D => {
+    const p = new Path2D();
+    let open = false;
+    let firstX = 0;
+    let firstY = 0;
+    for (let i = 0; i < T.N; i += 2) {
+      if (T.pitZoneAt(i * T.ds, side)) { open = false; continue; }
+      const off = side * (T.boundaryAt(i, side) + 0.4);
+      const x = T.x[i] + T.nx[i] * off;
+      const y = T.y[i] + T.ny[i] * off;
+      if (!open) {
+        p.moveTo(x, y);
+        if (firstX === 0 && firstY === 0) { firstX = x; firstY = y; }
+        open = true;
+      } else {
+        p.lineTo(x, y);
+      }
+    }
+    if (open) p.lineTo(firstX, firstY);
+    return p;
+  };
 
   // Run-off ribbons: one for every side of the track, cut into gravel traps and asphalt.
   const runoffPath = (side: 1 | -1, start: number, count: number): Path2D => {
@@ -150,22 +167,14 @@ export function createCircuitPaint(T: Track): CircuitPaint {
     return p;
   };
 
-  // Pit lane centre and edges.
-  const pitPts: [number, number][] = [];
-  const pitEdgeL: [number, number][] = [];
-  const pitEdgeR: [number, number][] = [];
-  for (let i = 0; i < T.pitPath.length; i++) {
-    const a = T.pitPath[i];
-    const b = T.pitPath[Math.min(T.pitPath.length - 1, i + 1)];
-    const c = T.pitPath[Math.max(0, i - 1)];
-    const dx = b.x - c.x;
-    const dy = b.y - c.y;
-    const len = Math.hypot(dx, dy) || 1;
-    const nx = -dy / len;
-    const ny = dx / len;
-    pitPts.push([a.x, a.y]);
-    pitEdgeL.push([a.x + nx * 3.45, a.y + ny * 3.45]);
-    pitEdgeR.push([a.x - nx * 3.45, a.y - ny * 3.45]);
+  // Pit lane surface: a ribbon from the inner edge to the outer edge. The two edges meet
+  // at a point on the track edge at the entry and at the exit, so the lane merges smoothly.
+  const pit = new Path2D();
+  if (T.pitOuter.length >= 2 && T.pitInner.length === T.pitOuter.length) {
+    pit.moveTo(T.pitOuter[0][0], T.pitOuter[0][1]);
+    for (let i = 1; i < T.pitOuter.length; i++) pit.lineTo(T.pitOuter[i][0], T.pitOuter[i][1]);
+    for (let i = T.pitInner.length - 1; i >= 0; i--) pit.lineTo(T.pitInner[i][0], T.pitInner[i][1]);
+    pit.closePath();
   }
 
   // Aero zone stripes.
@@ -199,15 +208,18 @@ export function createCircuitPaint(T: Track): CircuitPaint {
   return {
     runoffAsphalt,
     runoffGravel,
-    barrierL: makePath(barrierL),
-    barrierR: makePath(barrierR),
+    barrierL: barrierPath(1),
+    barrierR: barrierPath(-1),
     roadFull: ribbon(1),
     roadBand: ribbon(0.52),
     edgeLeft: makePath(T.edgeLeft),
     edgeRight: makePath(T.edgeRight),
-    pit: makePath(pitPts),
-    pitEdgeL: makePath(pitEdgeL),
-    pitEdgeR: makePath(pitEdgeR),
+    pit,
+    pitEdgeL: makePath(T.pitInner),
+    pitEdgeR: makePath(T.pitOuter),
+    pitCentre: makePath(T.pitCentre),
+    pitWall: makePath(T.pitWall),
+    pitBack: makePath(T.pitBack),
     zones,
     kerbA,
     kerbB,
@@ -279,21 +291,40 @@ export function drawCircuitPreview(
   ctx.fill(paint.kerbB);
 
   // Pit lane.
+  ctx.fillStyle = '#15181d';
+  ctx.fill(paint.pit);
   ctx.strokeStyle = '#15181d';
-  ctx.lineWidth = 7.6;
+  ctx.lineWidth = 0.7;
   ctx.stroke(paint.pit);
-  ctx.strokeStyle = '#4b515b';
-  ctx.lineWidth = 6.8;
-  ctx.stroke(paint.pit);
-  ctx.strokeStyle = 'rgba(244,246,249,0.78)';
-  ctx.lineWidth = 0.3;
+  ctx.fillStyle = '#4b515b';
+  ctx.fill(paint.pit);
+  // White edges, and dashes on the full-width part only.
+  ctx.strokeStyle = 'rgba(244,246,249,0.82)';
+  ctx.lineWidth = 0.26;
   ctx.stroke(paint.pitEdgeL);
   ctx.stroke(paint.pitEdgeR);
   ctx.strokeStyle = 'rgba(255,255,255,0.22)';
   ctx.lineWidth = 0.22;
   ctx.setLineDash([2.6, 3]);
-  ctx.stroke(paint.pit);
+  ctx.stroke(paint.pitCentre);
   ctx.setLineDash([]);
+  // Pit wall on the track side, and the wall behind the garages.
+  ctx.strokeStyle = pal.barrierAlt;
+  ctx.lineWidth = 1.4;
+  ctx.stroke(paint.pitWall);
+  ctx.stroke(paint.pitBack);
+  ctx.strokeStyle = pal.barrier;
+  ctx.lineWidth = 0.72;
+  ctx.stroke(paint.pitWall);
+  ctx.stroke(paint.pitBack);
+  ctx.setLineDash([3, 3]);
+  ctx.lineWidth = 0.3;
+  ctx.strokeStyle = pal.curbA;
+  ctx.globalAlpha = 0.8;
+  ctx.stroke(paint.pitWall);
+  ctx.stroke(paint.pitBack);
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
 
   // Aero / overtake zone lines.
   ctx.lineCap = 'butt';

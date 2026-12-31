@@ -141,6 +141,16 @@ export class Track {
   readonly mainBack: number;
   readonly mainFwd: number;
   readonly pitPath: PitSample[] = [];
+  /** Half width of the pit lane surface (m). */
+  readonly pitLaneHalf = 3.45;
+  /** Pit lane edges. They meet on the track edge at the entry and again at the exit. */
+  readonly pitInner: [number, number][] = [];
+  readonly pitOuter: [number, number][] = [];
+  /** Centre marks of the pit lane, on the full-width part only. */
+  readonly pitCentre: [number, number][] = [];
+  /** Pit wall on the track side of the lane, and the wall behind the garages. */
+  readonly pitWall: [number, number][] = [];
+  readonly pitBack: [number, number][] = [];
 
   constructor(def: TrackDef) {
     this.def = def;
@@ -202,7 +212,7 @@ export class Track {
     this.pitExitS = exitAfter;
     this.pitBoxS = mod(this.L - 42, this.L);
     this.pitLaneOffset = this.halfWidth + 5.2;
-    this.pitWallOffset = this.halfWidth + 1.3;
+    this.pitWallOffset = this.halfWidth + 0.8;
     this.pitLength = this.L - this.pitEntryS + this.pitExitS;
     this.pitBoxU = (this.L - 42) - this.pitEntryS;
     this.pitSide = PIT_SIDES[def.id] ?? this.choosePitSide();
@@ -691,26 +701,36 @@ export class Track {
 
   /**
    * Pit lane centre offset. The lane branches off the outer edge of the track at the entry
-   * and merges back just inside the edge at the exit, so it never starts in the middle of the track.
+   * and merges back into the track edge at the exit, like a real pit lane.
    */
   private pitOffsetForP(p: number): number {
     const shiftIn = this.pitShiftIn;
     const shiftOut = this.pitShiftOut;
     const endP = this.L + this.pitExitS;
-    const entryD = this.halfWidth;
-    const exitD = this.halfWidth * 0.72;
+    const edgeD = this.halfWidth;
     let k: number;
-    let edgeD = exitD;
     if (p <= this.pitEntryS + shiftIn) {
       k = smoothstep((p - this.pitEntryS) / shiftIn);
-      edgeD = entryD;
     } else if (p >= endP - shiftOut) {
       k = smoothstep((endP - p) / shiftOut);
-      edgeD = exitD;
     } else {
       k = 1;
     }
     return this.pitSide * (edgeD + (this.pitLaneOffset - edgeD) * k);
+  }
+
+  /** How open the pit lane is at distance p along the lap: 0 at the tips, 1 on the full-width part. */
+  private pitWidthForP(p: number): number {
+    const kIn = smoothstep((p - this.pitEntryS) / this.pitShiftIn);
+    const kOut = smoothstep((this.L + this.pitExitS - p) / this.pitShiftOut);
+    return Math.min(kIn, kOut);
+  }
+
+  /** True when this point of the lap and side of the track is taken by the pit lane complex. */
+  pitZoneAt(s: number, side: 1 | -1): boolean {
+    if (side !== this.pitSide) return false;
+    const x = mod(s, this.L);
+    return x >= this.pitEntryS || x <= this.pitExitS;
   }
 
   private choosePitSide(): 1 | -1 {
@@ -722,9 +742,9 @@ export class Track {
         const p = this.pitEntryS + (this.pitLength * k) / 36;
         const s = mod(p, this.L);
         let offK: number;
-        let edgeD = this.halfWidth * 0.72;
-        if (p <= this.pitEntryS + this.pitShiftIn) { offK = smoothstep((p - this.pitEntryS) / this.pitShiftIn); edgeD = this.halfWidth; }
-        else if (p >= endP - this.pitShiftOut) { offK = smoothstep((endP - p) / this.pitShiftOut); edgeD = this.halfWidth * 0.72; }
+        const edgeD = this.halfWidth;
+        if (p <= this.pitEntryS + this.pitShiftIn) { offK = smoothstep((p - this.pitEntryS) / this.pitShiftIn); }
+        else if (p >= endP - this.pitShiftOut) { offK = smoothstep((endP - p) / this.pitShiftOut); }
         else offK = 1;
         const d = side * (edgeD + (this.pitLaneOffset - edgeD) * offK);
         const pos = this.posAt(s, d);
@@ -747,12 +767,41 @@ export class Track {
   }
 
   private buildPitPath(): void {
-    const step = 4;
+    const step = 2;
     const total = this.pitLength;
-    const count = Math.round(total / step);
+    const count = Math.max(8, Math.round(total / step));
     for (let i = 0; i <= count; i++) {
       const u = (total * i) / count;
-      this.pitPath.push(this.pitSampleAtU(u));
+      const sample = this.pitSampleAtU(u);
+      this.pitPath.push(sample);
+      // Lane edges: the lane opens from a point on the track edge at the entry and closes
+      // back to a point on the track edge at the exit, so both ends merge smoothly.
+      const p = this.pitEntryS + u;
+      const s = mod(p, this.L);
+      const dC = this.pitOffsetForP(p);
+      const open = this.pitWidthForP(p);
+      const half = this.pitLaneHalf * open;
+      const inner = this.posAt(s, dC - this.pitSide * half);
+      const outer = this.posAt(s, dC + this.pitSide * half);
+      this.pitInner.push([inner.x, inner.y]);
+      this.pitOuter.push([outer.x, outer.y]);
+      if (open >= 0.999) this.pitCentre.push([sample.x, sample.y]);
+    }
+    // Walls along the full-width part of the lane only: the pit wall on the track side
+    // and the back wall behind the garages.
+    const startP = this.pitEntryS + this.pitShiftIn;
+    const endP = this.L + this.pitExitS - this.pitShiftOut;
+    const span = endP - startP;
+    const wallCount = Math.max(2, Math.round(span / 2));
+    for (let i = 0; i <= wallCount; i++) {
+      const p = startP + (span * i) / wallCount;
+      const s = mod(p, this.L);
+      const dC = this.pitOffsetForP(p);
+      const half = this.pitLaneHalf * this.pitWidthForP(p);
+      const wall = this.posAt(s, this.pitSide * this.pitWallOffset);
+      const back = this.posAt(s, dC + this.pitSide * (half + 0.6));
+      this.pitWall.push([wall.x, wall.y]);
+      this.pitBack.push([back.x, back.y]);
     }
   }
 

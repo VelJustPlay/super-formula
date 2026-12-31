@@ -554,6 +554,38 @@ describe('map builder realism tools', () => {
     expect(tooClose.close.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('merges the pit lane into the track edge with tapered ends', () => {
+    const tpl = MAP_TEMPLATES[0];
+    const T = buildPreviewTrack({ name: 'Preview', coords: tpl.coords, halfWidth: 6.5, runoff: 3.8, runoffStyle: 'mixed' as const, laps: 12, theme: 'park' as const });
+    expect(T.pitInner.length).toBe(T.pitOuter.length);
+    expect(T.pitInner.length).toBeGreaterThan(40);
+    // Both ends close to one point on the track edge.
+    const gap = (a: [number, number], b: [number, number]): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const last = T.pitOuter.length - 1;
+    expect(gap(T.pitInner[0], T.pitOuter[0])).toBeLessThan(0.01);
+    expect(gap(T.pitInner[last], T.pitOuter[last])).toBeLessThan(0.01);
+    const entryTip = T.posAt(T.pitEntryS, T.pitSide * T.halfWidth);
+    expect(Math.hypot(T.pitOuter[0][0] - entryTip.x, T.pitOuter[0][1] - entryTip.y)).toBeLessThan(0.05);
+    const exitTip = T.posAt(T.pitExitS, T.pitSide * T.halfWidth);
+    expect(Math.hypot(T.pitOuter[last][0] - exitTip.x, T.pitOuter[last][1] - exitTip.y)).toBeLessThan(0.05);
+    // Full width past the pit box, and the walls stay on their own side of the lane.
+    const iBox = Math.round((T.pitShiftIn + (T.pitBoxU - T.pitShiftIn) * 0.5) / (T.pitLength / (T.pitOuter.length - 1)));
+    expect(gap(T.pitInner[iBox], T.pitOuter[iBox])).toBeGreaterThan(T.pitLaneHalf * 1.8);
+    expect(T.pitCentre.length).toBeGreaterThan(10);
+    expect(T.pitWall.length).toBeGreaterThan(10);
+    expect(T.pitBack.length).toBe(T.pitWall.length);
+    for (const [x, y] of T.pitWall) {
+      expect(T.distanceToCenterline(x, y)).toBeGreaterThan(T.halfWidth);
+    }
+    for (const [x, y] of T.pitBack) {
+      expect(T.distanceToCenterline(x, y)).toBeGreaterThan(T.pitLaneOffset);
+    }
+    // The pit side of the barrier is open across the lane.
+    expect(T.pitZoneAt(0, T.pitSide)).toBe(true);
+    expect(T.pitZoneAt(0, -T.pitSide as 1 | -1)).toBe(false);
+    expect(T.pitZoneAt(T.pitEntryS - 1, T.pitSide)).toBe(false);
+  });
+
   it('builds the live preview from the same track code that the race uses', () => {
     const tpl = MAP_TEMPLATES[0];
     const input = { name: 'Preview', coords: tpl.coords, halfWidth: 6.5, runoff: 3.8, runoffStyle: 'mixed' as const, laps: 12, theme: 'park' as const };

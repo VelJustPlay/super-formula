@@ -85,7 +85,7 @@ describe('24 circuit maps', () => {
       // The lane stays on its side from the track edge at entry to the exit merge.
       expect(track.pitLaneOffsetAtU(0) * track.pitSide, def.id).toBeCloseTo(track.halfWidth, 5);
       expect(track.pitLaneOffsetAtU(track.pitBoxU) * track.pitSide, def.id).toBeGreaterThan(track.halfWidth + 4);
-      expect(track.pitLaneOffsetAtU(track.pitLength) * track.pitSide, def.id).toBeCloseTo(track.halfWidth * 0.72, 5);
+      expect(track.pitLaneOffsetAtU(track.pitLength) * track.pitSide, def.id).toBeCloseTo(track.halfWidth, 5);
     }
   });
 });

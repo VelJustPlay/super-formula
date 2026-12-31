@@ -70,7 +70,7 @@ export class Renderer {
   private particles: Particle[] = [];
   private rain: RainDrop[] = [];
   private prevSpeeds = new WeakMap<CarState, number>();
-  private lastGear: { aero: Path2D; barrierL: Path2D; barrierR: Path2D; pit: Path2D; pitEdgeL: Path2D; pitEdgeR: Path2D; zones: { left: Path2D; right: Path2D }[] };
+  private lastGear: { aero: Path2D; barrierL: Path2D; barrierR: Path2D; pit: Path2D; pitEdgeL: Path2D; pitEdgeR: Path2D; pitCentre: Path2D; pitWall: Path2D; pitBack: Path2D; zones: { left: Path2D; right: Path2D }[] };
   private pitBoxes: PitBox[] = [];
   private grassPattern: CanvasPattern | null = null;
   private roadPaths: { full: Path2D; band: Path2D } | null = null;
@@ -89,14 +89,30 @@ export class Renderer {
 
     // Pre-build paths.
     const T = this.track;
-    const barrierL: [number, number][] = [];
-    const barrierR: [number, number][] = [];
-    for (let i = 0; i < T.N; i += 2) {
-      barrierL.push([T.x[i] + T.nx[i] * (T.boundaryL[i] + 0.4), T.y[i] + T.ny[i] * (T.boundaryL[i] + 0.4)]);
-      barrierR.push([T.x[i] - T.nx[i] * (T.boundaryR[i] + 0.4), T.y[i] - T.ny[i] * (T.boundaryR[i] + 0.4)]);
-    }
-    barrierL.push(barrierL[0]);
-    barrierR.push(barrierR[0]);
+    // Barrier walls around the lap. The wall on the pit side is open across the pit lane.
+    const barrierPath = (side: 1 | -1): Path2D => {
+      const p = new Path2D();
+      let open = false;
+      let firstX = 0;
+      let firstY = 0;
+      for (let i = 0; i < T.N; i += 2) {
+        if (T.pitZoneAt(i * T.ds, side)) { open = false; continue; }
+        const off = side * (T.boundaryAt(i, side) + 0.4);
+        const x = T.x[i] + T.nx[i] * off;
+        const y = T.y[i] + T.ny[i] * off;
+        if (!open) {
+          p.moveTo(x, y);
+          if (firstX === 0 && firstY === 0) { firstX = x; firstY = y; }
+          open = true;
+        } else {
+          p.lineTo(x, y);
+        }
+      }
+      if (open) p.lineTo(firstX, firstY);
+      return p;
+    };
+    const barrierL = barrierPath(1);
+    const barrierR = barrierPath(-1);
 
     // Run-off ribbons: one for every side of the track, cut into gravel traps and asphalt.
     const runoffPath = (side: 1 | -1, start: number, count: number): Path2D => {
@@ -152,7 +168,8 @@ export class Renderer {
       for (let k = 0; k < count; k++) {
         const s = ((k + 0.5) / count) * T.L;
         const idx = Math.floor(s / T.ds) % T.N;
-        const side: 1 | -1 = k % 2 === 0 ? -1 : 1;
+        let side: 1 | -1 = k % 2 === 0 ? -1 : 1;
+        if (T.pitZoneAt(s, side)) side = side === 1 ? -1 : 1;
         const off = side * (T.boundaryAt(idx, side) + 2.1);
         this.marshalPosts.push({
           s, idx, side,
@@ -163,21 +180,13 @@ export class Renderer {
       }
     }
 
-    const pitPts: [number, number][] = [];
-    const pitEdgeL: [number, number][] = [];
-    const pitEdgeR: [number, number][] = [];
-    for (let i = 0; i < T.pitPath.length; i++) {
-      const a = T.pitPath[i];
-      const b = T.pitPath[Math.min(T.pitPath.length - 1, i + 1)];
-      const c = T.pitPath[Math.max(0, i - 1)];
-      const dx = b.x - c.x;
-      const dy = b.y - c.y;
-      const len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len;
-      const ny = dx / len;
-      pitPts.push([a.x, a.y]);
-      pitEdgeL.push([a.x + nx * 3.45, a.y + ny * 3.45]);
-      pitEdgeR.push([a.x - nx * 3.45, a.y - ny * 3.45]);
+    // Pit lane surface: a ribbon whose edges meet on the track edge at both ends.
+    const pit = new Path2D();
+    if (T.pitOuter.length >= 2 && T.pitInner.length === T.pitOuter.length) {
+      pit.moveTo(T.pitOuter[0][0], T.pitOuter[0][1]);
+      for (let i = 1; i < T.pitOuter.length; i++) pit.lineTo(T.pitOuter[i][0], T.pitOuter[i][1]);
+      for (let i = T.pitInner.length - 1; i >= 0; i--) pit.lineTo(T.pitInner[i][0], T.pitInner[i][1]);
+      pit.closePath();
     }
     const zonePaths: { left: Path2D; right: Path2D }[] = [];
     for (const z of T.zones) {
@@ -197,11 +206,14 @@ export class Renderer {
     aero.addPath(makePath(T.centerLine));
     this.lastGear = {
       aero,
-      barrierL: makePath(barrierL),
-      barrierR: makePath(barrierR),
-      pit: makePath(pitPts),
-      pitEdgeL: makePath(pitEdgeL),
-      pitEdgeR: makePath(pitEdgeR),
+      barrierL,
+      barrierR,
+      pit,
+      pitEdgeL: makePath(T.pitInner),
+      pitEdgeR: makePath(T.pitOuter),
+      pitCentre: makePath(T.pitCentre),
+      pitWall: makePath(T.pitWall),
+      pitBack: makePath(T.pitBack),
       zones: zonePaths,
     };
 
@@ -1058,6 +1070,7 @@ export class Renderer {
       if (bdx * bdx + bdy * bdy > camR0 * camR0) continue;
       const col = boardCols[Math.floor(bi / 6) % boardCols.length];
       for (const side of [-1, 1] as const) {
+        if (T.pitZoneAt(bi * T.ds, side)) continue;
         const off = side * (T.boundaryAt(bi, side) + 0.95);
         ctx.save();
         ctx.translate(T.x[bi] + T.nx[bi] * off, T.y[bi] + T.ny[bi] * off);
@@ -1111,23 +1124,42 @@ export class Renderer {
     ctx.stroke(makePath(T.edgeRight));
 
     // Pit lane. Drawn after the track so it is never hidden by the run-off or the barrier.
+    ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
+    ctx.fillStyle = '#15181d';
+    ctx.fill(this.lastGear.pit);
     ctx.strokeStyle = '#15181d';
-    ctx.lineWidth = 7.6;
+    ctx.lineWidth = 0.55;
     ctx.stroke(this.lastGear.pit);
-    ctx.strokeStyle = wet ? '#383d45' : '#4b515b';
-    ctx.lineWidth = 6.8;
-    ctx.stroke(this.lastGear.pit);
+    ctx.fillStyle = wet ? '#383d45' : '#4b515b';
+    ctx.fill(this.lastGear.pit);
+    // White edges, and dashes on the full-width part only.
     ctx.strokeStyle = 'rgba(244,246,249,0.78)';
     ctx.lineWidth = 0.22;
     ctx.stroke(this.lastGear.pitEdgeL);
     ctx.stroke(this.lastGear.pitEdgeR);
-    // Dashed centre line of the pit lane.
     ctx.strokeStyle = 'rgba(255,255,255,0.2)';
     ctx.lineWidth = 0.16;
     ctx.setLineDash([2.6, 3]);
-    ctx.stroke(this.lastGear.pit);
+    ctx.stroke(this.lastGear.pitCentre);
     ctx.setLineDash([]);
+    // Pit wall on the track side, and the wall behind the garages.
+    ctx.strokeStyle = pal.barrierAlt;
+    ctx.lineWidth = 1.1;
+    ctx.stroke(this.lastGear.pitWall);
+    ctx.stroke(this.lastGear.pitBack);
+    ctx.strokeStyle = pal.barrier;
+    ctx.lineWidth = 0.56;
+    ctx.stroke(this.lastGear.pitWall);
+    ctx.stroke(this.lastGear.pitBack);
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 0.22;
+    ctx.strokeStyle = pal.curbA;
+    ctx.globalAlpha = 0.8;
+    ctx.stroke(this.lastGear.pitWall);
+    ctx.stroke(this.lastGear.pitBack);
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
     ctx.lineCap = 'butt';
 
     // Kerbs.
@@ -1323,11 +1355,10 @@ export class Renderer {
     const box = T.pitPosAtU(T.pitBoxU);
     const near = (x: number, y: number): boolean => Math.hypot(x - this.cam.x, y - this.cam.y) < viewR + 30;
     if (near(entry.x, entry.y)) {
-      // White entry line from the track edge to the outside of the pit lane.
-      const s = T.pitEntryS;
-      const idx = Math.floor(s / T.ds) % T.N;
-      const a = T.posAt(s, side * T.halfW[idx]);
-      const b = T.posAt(s, side * (T.halfW[idx] + 5.6));
+      // White entry line across the pit lane where it reaches full width.
+      const s = mod(T.pitEntryS + T.pitShiftIn, L);
+      const a = T.posAt(s, side * (T.pitLaneOffset - T.pitLaneHalf + 0.15));
+      const b = T.posAt(s, side * (T.pitLaneOffset + T.pitLaneHalf - 0.2));
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 0.5;
       ctx.beginPath();
