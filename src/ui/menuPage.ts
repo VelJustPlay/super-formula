@@ -113,6 +113,14 @@ export function menuMarkup(save: SaveData, account: { username: string | null; c
 }
 
 export const DISCORD_WIDGET_URL = 'https://discord.com/widget?id=1587527124405854210&theme=dark';
+export const DISCORD_WIDGET_API = 'https://discord.com/api/guilds/1587527124405854210/widget.json';
+
+export interface DiscordWidgetData {
+  name?: string;
+  instant_invite?: string | null;
+  members?: Array<{ id?: string; username?: string; avatar_url?: string | null }>;
+  channels?: Array<{ id?: string; name?: string }>;
+}
 
 export function discordMarkup(): string {
   return `
@@ -126,9 +134,58 @@ export function discordMarkup(): string {
         <button class="overlay-close icon-btn" type="button" data-action="close-discord" aria-label="Close Discord widget">${icon('close')}</button>
       </header>
       <div class="discord-body">
-        <iframe class="discord-frame" src="${DISCORD_WIDGET_URL}" title="Super Formula Discord server widget" allowtransparency="true" frameborder="0" sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts"></iframe>
+        <div class="dw" id="discord-widget" aria-live="polite"><div class="dw-loading">Connecting to Discord…</div></div>
       </div>
     </div>`;
+}
+
+/** Fallback used when the live widget data cannot be loaded. */
+export function discordFallbackMarkup(): string {
+  return `<iframe class="discord-frame" src="${DISCORD_WIDGET_URL}" title="Super Formula Discord server widget" allowtransparency="true" frameborder="0" sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts"></iframe>`;
+}
+
+function discordAvatar(member: { username?: string; avatar_url?: string | null }): string {
+  const url = member.avatar_url && /^https:\/\/(cdn\.discordapp\.com|media\.discordapp\.net)\//.test(member.avatar_url) ? member.avatar_url : '';
+  if (url) return `<img class="dw-avatar" src="${escapeHtml(url)}" alt="" loading="lazy">`;
+  const letter = (member.username ?? '?').trim().charAt(0).toUpperCase() || '?';
+  return `<span class="dw-avatar" aria-hidden="true">${escapeHtml(letter)}</span>`;
+}
+
+/** Draw the Discord server widget in the game style from Discord's widget data. */
+export function renderDiscordWidget(root: HTMLElement, data: DiscordWidgetData): void {
+  const members = (data.members ?? []).filter((m) => m.username);
+  const channels = (data.channels ?? []).filter((c) => c.name);
+  const shown = members.slice(0, 12);
+  const memberRows = shown.map((m) => `<div class="dw-member">${discordAvatar(m)}<span>${escapeHtml(m.username!)}</span></div>`).join('')
+    + (members.length > shown.length ? `<div class="dw-member dw-member-more"><span>+${members.length - shown.length} more</span></div>` : '');
+  const channelRows = channels.length
+    ? channels.map((c) => {
+      const clean = c.name!.replace(/^[^A-Za-z0-9]+/, '').trim() || c.name!;
+      return `<div class="dw-channel">${icon('sound')}<span>${escapeHtml(clean)}</span></div>`;
+    }).join('')
+    : '<div class="dw-empty">No voice channels open right now.</div>';
+  const invite = data.instant_invite && /^https:\/\/(discord\.com|discord\.gg)\//.test(data.instant_invite) ? data.instant_invite : '';
+  root.innerHTML = `
+    <header class="dw-head">
+      <span class="dw-logo">${icon('discord')}</span>
+      <div class="dw-head-text"><b>SUPER FORMULA</b><small>OFFICIAL DISCORD SERVER</small></div>
+      <span class="dw-online"><i></i>${members.length} ONLINE</span>
+    </header>
+    <div class="dw-body">
+      <div class="dw-section">
+        <span class="dw-label">VOICE CHANNELS</span>
+        <div class="dw-channels">${channelRows}</div>
+      </div>
+      <div class="dw-section">
+        <span class="dw-label">MEMBERS ONLINE</span>
+        ${members.length ? `<div class="dw-members">${memberRows}</div>` : '<div class="dw-empty">No members online right now.</div>'}
+      </div>
+    </div>
+    <footer class="dw-foot">
+      <small>LIVE FROM DISCORD</small>
+      ${invite ? `<a class="btn btn-discord btn-sm dw-join" href="${escapeHtml(invite)}" target="_blank" rel="noopener noreferrer">${icon('discord')}JOIN SERVER</a>` : ''}
+    </footer>`;
+  root.dataset.state = 'ready';
 }
 
 export function drawMenuPreview(canvas: HTMLCanvasElement | null, driverId: string, customCar?: SaveData['customCar']): void {

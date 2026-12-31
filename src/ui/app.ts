@@ -22,7 +22,7 @@ import { RaceEngine, type FxKind } from '../game/engine';
 import { GameAudio } from './audio';
 import { Hud, hudMarkup } from './hud';
 import { InputManager } from './input';
-import { menuMarkup, discordMarkup, drawMenuPreview } from './menuPage';
+import { menuMarkup, discordMarkup, discordFallbackMarkup, renderDiscordWidget, DISCORD_WIDGET_API, drawMenuPreview, type DiscordWidgetData } from './menuPage';
 import { SetupScreen, type SetupCallbacks } from './setupPage';
 import { SeasonPage, type SeasonPending } from './seasonPage';
 import {
@@ -165,6 +165,7 @@ export class App {
   private accountReturn: 'menu' | 'tracktime' | 'online' = 'menu';
   private ttResultToken = 0;
   private onlinePanelKey = '';
+  private discordTimer = 0;
 
   constructor() {
     this.save = loadSave();
@@ -247,6 +248,8 @@ export class App {
   }
 
   private hideOverlay(immediate = true): void {
+    window.clearInterval(this.discordTimer);
+    this.discordTimer = 0;
     this.overlayType = null;
     this.overlayRoot.classList.remove('is-active');
     if (immediate) this.overlayRoot.innerHTML = '';
@@ -529,6 +532,24 @@ export class App {
 
   private openDiscord(): void {
     this.setOverlay('discord', discordMarkup());
+    void this.refreshDiscordWidget();
+    window.clearInterval(this.discordTimer);
+    this.discordTimer = window.setInterval(() => {
+      if (this.overlayType === 'discord') void this.refreshDiscordWidget();
+    }, 45000);
+  }
+
+  private async refreshDiscordWidget(): Promise<void> {
+    const root = this.overlayRoot.querySelector<HTMLElement>('#discord-widget');
+    if (!root) return;
+    try {
+      const res = await fetch(DISCORD_WIDGET_API, { headers: { Accept: 'application/json' } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as DiscordWidgetData;
+      if (this.overlayType === 'discord' && root.isConnected) renderDiscordWidget(root, data);
+    } catch {
+      if (this.overlayType === 'discord' && root.isConnected && root.dataset.state !== 'ready') root.innerHTML = discordFallbackMarkup();
+    }
   }
 
   private renderSettings(): void {
